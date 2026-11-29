@@ -4,9 +4,9 @@
 
 Morror combines a Russian-language WPF desktop interface, [scrcpy 5.0.1](https://github.com/Genymobile/scrcpy/tree/v5.0.1) for Android-to-PC mirroring, and a native Android receiver for PC-to-Android display extension. The Windows scrcpy client includes Morror's fix for live video updates during window moves and resizes.
 
-**Latest release: 0.9.6.** Both Windows packages include Android and iPhone mirroring, the native second-monitor APK, the video encoder and the signed virtual display driver.
+**Latest release: 0.9.7.** Both Windows packages include Android and iPhone mirroring, the native second-monitor APK, the video encoder and the signed virtual display driver.
 
-[Published releases](https://github.com/Lisichkinoff/Morror/releases) · [Download 0.9.6 installer](https://github.com/Lisichkinoff/Morror/releases/download/v0.9.6/Morror-0.9.6-Setup-win64.exe) · [Download 0.9.6 portable ZIP](https://github.com/Lisichkinoff/Morror/releases/download/v0.9.6/Morror-0.9.6-win64.zip) · [Second-monitor guide](docs/second-screen.md)
+[Published releases](https://github.com/Lisichkinoff/Morror/releases) · [Download 0.9.7 installer](https://github.com/Lisichkinoff/Morror/releases/download/v0.9.7/Morror-0.9.7-Setup-win64.exe) · [Download 0.9.7 portable ZIP](https://github.com/Lisichkinoff/Morror/releases/download/v0.9.7/Morror-0.9.7-win64.zip) · [Second-monitor guide](docs/second-screen.md)
 
 ## Features
 
@@ -58,20 +58,20 @@ A real Pixel 8 displaying a **synthetic test pattern at 2400 × 1080**, with the
 
 The Windows installer runs per user. Windows asks for administrator approval to install the virtual display component, enable it for a second-screen session, or register a previously unsupported monitor resolution. Root access on Android is not required.
 
-Run `dist/Morror-0.9.6/Morror.exe`, install `dist/Morror-0.9.6-Setup-win64.exe`, or extract the entire `dist/Morror-0.9.6-win64.zip`. Keep the runtime, QRCoder library and license files together.
+Run `dist/Morror-0.9.7/Morror.exe`, install `dist/Morror-0.9.7-Setup-win64.exe`, or extract the entire `dist/Morror-0.9.7-win64.zip`. Keep the runtime, QRCoder library and license files together.
 
-Starting with 0.9.3, Morror checks GitHub Releases in the background on startup. **Скачать** downloads and verifies the installer, applies the update in the current folder, and reopens Morror. **Позже** dismisses the notice until the next launch. To upgrade from 0.9.2 or earlier, exit the running app from its tray menu and install the current version manually once.
+Starting with 0.9.3, Morror checks GitHub Releases in the background on startup. The update notice shows up to three short highlights from the release notes before downloading. **Скачать** downloads and verifies the installer, applies the update in the current folder, and reopens Morror. **Позже** dismisses the notice until the next launch. To upgrade from 0.9.2 or earlier, exit the running app from its tray menu and install the current version manually once.
 
 ## Mirror iPhone on your PC
 
-Open **iPhone** in the Morror sidebar. This opens a Morror preview with audio and a choice of connection.
+Open **iPhone** in the Morror sidebar and choose a connection in the main window. Once the first video frame arrives, Morror opens a separate window with video and audio. Drag the window's edges or corners to resize it. The window follows changes in phone orientation, and its title bar offers pinning, fullscreen, a clipboard screenshot and incoming FPS. Press **F11** or **Alt+F** for fullscreen and **Esc** to return.
 
-- **USB** — Connect a data cable, unlock the iPhone and choose **Trust** when prompted. If this PC has not been configured for wired capture, click **Настроить USB в Windows**, select the phone in the driver utility and set up the per-device USB capture filter. Return to Morror, select the iPhone and click **Начать трансляцию**. The USB driver utility may need an administrator, and downloads Apple USB support from Apple when needed. Compatibility depends on the device, iOS version and Windows driver policy.
+- **USB** — Connect a data cable, unlock the iPhone and choose **Trust** when prompted. If this PC has not been configured for wired capture, click **Настроить USB в Windows**, select the phone in the driver utility and set up the per-device USB capture filter. Return to Morror, select the iPhone and click **Начать трансляцию**. If the stream stutters, stop it and try **Снизить нагрузку по USB**. This requests a compatibility mode that can reduce the source resolution. The USB driver utility may need an administrator, and downloads Apple USB support from Apple when needed. Compatibility depends on the device, iOS version and Windows driver policy.
 - **Wi-Fi** — Connect the iPhone and PC to the same private network. Choose **Wi-Fi · AirPlay** and click **Запустить AirPlay**. Allow the receiver on private networks if Windows Firewall asks. On the iPhone, open **Control Center → Screen Mirroring** and choose **Morror**. Stop mirroring or close the Morror iPhone window to end the session.
 
-If Morror is absent from Screen Mirroring, click **Настроить сеть AirPlay** in the iPhone window and approve the Windows administrator prompt, then start AirPlay again. This adds TCP/UDP rules for the bundled receiver on private networks, limited to the local subnet; any existing block for that exact receiver is removed from the private profile only. It does not change the network category or disable the firewall. Set your trusted home network to **Private** in Windows, use the same router on both devices, and check VPN routing or guest-network client isolation. A running receiver alone does not confirm that the phone can discover it. The iPhone **AirPlay & Continuity** settings page does not start Screen Mirroring.
+If Morror is absent from Screen Mirroring, click **Настроить сеть AirPlay** in the iPhone section and approve the Windows administrator prompt. Morror updates the private-network TCP/UDP rules for its receiver and starts AirPlay again automatically. Set your trusted home network to **Private** in Windows, use the same router on both devices, and check VPN routing or guest-network client isolation. A running receiver alone does not confirm that the phone can discover it. Start mirroring from Control Center on the iPhone.
 
-The iPhone window opens directly in AirPlay mode without USB scanning. Selecting USB performs lightweight device discovery. Native capture errors include their details to help diagnose driver or handshake failures.
+The iPhone section opens in AirPlay mode without USB scanning. Selecting USB performs lightweight device discovery. Native capture errors include their details to help diagnose driver or handshake failures.
 
 The iPhone window uses [iPhoneMirror v1.8.3](https://github.com/RayrenSX/iPhoneMirror/tree/v1.8.3). [Apple's AirPlay instructions](https://support.apple.com/en-us/102661) explain how to find Screen Mirroring on the phone.
 
@@ -113,7 +113,7 @@ After an unexpected interruption, reconnect the phone using the same connection 
 
 ## Use Android as a second monitor
 
-1. Open **«Второй экран»** (Second screen) in the sidebar.
+1. Open **«Второй экран»** (Second screen) in the sidebar. Configure the connection in the main window.
 2. Install the included display component once and approve the Windows prompt.
 3. Connect by USB or QR-paired Wi-Fi and select the authorized device.
 4. Keep **Auto · device-native resolution** selected and enable the monitor.
@@ -143,9 +143,13 @@ See the [full second-monitor guide](docs/second-screen.md) for lifecycle details
 
 ## Files and clipboard
 
-The Windows installer adds **Morror — на телефон** to File Explorer's **Send to** menu. Select files, open the context menu and choose that entry. On Windows 11, **Show more options** opens the classic context menu. In Morror, confirm the Android recipient and select **Отправить** (Send). The sender supports authorized USB and Wi-Fi connections.
+The Windows installer adds **Morror — на телефон** to File Explorer's **Send to** menu. Select files or folders, open the context menu and choose that entry. On Windows 11, **Show more options** opens the classic context menu. In Morror, confirm the Android recipient, choose a destination and select **Отправить** (Send). The sender supports authorized USB and Wi-Fi connections.
 
-The gallery lists shared Android storage with paginated thumbnails. Use Ctrl or Shift to select files across pages, then save them to a folder on Windows. The gallery shows progress and keeps existing files when names collide. It can also copy a file into the Windows clipboard, upload selected files or clipboard images, and open a transferred file after Android media indexing succeeds. Pictures sent to Android go to `Pictures/Morror`, and other files go to `Download/Morror`.
+The gallery shows shared Android storage as thumbnails or as a list with file size and modification time. Search the current folder by name and sort by name, date or size. Use Ctrl or Shift to select files across pages, then save them to a folder on Windows or copy a single file into the clipboard.
+
+Send files or whole folders from the gallery or drag them onto its window. Folder uploads preserve subfolders and empty directories. Morror remembers the selected Android destination per device. In automatic mode, individual photos go to `Pictures/Morror` and other files and folders go to `Download/Morror`. Morror preserves existing files when names collide and can open the last upload after Android media indexing succeeds.
+
+The transfer status shows bytes copied, speed and an estimated remaining time when the total size is available. After a cancellation or failure, **Повторить оставшиеся** continues the queue from the first unfinished item. Transfers can run as long as data keeps moving. An idle transfer times out after about 45 seconds without progress.
 
 Text clipboard synchronization is available during mirroring. Android image/URI clipboard data is not synchronized automatically, and uploading a picture does not paste it into an Android message. Private application storage and cloud-only files are outside the gallery's scope. The system clipboard is read for upload only after a user action.
 
@@ -170,6 +174,8 @@ The desktop build uses the .NET Framework C# compiler; a separate .NET SDK is no
 Outputs go to `dist/Morror-<version>`. `build.ps1` accepts `-OutputDirectory`. The Android APK, native encoder, signed driver package and licenses are included in the Windows payload.
 
 For each Windows release, bump `AppVersion.Number` in `src/AssemblyInfo.cs` and the assembly identity in `src/app.manifest`, then build the installer. Attach `Morror-<version>-Setup-win64.exe` to the stable GitHub release tagged `v<version>` in `Lisichkinoff/Morror`. The updater reads the asset size and SHA‑256 digest from the GitHub Releases API. Publish the release as latest after the installer finishes uploading.
+
+Use a `## Что нового` or `## Highlights` section in the GitHub release description for the in-app summary. Keep it to one to three short, user-facing bullets. Morror shows a short excerpt when that section is absent.
 
 ## Validation
 

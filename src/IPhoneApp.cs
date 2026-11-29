@@ -7,6 +7,8 @@ namespace Morror
 {
     internal static class IPhoneApp
     {
+        internal const string ActivationEvent = @"Local\Morror.iPhone.Activate";
+
         [STAThread]
         internal static int Main(string[] args)
         {
@@ -15,7 +17,7 @@ namespace Morror
                 try { IPhoneNetwork.AllowReceiver(AppDomain.CurrentDomain.BaseDirectory); return 0; }
                 catch (Exception error) { Trace.WriteLine(error); return 1; }
             }
-            using (var activate = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Morror.iPhone.Activate"))
+            using (var activate = new EventWaitHandle(false, EventResetMode.AutoReset, ActivationEvent))
             using (var mutex = new Mutex(false, @"Local\Morror.iPhone"))
             {
                 try { if (!mutex.WaitOne(0)) { activate.Set(); return 0; } }
@@ -29,9 +31,7 @@ namespace Morror
                     activationTimer.Tick += (s, e) =>
                     {
                         if (!activate.WaitOne(0)) return;
-                        if (dialog.Window.WindowState == WindowState.Minimized) dialog.Window.WindowState = WindowState.Normal;
-                        dialog.Window.Show();
-                        dialog.Window.Activate();
+                        dialog.Activate();
                     };
                     dialog.Window.Closed += (s, e) => activationTimer.Stop();
                     activationTimer.Start();

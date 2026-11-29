@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -30,13 +31,15 @@ namespace Morror
         internal readonly Uri DownloadUrl;
         internal readonly long Size;
         internal readonly string Sha256;
+        internal readonly string ReleaseSummary;
 
-        AppUpdate(Version version, Uri downloadUrl, long size, string sha256)
+        AppUpdate(Version version, Uri downloadUrl, long size, string sha256, string releaseSummary)
         {
             Version = version;
             DownloadUrl = downloadUrl;
             Size = size;
             Sha256 = sha256;
+            ReleaseSummary = releaseSummary;
         }
 
         sealed class Release
@@ -44,6 +47,7 @@ namespace Morror
             public string tag_name { get; set; }
             public bool draft { get; set; }
             public bool prerelease { get; set; }
+            public string body { get; set; }
             public Asset[] assets { get; set; }
         }
 
@@ -74,9 +78,67 @@ namespace Morror
                     asset.size > 0 && asset.size <= 1024L * 1024 * 1024 &&
                     asset.browser_download_url == url.AbsoluteUri &&
                     Regex.IsMatch(asset.digest ?? "", @"\Asha256:[0-9a-fA-F]{64}\z"))
-                    return new AppUpdate(version, url, asset.size, asset.digest.Substring(7));
+                    return new AppUpdate(version, url, asset.size, asset.digest.Substring(7), SummarizeRelease(release.body));
             }
             return null;
+        }
+
+        static string SummarizeRelease(string body)
+        {
+            if (string.IsNullOrWhiteSpace(body)) return "";
+
+            const int maxItems = 3;
+            var highlights = new List<string>(maxItems);
+            var excerpt = new List<string>(maxItems);
+            bool highlightSection = false, skipSection = false;
+            char fence = '\0';
+            string notes = Regex.Replace(body, @"(?s)<!--.*?-->", "");
+            foreach (string rawLine in notes.Split('\n'))
+            {
+                string line = rawLine.Trim();
+                if (line.StartsWith("```", StringComparison.Ordinal) || line.StartsWith("~~~", StringComparison.Ordinal))
+                {
+                    if (fence == '\0') fence = line[0];
+                    else if (fence == line[0]) fence = '\0';
+                    continue;
+                }
+                if (fence != '\0') continue;
+
+                var heading = Regex.Match(line, @"^#{1,6}\s+(.+?)\s*#*$");
+                if (heading.Success)
+                {
+                    string title = PlainReleaseLine(heading.Groups[1].Value).TrimEnd(':', '!');
+                    highlightSection = Regex.IsMatch(title, @"^(Коротко|Что нового|Highlights|What['’]s new)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                    skipSection = Regex.IsMatch(title, @"^(Скачать|Загрузки|Установка|Контрольные суммы|Downloads?|Installation|Checksums?|Assets)\b",
+                        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                    continue;
+                }
+                if (skipSection) continue;
+
+                var items = highlightSection ? highlights : excerpt;
+                if (items.Count == maxItems) continue;
+                line = PlainReleaseLine(line);
+                if (!Regex.IsMatch(line, @"\p{L}") || items.Contains(line)) continue;
+                items.Add(line);
+                if (highlights.Count == maxItems) break;
+            }
+            var summary = highlights.Count > 0 ? highlights : excerpt;
+            return summary.Count == 0 ? "" : "• " + string.Join("\n• ", summary);
+        }
+
+        static string PlainReleaseLine(string line)
+        {
+            const int maxLength = 90;
+            line = Regex.Replace(line, @"^(?:[-+*>]|[0-9]+[.)])\s+", "");
+            line = Regex.Replace(line, @"!\[[^\]]*\]\([^)]*\)", "");
+            line = Regex.Replace(line, @"\[([^\]]+)\]\([^)]*\)", "$1");
+            line = Regex.Replace(line, @"<[^>]+>|https?://[^\s<>]+", "");
+            line = WebUtility.HtmlDecode(line).Replace("**", "").Replace("__", "").Replace("~~", "").Replace("`", "");
+            line = Regex.Replace(line, @"[\p{Cc}\p{Cf}\s]+", " ").Trim();
+            if (line.Length <= maxLength) return line;
+            int split = line.LastIndexOf(' ', maxLength - 1);
+            if (split < maxLength / 2) split = char.IsHighSurrogate(line[maxLength - 2]) ? maxLength - 2 : maxLength - 1;
+            return line.Substring(0, split).TrimEnd('.', ',', ':') + "…";
         }
 
         internal static async Task<AppUpdate> CheckAsync(CancellationToken cancellation)

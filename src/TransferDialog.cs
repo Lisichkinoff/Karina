@@ -22,11 +22,16 @@ namespace Morror
         bool busy, closed, loaded, restoringSelection;
         TransferReceipt lastSent;
         List<RemoteEntry> entries = new List<RemoteEntry>();
+        List<RemoteEntry> filtered = new List<RemoteEntry>();
         readonly HashSet<RemoteEntry> selection = new HashSet<RemoteEntry>();
         CancellationTokenSource previews;
         CancellationTokenSource batch;
+        Func<Task> retryTransfer;
+        string temporaryUpload, destinationFolder = "", destinationKey, lastReceivedFolder;
         int page;
         const int PageSize = 12;
+        bool Details { get { return Get<ComboBox>("RemoteView").SelectedIndex == 1; } }
+        int ItemsPerPage { get { return Details ? 30 : PageSize; } }
         string directory = "/sdcard/DCIM/Camera";
         T Get<T>(string name) where T : class { return window.FindName(name) as T; }
         RemoteEntry Selected { get { return selection.Count == 1 ? selection.First() : null; } }
@@ -56,11 +61,23 @@ namespace Morror
             Get<Button>("ClearSelection").Click += (s, e) => { selection.Clear(); RestorePageSelection(); };
             Get<Button>("CancelBatch").Click += (s, e) =>
             {
-                batch.Cancel();
+                if (batch != null) batch.Cancel();
                 Get<Button>("CancelBatch").IsEnabled = false;
             };
+            Get<Button>("RetryBatch").Click += async (s, e) => { if (retryTransfer != null && !busy) await retryTransfer(); };
+            Get<TextBox>("RemoteSearch").TextChanged += (s, e) => Filter();
+            Get<ComboBox>("RemoteSort").SelectionChanged += (s, e) => Filter();
+            Get<ComboBox>("RemoteView").SelectionChanged += (s, e) =>
+            {
+                var list = Get<ListBox>("RemoteFiles");
+                list.ItemsPanel = (ItemsPanelTemplate)window.Resources[Details ? "DetailsPanel" : "GalleryPanel"];
+                list.ItemTemplate = (DataTemplate)window.Resources[Details ? "DetailsFile" : "GalleryFile"];
+                list.ItemContainerStyle = (Style)window.Resources[Details ? "FileItem" : "GalleryItem"];
+                Get<Grid>("DetailsHeader").Visibility = Details ? Visibility.Visible : Visibility.Collapsed;
+                Filter();
+            };
             Get<Button>("PreviousPage").Click += (s, e) => { if (page > 0) { page--; ShowPage(); } };
-            Get<Button>("NextPage").Click += (s, e) => { if ((page + 1) * PageSize < entries.Count) { page++; ShowPage(); } };
+            Get<Button>("NextPage").Click += (s, e) => { if ((page + 1) * ItemsPerPage < filtered.Count) { page++; ShowPage(); } };
             Get<ListBox>("RemoteFiles").MouseDoubleClick += async (s, e) =>
             {
                 var item = Get<ListBox>("RemoteFiles").SelectedItem as RemoteEntry;
@@ -75,24 +92,32 @@ namespace Morror
                 await ClipboardTransfer.CopyFile(file); Status("Снимок экрана скопирован. Нажмите Ctrl+V на ПК. Файл: " + file);
             }, "Получаем снимок экрана телефона…");
             Get<Button>("SendFile").Click += async (s, e) => await SendFile();
-            Get<Button>("SendClipboardImage").Click += async (s, e) => await Operation(SendClipboard, "Готовим картинку из буфера Windows…");
+            Get<Button>("SendFolder").Click += async (s, e) => await SendFolder();
+            Get<Button>("ChooseDestination").Click += (s, e) => ChooseDestination();
+            Get<Button>("SendClipboardImage").Click += async (s, e) => await SendClipboard();
             Get<Button>("OpenSentFile").Click += async (s, e) => await Operation(async () => { await transfer.OpenOnPhone(lastSent, lifetime.Token); Status("Файл открыт на телефоне. Если предложен выбор приложения, выберите просмотр фотографий."); }, "Открываем файл на телефоне…");
-            Get<Button>("OpenReceivedFolder").Click += (s, e) => { Directory.CreateDirectory(this.receiveFolder); System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(this.receiveFolder) { UseShellExecute = true }); };
+            Get<Button>("OpenReceivedFolder").Click += (s, e) =>
+            {
+                string path = lastReceivedFolder ?? this.receiveFolder;
+                Directory.CreateDirectory(path);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+            };
             window.PreviewDragOver += (s, e) => { e.Effects = !busy && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
             window.Drop += async (s, e) =>
             {
                 e.Handled = true;
                 var files = e.Data.GetData(DataFormats.FileDrop) as string[];
                 if (files == null || busy) return;
-                await Operation(async () =>
-                {
-                    int sent = 0;
-                    foreach (string path in files.Where(File.Exists)) { await Send(path); sent++; }
-                    if (sent == 0) throw new IOException("Перетащите файл изображения, а не папку или ссылку из браузера.");
-                }, "Отправляем перетащенные файлы…");
+                await QueueUpload(files);
             };
             window.Loaded += async (s, e) => { loaded = true; await Load(directory); };
-            window.Closed += (s, e) => { closed = true; lifetime.Cancel(); if (previews != null) previews.Cancel(); };
+            window.Closed += (s, e) =>
+            {
+                closed = true;
+                lifetime.Cancel();
+                if (previews != null) previews.Cancel();
+                if (batch == null) ClearTemporaryUpload();
+            };
             UpdateButtons();
         }
         public void Show() { window.ShowDialog(); }
@@ -130,11 +155,14 @@ namespace Morror
             }
             Get<Button>("ClearSelection").Visibility = selection.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             Get<Button>("ClearSelection").IsEnabled = !busy;
-            foreach (string name in new[] { "RemoteFolder", "RemoteFiles", "RemoteRefresh", "SendFile", "SendClipboardImage", "ReceiveScreen" }) Get<Control>(name).IsEnabled = !busy;
+            foreach (string name in new[] { "RemoteFolder", "RemoteFiles", "RemoteRefresh", "RemoteSearch", "RemoteSort", "RemoteView",
+                "SendFile", "SendFolder", "SendClipboardImage", "ReceiveScreen", "RetryBatch" }) Get<Control>(name).IsEnabled = !busy;
+            Get<Button>("ChooseDestination").IsEnabled = !busy && destinationKey != null;
             Get<Button>("RemoteUp").IsEnabled = !busy && directory != "/sdcard";
             Get<Button>("OpenSentFile").IsEnabled = !busy && lastSent != null && !string.IsNullOrEmpty(lastSent.MediaUri);
             Get<Button>("PreviousPage").IsEnabled = !busy && page > 0;
-            Get<Button>("NextPage").IsEnabled = !busy && (page + 1) * PageSize < entries.Count;
+            Get<Button>("NextPage").IsEnabled = !busy && (page + 1) * ItemsPerPage < filtered.Count;
+            Get<Button>("RetryBatch").Visibility = retryTransfer == null ? Visibility.Collapsed : Visibility.Visible;
         }
         async Task Operation(Func<Task> action, string message)
         {
@@ -157,19 +185,57 @@ namespace Morror
             if (previews != null) previews.Cancel();
             await Operation(async () =>
             {
+                if (destinationKey == null)
+                {
+                    destinationKey = await transfer.FolderKey(lifetime.Token);
+                    destinationFolder = TransferFolderDialog.Read(destinationKey);
+                    UpdateDestinationLabel();
+                }
                 var files = await transfer.List(path, lifetime.Token);
                 if (closed) return;
                 directory = path; Get<TextBlock>("RemotePath").Text = directory;
                 selection.Clear();
-                entries = files; page = 0; ShowPage();
+                entries = files; Filter();
                 Status(entries.Count == 0 ? "Папка пуста. Выберите другую папку выше." : "Выберите файлы через Ctrl или Shift. Выбор сохраняется между страницами.");
             }, "Читаем папку телефона…");
+        }
+
+        void ChooseDestination()
+        {
+            if (busy || destinationKey == null) return;
+            string chosen = TransferFolderDialog.Choose(window, transfer, destinationFolder.Length == 0 ? directory : destinationFolder);
+            if (chosen == null) return;
+            destinationFolder = chosen;
+            TransferFolderDialog.Remember(destinationKey, chosen);
+            UpdateDestinationLabel();
+        }
+
+        void UpdateDestinationLabel()
+        {
+            Get<TextBlock>("TransferDestination").Text = destinationFolder.Length == 0 ? TransferFolderDialog.Automatic : destinationFolder;
+        }
+
+        void Filter()
+        {
+            if (!loaded || closed) return;
+            string search = Get<TextBox>("RemoteSearch").Text.Trim();
+            var matching = entries.Where(entry => entry.Name.IndexOf(search, StringComparison.CurrentCultureIgnoreCase) >= 0)
+                .OrderByDescending(entry => entry.IsDirectory);
+            switch (Get<ComboBox>("RemoteSort").SelectedIndex)
+            {
+                case 1: matching = matching.ThenByDescending(entry => entry.Modified ?? DateTime.MinValue); break;
+                case 2: matching = matching.ThenBy(entry => entry.Modified ?? DateTime.MaxValue); break;
+                case 3: matching = matching.ThenByDescending(entry => entry.Bytes.GetValueOrDefault(-1)); break;
+            }
+            filtered = matching.ThenBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+            page = 0;
+            ShowPage();
         }
 
         void UpdatePreview()
         {
             var selected = Selected;
-            Get<Border>("SelectionPreview").Visibility = selection.Count > 1 ? Visibility.Collapsed : Visibility.Visible;
+            Get<Border>("SelectionPreview").Visibility = Details || selection.Count > 1 ? Visibility.Collapsed : Visibility.Visible;
             Get<System.Windows.Controls.Image>("SelectedPreview").Source = selected == null ? null : selected.Preview;
             Get<TextBlock>("SelectedName").Text = selected != null ? selected.Name
                 : selection.Count == 0 ? "Выберите фото" : "Выбрано файлов: " + selection.Count(item => !item.IsDirectory);
@@ -194,13 +260,17 @@ namespace Morror
         void ShowPage()
         {
             if (previews != null) previews.Cancel();
-            previews = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-            var visible = entries.Skip(page * PageSize).Take(PageSize).ToList();
+            var visible = filtered.Skip(page * ItemsPerPage).Take(ItemsPerPage).ToList();
             // Bound decoded memory as well as network traffic; other pages reload on demand.
             foreach (var entry in entries.Except(visible)) { entry.Preview = null; entry.PreviewHint = null; }
             RestorePageSelection(visible);
-            Get<TextBlock>("PageLabel").Text = (page + 1) + " / " + Math.Max(1, (entries.Count + PageSize - 1) / PageSize) + " · " + entries.Count + " файлов и папок";
-            LoadPreviews(visible, previews);
+            Get<TextBlock>("PageLabel").Text = filtered.Count == 0 ? "Ничего не найдено" :
+                (page + 1) + " / " + ((filtered.Count + ItemsPerPage - 1) / ItemsPerPage) + " · Показано " + filtered.Count + " из " + entries.Count;
+            if (!Details)
+            {
+                previews = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                LoadPreviews(visible, previews);
+            }
         }
 
         async void LoadPreviews(List<RemoteEntry> visible, CancellationTokenSource source)
@@ -273,28 +343,48 @@ namespace Morror
                 if (save.ShowDialog(window) != true) return;
                 destination = save.FileName; replace = File.Exists(destination);
             }
-            await Operation(async () =>
+            var queue = new TransferQueue(new[] { new TransferJob(item.Name, item.Bytes, async (token, report) =>
             {
-                string path = await transfer.Pull(item.Path, destination, lifetime.Token, replace);
-                if (closed) return;
-                if (clipboard)
-                {
-                    bool picture = await ClipboardTransfer.CopyFile(path);
-                    Status(picture ? "Изображение и файл скопированы. Нажмите Ctrl+V в приложении на ПК. Копия: " + path : "Файл скопирован. Нажмите Ctrl+V в Проводнике или приложении, принимающем файлы. Копия: " + path);
-                }
-                else Status("Файл сохранён: " + path);
-            }, "Копируем оригинал файла на ПК…");
+                await transfer.Pull(item.Path, destination, token, replace, report);
+                lastReceivedFolder = Path.GetDirectoryName(destination);
+            }) });
+            ClearTemporaryUpload();
+            await RunQueue(queue, "Сохранено", async () =>
+            {
+                if (!clipboard) return "Файл сохранён: " + destination;
+                bool picture = await ClipboardTransfer.CopyFile(destination);
+                return (picture ? "Изображение и файл скопированы." : "Файл скопирован.") +
+                    " Нажмите Ctrl+V на ПК. Копия: " + destination;
+            });
         }
 
-        async Task SaveBatch(List<RemoteEntry> files, string folder)
+        Task SaveBatch(List<RemoteEntry> files, string folder)
         {
+            if (busy || closed) return Task.FromResult(0);
+            var queue = new TransferQueue(files.Select(item => new TransferJob(item.Name, item.Bytes, async (token, report) =>
+            {
+                await transfer.Pull(item.Path, FileTransfer.NewLocalPath(folder, item.Name), token, false, report);
+                lastReceivedFolder = folder;
+                selection.Remove(item);
+            })));
+            ClearTemporaryUpload();
+            return RunQueue(queue, "Сохранено", () => Task.FromResult("Сохранено " + queue.Summary + " в " + folder));
+        }
+
+        async Task RunQueue(TransferQueue queue, string verb, Func<Task<string>> finish)
+        {
+            if (busy || closed) return;
             var progress = Get<ProgressBar>("BatchProgress");
             var cancel = Get<Button>("CancelBatch");
             var openDownloads = Get<Button>("OpenReceivedFolder");
+            retryTransfer = null;
+            var queueView = Get<Expander>("TransferQueue");
+            queueView.Visibility = Visibility.Visible;
+            Get<ListBox>("TransferQueueItems").ItemsSource = queue.Items;
             using (var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token))
             {
                 batch = cancellation;
-                progress.Maximum = files.Count;
+                progress.IsIndeterminate = true;
                 progress.Value = 0;
                 progress.Visibility = Visibility.Visible;
                 cancel.IsEnabled = true;
@@ -304,34 +394,30 @@ namespace Morror
                 {
                     await Operation(async () =>
                     {
-                        int saved = 0;
-                        foreach (var item in files)
+                        try
                         {
-                            Status("Сохранено " + saved + " из " + files.Count + ". Копируем " + item.Name + "…");
-                            try
-                            {
-                                cancellation.Token.ThrowIfCancellationRequested();
-                                await transfer.Pull(item.Path, FileTransfer.NewLocalPath(folder, item.Name), cancellation.Token);
-                            }
-                            catch (OperationCanceledException)
-                            {
-                                Status("Передача отменена. Сохранено " + saved + " из " + files.Count + " в " + folder);
-                                ResultTitle("Отменено", System.Windows.Media.Brushes.LightGray);
-                                return;
-                            }
-                            catch (Exception error)
-                            {
-                                throw new IOException("Сохранено " + saved + " из " + files.Count + ". Ошибка при сохранении «" + item.Name + "».\n" + error.Message, error);
-                            }
-                            selection.Remove(item);
-                            progress.Value = ++saved;
+                            await queue.Run(cancellation.Token, progress, Status);
                         }
-                        Status("Сохранено " + saved + " из " + files.Count + " в " + folder);
-                    }, "Сохраняем файлы…");
+                        catch (OperationCanceledException)
+                        {
+                            queueView.IsExpanded = true;
+                            Status("Передача отменена. " + verb + " " + queue.Summary + ".");
+                            ResultTitle("Отменено", System.Windows.Media.Brushes.LightGray);
+                            return;
+                        }
+                        catch (Exception error)
+                        {
+                            queueView.IsExpanded = true;
+                            throw new IOException(verb + " " + queue.Summary + ". «" + queue.CurrentName + "»\n" + error.Message, error);
+                        }
+                        if (!closed) Status(await finish());
+                    }, "Начинаем передачу…");
                 }
                 finally
                 {
                     batch = null;
+                    retryTransfer = !closed && queue.HasRemaining ? (Func<Task>)(() => RunQueue(queue, verb, finish)) : null;
+                    if (retryTransfer == null) ClearTemporaryUpload();
                     progress.Visibility = cancel.Visibility = Visibility.Collapsed;
                     openDownloads.Visibility = Visibility.Visible;
                     if (!closed) RestorePageSelection();
@@ -341,37 +427,93 @@ namespace Morror
         async Task SendFile()
         {
             if (busy || closed) return;
-            var open = new OpenFileDialog { Title = "Выберите фото или файл для телефона", Filter = "Фото|*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.heic;*.avif|Все файлы|*.*", CheckFileExists = true };
+            var open = new OpenFileDialog { Title = "Выберите файлы для телефона", Filter = "Все файлы|*.*|Фото|*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.heic;*.avif", CheckFileExists = true, Multiselect = true };
             if (open.ShowDialog(window) != true) return;
-            await Operation(async () => await Send(open.FileName), "Отправляем файл на телефон…");
+            await QueueUpload(open.FileNames);
         }
-        async Task Send(string source)
+
+        async Task SendFolder()
         {
-            lastSent = null;
-            lastSent = await transfer.Push(source, lifetime.Token);
-            Status("Файл сохранён на телефоне, размер проверен (" + lastSent.Bytes.ToString("N0") + " байт).\n" + lastSent.Path + "\n" +
-                (string.IsNullOrEmpty(lastSent.MediaUri) ? "Откройте «Файлы» → Внутренняя память → Pictures/Morror (для фото) или Download/Morror. Галерея пока не подтвердила индексацию." : "Нажмите «Открыть на телефоне». Фото также доступно в папке Morror в приложении «Файлы» и в выборе вложений.") + " Это отправка файла; буфер Android и поле сообщения не изменяются.");
+            if (busy || closed) return;
+            using (var folder = new System.Windows.Forms.FolderBrowserDialog { Description = "Выберите папку на ПК для отправки.", ShowNewFolderButton = false })
+            {
+                if (folder.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+                    await QueueUpload(new[] { folder.SelectedPath });
+            }
         }
+
+        async Task QueueUpload(string[] paths, string ownedTemporary = null)
+        {
+            List<LocalTransferItem> items = null;
+            int skipped = 0;
+            await Operation(async () =>
+            {
+                items = await Task.Run(() => LocalTransferItem.Expand(paths, lifetime.Token, out skipped));
+                if (items.Count == 0) throw new IOException("Нет доступных файлов или папок для отправки.");
+            }, "Собираем файлы и папки…");
+            if (closed || items == null || items.Count == 0)
+            {
+                DeleteTemporary(ownedTemporary);
+                return;
+            }
+            ClearTemporaryUpload();
+            temporaryUpload = ownedTemporary;
+            string target = destinationFolder;
+            lastSent = null;
+            var queue = new TransferQueue(items.Select(item => new TransferJob(item.Name, item.Bytes, async (token, report) =>
+            {
+                var receipt = await transfer.Push(item, target, token, report);
+                if (!item.IsDirectory) lastSent = receipt;
+            })));
+            await RunQueue(queue, "Отправлено", () =>
+            {
+                string summary = "Отправлено " + queue.Summary + ".";
+                if (lastSent != null)
+                {
+                    summary += "\nФайл сохранён на телефоне, размер проверен (" + lastSent.Bytes.ToString("N0") + " байт).\n" + lastSent.Path;
+                    if (!string.IsNullOrEmpty(lastSent.MediaUri)) summary += "\nНажмите «Открыть на телефоне».";
+                }
+                else summary += "\nПапка создана на телефоне.";
+                if (skipped != 0) summary += "\nПропущено недоступных элементов: " + skipped + ".";
+                return Task.FromResult(summary);
+            });
+        }
+
+        void ClearTemporaryUpload()
+        {
+            DeleteTemporary(temporaryUpload);
+            temporaryUpload = null;
+        }
+
+        static void DeleteTemporary(string path)
+        {
+            if (path == null) return;
+            try { File.Delete(path); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
         async Task SendClipboard()
         {
-            string temporary = null;
-            try
+            if (busy || closed) return;
+            string temporary = null, source = null;
+            await Operation(() =>
             {
                 var data = readClipboard();
-                string source = data != null && data.GetDataPresent(DataFormats.FileDrop) ? ((string[])data.GetData(DataFormats.FileDrop)).FirstOrDefault(path => File.Exists(path) && FileTransfer.IsImage(path)) : null;
-                if (source == null)
-                {
-                    var image = ClipboardTransfer.ReadImage(data);
-                    if (image == null) throw new IOException("В буфере Windows нет картинки. В браузере выберите «Копировать изображение», а не «Копировать адрес». Либо отправьте сохранённый файл кнопкой «Выбрать файл…».");
-                    if ((long)image.PixelWidth * image.PixelHeight > 32L * 1024 * 1024) throw new IOException("Картинка слишком большая для буфера. Сохраните и отправьте её как файл.");
-                    temporary = Path.Combine(Path.GetTempPath(), "Morror-" + Guid.NewGuid().ToString("N") + ".png");
-                    var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(image));
-                    using (var file = new FileStream(temporary, FileMode.CreateNew)) encoder.Save(file);
-                    source = temporary;
-                }
-                await Send(source);
-            }
-            finally { if (temporary != null && File.Exists(temporary)) File.Delete(temporary); }
+                var files = data != null && data.GetDataPresent(DataFormats.FileDrop) ? data.GetData(DataFormats.FileDrop) as string[] : null;
+                source = files == null ? null : files.FirstOrDefault(path => File.Exists(path) && FileTransfer.IsImage(path));
+                if (source != null) return Task.FromResult(0);
+                var image = ClipboardTransfer.ReadImage(data);
+                if (image == null) throw new IOException("В буфере Windows нет картинки. В браузере выберите «Копировать изображение» или отправьте сохранённый файл.");
+                if ((long)image.PixelWidth * image.PixelHeight > 32L * 1024 * 1024) throw new IOException("Картинка слишком большая для буфера. Сохраните и отправьте её как файл.");
+                temporary = Path.Combine(Path.GetTempPath(), "Morror-" + Guid.NewGuid().ToString("N") + ".png");
+                var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(image));
+                using (var file = new FileStream(temporary, FileMode.CreateNew)) encoder.Save(file);
+                source = temporary;
+                return Task.FromResult(0);
+            }, "Готовим картинку из буфера Windows…");
+            if (source != null && !closed) await QueueUpload(new[] { source }, temporary);
+            else DeleteTemporary(temporary);
         }
     }
 }

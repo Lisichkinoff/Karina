@@ -2,7 +2,6 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -34,11 +33,11 @@ namespace Morror
             finally { if (manager != null) Marshal.ReleaseComObject(manager); }
         }
 
-        internal static async Task Configure()
+        internal static async Task Configure(string directory)
         {
             try
             {
-                using (var process = Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, ConfigureSwitch)
+                using (var process = Process.Start(new ProcessStartInfo(Path.Combine(directory, "Morror.iPhone.exe"), ConfigureSwitch)
                 { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden }))
                 {
                     await Task.Run(() => process.WaitForExit());

@@ -1,0 +1,62 @@
+<UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+  <Grid>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+<StackPanel Margin="0,0,0,12">
+  <TextBlock Text="Телефон как монитор Windows" FontSize="25" FontWeight="SemiBold"/><TextBlock Text="Расширение рабочего стола · нативный Android-клиент · USB или Wi-Fi" Foreground="#9B9BAE" Margin="0,7,0,20"/>
+  <Border Style="{DynamicResource Card}" Padding="18"><StackPanel>
+   <TextBlock Text="Подключение телефона" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12"/>
+   <ComboBox x:Name="MonitorTransport" SelectedIndex="0" AutomationProperties.Name="Подключение монитора"><ComboBoxItem Content="USB · кабель с передачей данных"/><ComboBoxItem Content="Wi-Fi · сопряжение по QR-коду"/></ComboBox>
+   <TextBlock x:Name="MonitorConnectionHint" Foreground="#9B9BAE" FontSize="13" Margin="0,9,0,12"/>
+   <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><ComboBox x:Name="MonitorDevices" DisplayMemberPath="Label" AutomationProperties.Name="Телефон для монитора"/><Button x:Name="MonitorRefresh" Grid.Column="1" Content="Обновить" Padding="12,8" Margin="8,0,0,0"/></Grid>
+   <Button x:Name="MonitorQr" Content="Беспроводная отладка · QR или код" Margin="0,12,0,0"/>
+   <Expander x:Name="MonitorApk" Header="Скачать Morror Монитор на Android по QR-коду" Margin="0,12,0,0">
+    <StackPanel Margin="0,12,0,0">
+     <TextBlock Text="Выберите Android в списке и нажмите «Установить» или отсканируйте код обычной камерой телефона. Для скачивания до сопряжения выберите адрес ПК в общей сети." Foreground="#C8BDDF" FontSize="13"/>
+     <Grid Margin="0,10,0,0">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <ComboBox x:Name="MonitorApkNetwork" DisplayMemberPath="Label" AutomationProperties.Name="Способ скачивания APK"/>
+      <Button x:Name="MonitorApkRefresh" Grid.Column="1" Content="Обновить" Padding="12,8" Margin="8,0,0,0"/>
+     </Grid>
+     <Button x:Name="MonitorApkInstall" Content="Установить на подключённый Android" Visibility="Collapsed" HorizontalAlignment="Left" Margin="0,8,0,0"/>
+     <Button x:Name="MonitorApkFirewall" Content="Разрешить скачивание в Windows" Visibility="Collapsed" HorizontalAlignment="Left" Margin="0,8,0,0"/>
+     <Border x:Name="MonitorApkCode" Visibility="Collapsed" HorizontalAlignment="Left" Background="White" CornerRadius="8" Margin="0,10,0,0" Padding="5">
+      <Image x:Name="MonitorApkQrImage" Width="222" Height="222" AutomationProperties.Name="QR-код для скачивания APK" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+     </Border>
+     <TextBlock x:Name="MonitorApkStatus" Foreground="#C8BDDF" FontSize="12" Margin="0,8,0,0"/>
+    </StackPanel>
+   </Expander>
+  </StackPanel></Border>
+  <Border Style="{DynamicResource Card}" Padding="18" Margin="0,14,0,0"><StackPanel>
+   <TextBlock Text="Компонент дополнительного экрана" FontSize="18" FontWeight="SemiBold"/>
+   <TextBlock x:Name="MonitorDriverStatus" Foreground="#9B9BAE" FontSize="13" Margin="0,9,0,12"/>
+   <Button x:Name="MonitorInstallDriver" Content="Установить компонент монитора · права администратора"/>
+   <Button x:Name="MonitorHideDriver" Content="Скрыть виртуальный монитор" Visibility="Collapsed" Margin="0,8,0,0"/>
+   <TextBlock Text="Подписанный Virtual Display Driver включён в сборку. При запуске второго экрана Morror также устанавливает Android-клиент на выбранный телефон через ADB." Foreground="#9B9BAE" FontSize="12" Margin="0,9,0,0"/>
+  </StackPanel></Border>
+  <Border Style="{DynamicResource Card}" Padding="18" Margin="0,14,0,0"><StackPanel>
+   <TextBlock Text="Изображение и управление" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12"/>
+   <ComboBox x:Name="MonitorQuality" SelectedIndex="2" AutomationProperties.Name="Качество монитора"><ComboBoxItem Content="HD · до 1280 px · пропорции устройства"/><ComboBoxItem Content="Full HD · до 1920 px · пропорции устройства"/><ComboBoxItem Content="Авто · родное разрешение устройства · на весь экран"/></ComboBox>
+   <TextBlock Text="Разрешение Windows подбирается под экран телефона. Для нового размера Windows может один раз запросить права на обновление компонента монитора." Foreground="#9B9BAE" FontSize="12" Margin="0,8,0,0"/>
+   <ComboBox x:Name="MonitorFps" SelectedIndex="1" Margin="0,10,0,0" AutomationProperties.Name="Частота монитора"><ComboBoxItem Content="30 FPS"/><ComboBoxItem Content="60 FPS"/></ComboBox>
+   <CheckBox x:Name="MonitorTouch" Content="Сенсорное управление · без эмуляции мыши" IsChecked="True" Margin="0,14,0,0"/>
+   <CheckBox x:Name="MonitorAudio" Content="Звук ПК на телефоне" IsChecked="True" Margin="0,14,0,0"/>
+   <TextBlock Text="Windows получает касания дополнительного экрана. Как на обычном сенсорном мониторе, нажатие может менять активное окно. Звук — общий выход ПК." Foreground="#9B9BAE" FontSize="12" Margin="0,10,0,0"/>
+  </StackPanel></Border>
+ </StackPanel>
+ <Border x:Name="SessionActions" Grid.Row="1" Background="#262732" BorderBrush="#373846" BorderThickness="1" Padding="16" CornerRadius="10">
+   <Grid>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <TextBlock x:Name="MonitorStatus" Text="Подключите телефон и включите дополнительный монитор." Foreground="#C6B5E8"
+                FontSize="13" VerticalAlignment="Center" Margin="0,0,12,0" AutomationProperties.LiveSetting="Polite"/>
+     <StackPanel Grid.Column="1" Orientation="Horizontal">
+       <Button x:Name="MonitorStart" Content="Включить монитор" Style="{DynamicResource PrimaryAction}"/>
+       <Button x:Name="MonitorResume" Content="Возобновить" Style="{DynamicResource SessionAction}" Visibility="Collapsed" Margin="8,0,0,0"/>
+       <Button x:Name="MonitorStop" Content="Стоп" Style="{DynamicResource StopAction}" IsEnabled="False" Margin="8,0,0,0"/>
+       <Button x:Name="MonitorClose" Content="Закрыть" Style="{DynamicResource SessionAction}" Margin="8,0,0,0"/>
+     </StackPanel>
+   </Grid>
+ </Border>
+  </Grid>
+</UserControl>

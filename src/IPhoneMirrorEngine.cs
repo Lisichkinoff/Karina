@@ -4,6 +4,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace Morror
 {
@@ -16,9 +18,11 @@ namespace Morror
         IPhoneMirrorEngine.Device[] Devices(bool wiFi, bool refreshMetadata);
         void Listen();
         bool ReceiverReady();
-        void Start(IPhoneMirrorEngine.Device device, bool wiFi);
+        void Start(IPhoneMirrorEngine.Device device, bool wiFi, bool usbCompatibility);
         void Attach(IntPtr window);
         IPhoneMirrorEngine.CaptureStatus Status();
+        bool HasVideoFrame();
+        BitmapSource CaptureFrame();
         void Stop();
         void StopListening();
     }
@@ -27,10 +31,11 @@ namespace Morror
     {
         const string Core = "iPhoneMirror.Core.dll";
         const uint Api = 18;
+        const uint CompatibleUsbProjection = 2;
         internal const string ReceiverName = "Morror";
         IntPtr module;
         ulong session;
-        bool initialized, listening;
+        bool initialized, listening, preciseTimer;
         readonly string directory;
 
         internal IPhoneMirrorEngine(string directory) { this.directory = directory; }
@@ -64,14 +69,14 @@ namespace Morror
         {
             uint count = 0;
             Check(wiFi ? im_refresh_wireless_devices(null, ref count) : im_refresh_devices_ex(null, ref count, refreshMetadata ? 1 : 0),
-                "Не удалось обновить список iPhone");
+                "Не удалось обновить список iPhone", !wiFi);
             for (int attempt = 0; attempt < 3 && count != 0; attempt++)
             {
                 if (count > 64) throw new IOException("Компонент iPhone вернул слишком много устройств.");
                 var devices = new Device[count];
                 int result = wiFi ? im_refresh_wireless_devices(devices, ref count) : im_refresh_devices_ex(devices, ref count, 0);
                 if (result == -3) continue;
-                Check(result, "Не удалось получить список iPhone");
+                Check(result, "Не удалось получить список iPhone", !wiFi);
                 return devices.Take((int)count).Where(d => !string.IsNullOrEmpty(d.Id) && (wiFi || d.UsbConnected != 0)).ToArray();
             }
             return new Device[0];
@@ -92,19 +97,26 @@ namespace Morror
             return ready != 0;
         }
 
-        public void Start(Device device, bool wiFi)
+        public void Start(Device device, bool wiFi, bool usbCompatibility)
         {
-            var options = new CaptureOptions { Size = (uint)Marshal.SizeOf(typeof(CaptureOptions)), ApiVersion = Api, PlayAudio = 1, Volume = 1 };
+            var options = new CaptureOptions
+            {
+                Size = (uint)Marshal.SizeOf(typeof(CaptureOptions)), ApiVersion = Api, PlayAudio = 1, Volume = 1,
+                UsbMode = !wiFi && usbCompatibility ? CompatibleUsbProjection : 0
+            };
             // The native session performs the authoritative driver check and USB
             // configuration switch. A legacy libusb0 probe can reject other supported
             // backends and enters the USB filter unnecessarily before capture.
             Check(wiFi ? im_wireless_session_create(device.Id, ref options, out session) : im_session_create(device.Id, ref options, out session),
-                "Не удалось начать трансляцию");
+                "Не удалось начать трансляцию", !wiFi);
         }
 
         public void Attach(IntPtr window)
         {
             if (window == IntPtr.Zero) throw new IOException("Не удалось создать окно трансляции iPhone.");
+            // The native D3D renderer waits for new frames in 1 ms intervals.
+            // Request that resolution only while a preview is attached.
+            if (!preciseTimer) preciseTimer = timeBeginPeriod(1) == 0;
             Check(im_session_attach_preview(session, window), "Не удалось открыть изображение iPhone");
         }
 
@@ -115,13 +127,51 @@ namespace Morror
             return status;
         }
 
+        public bool HasVideoFrame()
+        {
+            long timestamp;
+            Check(im_session_get_latest_video_timestamp(session, out timestamp), "Не удалось проверить наличие кадра iPhone");
+            return timestamp != 0;
+        }
+
+        public BitmapSource CaptureFrame()
+        {
+            var info = new VideoFrameInfo { Size = (uint)Marshal.SizeOf(typeof(VideoFrameInfo)), ApiVersion = Api };
+            byte[] buffer = null;
+            uint size = 0;
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                int result = im_session_copy_latest_video_frame(session, ref info, buffer, ref size, 0, 0);
+                if (result == -3)
+                {
+                    // The phone can rotate or change resolution between the size query and the copy.
+                    if (size == 0 || size > 128 * 1024 * 1024) throw new IOException("Некорректный размер кадра iPhone.");
+                    buffer = new byte[size];
+                    continue;
+                }
+                Check(result, "Не удалось скопировать кадр iPhone");
+                var image = BitmapSource.Create((int)info.Width, (int)info.Height, 96, 96, PixelFormats.Bgr32, null, buffer, (int)info.Stride);
+                image.Freeze();
+                return image;
+            }
+            throw new IOException("Размер кадра iPhone изменился. Повторите снимок.");
+        }
+
         public void Stop()
         {
             if (session == 0) return;
             ulong handle = session;
             session = 0;
             try { Check(im_session_stop(handle), "Windows не подтвердила завершение трансляции"); }
-            finally { im_session_destroy(handle); }
+            finally
+            {
+                try { im_session_destroy(handle); }
+                finally
+                {
+                    if (preciseTimer) timeEndPeriod(1);
+                    preciseTimer = false;
+                }
+            }
         }
 
         public void StopListening()
@@ -151,12 +201,12 @@ namespace Morror
             }
         }
 
-        static void Check(int code, string message)
+        static void Check(int code, string message, bool usb = false)
         {
             if (code == 0) return;
             string detail = Marshal.PtrToStringUni(im_last_error());
             Trace.WriteLine("iPhoneMirror: " + code + " " + detail);
-            string guidance = code == -4 || code == -7 || code == -9 || code == -10
+            string guidance = usb && (code == -4 || code == -7 || code == -9 || code == -10)
                 ? " Для USB: разблокируйте iPhone, проверьте доверие и «Настроить USB в Windows»." : "";
             throw new IOException(message + " (код " + code + ")." + guidance +
                 (string.IsNullOrWhiteSpace(detail) ? "" : "\n" + detail));
@@ -198,6 +248,15 @@ namespace Morror
             [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 192)] public string Message;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        struct VideoFrameInfo
+        {
+            public uint Size, ApiVersion, Width, Height, Stride, PixelFormat;
+            public long Timestamp;
+        }
+
+        [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint period);
+        [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint period);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern IntPtr LoadLibraryEx(string file, IntPtr reserved, uint flags);
         [DllImport("kernel32.dll")] static extern bool FreeLibrary(IntPtr handle);
@@ -221,6 +280,10 @@ namespace Morror
         static extern int im_wireless_session_create(string id, ref CaptureOptions options, out ulong handle);
         [DllImport(Core, CallingConvention = CallingConvention.Cdecl)] static extern int im_session_get_status(ulong handle, ref CaptureStatus status);
         [DllImport(Core, CallingConvention = CallingConvention.Cdecl)] static extern int im_session_attach_preview(ulong handle, IntPtr window);
+        [DllImport(Core, CallingConvention = CallingConvention.Cdecl)] static extern int im_session_get_latest_video_timestamp(ulong handle, out long timestamp);
+        [DllImport(Core, CallingConvention = CallingConvention.Cdecl)]
+        static extern int im_session_copy_latest_video_frame(ulong handle, ref VideoFrameInfo info, [Out] byte[] buffer,
+            ref uint bufferSize, uint maxWidth, uint maxHeight);
         [DllImport(Core, CallingConvention = CallingConvention.Cdecl)] static extern int im_session_stop(ulong handle);
         [DllImport(Core, CallingConvention = CallingConvention.Cdecl)] static extern void im_session_destroy(ulong handle);
     }

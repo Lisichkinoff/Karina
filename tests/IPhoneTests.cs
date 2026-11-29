@@ -1,11 +1,13 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Morror;
@@ -28,7 +30,12 @@ class IPhoneTests
             await Task.Delay(20);
         }
     }
-    static T Get<T>(Window window, string name) where T : FrameworkElement { return (T)window.FindName(name); }
+    static T Get<T>(Window window, string name) where T : FrameworkElement
+    {
+        var element = window.FindName(name) as T;
+        var host = window.FindName("SetupHost") as ContentControl;
+        return element ?? (host == null ? null : (T)((FrameworkElement)host.Content).FindName(name));
+    }
     static void Click(Window window, string name) { Get<Button>(window, name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -36,6 +43,12 @@ class IPhoneTests
 
     [DllImport("user32.dll")]
     static extern bool GetClientRect(IntPtr handle, out ClientRect rect);
+    [DllImport("user32.dll")]
+    static extern bool IsWindow(IntPtr handle);
+    [DllImport("user32.dll")]
+    static extern bool GetWindowRect(IntPtr handle, out ClientRect rect);
+    [DllImport("user32.dll")]
+    static extern IntPtr SendMessage(IntPtr handle, int message, IntPtr wParam, IntPtr lParam);
 
     static void Snapshot(Window window, string name)
     {
@@ -87,23 +100,64 @@ class IPhoneTests
                 Check(Get<Button>(window, "Network").IsEnabled, "Network setup remains accessible while waiting for a phone");
 
                 engine.WirelessDevice = true;
+                await Until(() => engine.HasSession && engine.FrameChecks > 0);
+                Check(window.OwnedWindows.Count == 0 && !engine.AttachStarted,
+                    "Waiting for the first decoded frame keeps the connection window on screen");
+                engine.VideoReady = true;
                 await Until(() => engine.AttachStarted);
                 Check(!engine.AttachOnUiThread, "Native renderer attachment runs off the UI thread");
                 // A dispatcher continuation must run while the native renderer is held.
                 Check(window.IsVisible && !engine.Attached, "Window stays responsive during slow renderer creation");
                 engine.AttachGate.Set();
                 await Until(() => Get<TextBlock>(window, "Status").Text.Contains("iPhone подключён"));
+                var mirror = window.OwnedWindows.Cast<Window>().Single();
+                mirror.UpdateLayout();
+                bool visible = mirror.IsVisible;
+                bool separate = Get<Grid>(window, "Preview") == null;
+                var showStream = Get<Button>(window, "ShowStream");
+                if (!visible || mirror.Height <= mirror.Width || mirror.ResizeMode != ResizeMode.CanResize || !separate)
+                    throw new Exception("Invalid portrait stream window: " + mirror.Width + " × " + mirror.Height +
+                        ", visible=" + visible + ", separate=" + separate + ", resize=" + mirror.ResizeMode);
+                await Until(() => showStream.Visibility == Visibility.Visible);
+                Check(true, "A portrait stream opens in a separate resizable window");
+                await Until(() => !Get<TextBlock>(mirror, "StreamStatus").Text.Contains("—"));
+                Check(Get<TextBlock>(mirror, "StreamStatus").Text.EndsWith("FPS"), "The title bar displays the measured input frame rate");
                 var preview = engine.AttachedWindow;
                 ClientRect initial, resized;
                 Check(GetClientRect(preview, out initial), "iPhone attaches the preview to a valid child window");
+                var mirrorHandle = new WindowInteropHelper(mirror).Handle;
+                ClientRect bounds;
+                Check(GetWindowRect(mirrorHandle, out bounds) &&
+                    SendMessage(mirrorHandle, 0x84, IntPtr.Zero, new IntPtr(((bounds.Bottom - 2) << 16) | ((bounds.Right - 2) & 0xffff))) == new IntPtr(17),
+                    "The corner is a native drag-to-resize target");
+                Snapshot(mirror, "iphone-stream-window.png");
                 int polls = engine.StatusCalls;
-                window.Left += 22;
-                window.Width = Math.Max(window.MinWidth, window.Width - 66);
-                window.UpdateLayout();
+                mirror.Left += 22;
+                mirror.Width += 66;
+                mirror.Height -= 50;
+                mirror.UpdateLayout();
                 await Until(() => engine.StatusCalls > polls);
                 Check(engine.HasSession && engine.AttachedWindow == preview && engine.AttachCalls == 1 &&
-                    GetClientRect(preview, out resized) && resized.Right < initial.Right,
+                    GetClientRect(preview, out resized) && resized.Right > initial.Right && resized.Bottom < initial.Bottom,
                     "Moving and resizing iPhone keeps the same live preview window");
+                engine.Landscape = true;
+                await Until(() => mirror.ActualWidth > mirror.ActualHeight);
+                Check(engine.AttachCalls == 1, "Rotating the phone resizes the window without restarting the renderer");
+                Click(mirror, "Pin");
+                Check(mirror.Topmost, "Stream window can be pinned");
+                Click(mirror, "Fullscreen");
+                await Until(() => !Get<DockPanel>(mirror, "Caption").IsVisible);
+                Click(mirror, "Fullscreen");
+                await Until(() => Get<DockPanel>(mirror, "Caption").IsVisible);
+                Check(mirror.ResizeMode == ResizeMode.CanResize && engine.AttachedWindow == preview,
+                    "Exiting fullscreen restores resizing and retains the existing preview");
+                engine.WirelessDevice = false;
+                engine.Disconnected = true;
+                await Until(() => !mirror.IsVisible && !engine.HasSession);
+                Check(engine.Listening && !IsWindow(preview), "Disconnect closes the video window and keeps AirPlay ready for reconnect");
+                engine.Disconnected = false;
+                engine.WirelessDevice = true;
+                await Until(() => window.OwnedWindows.Count == 1 && engine.AttachCalls == 2);
                 engine.Failed = true;
                 await Until(() => Get<TextBlock>(window, "Status").Text.Contains("test decoder failure") && Get<Button>(window, "Start").IsEnabled);
                 Check(!engine.HasSession && !engine.Listening && Get<Button>(window, "Start").IsEnabled,
@@ -116,12 +170,21 @@ class IPhoneTests
                 Check(engine.UsbCalls == 1 && !engine.MetadataRefresh, "USB selection uses lightweight discovery");
                 Click(window, "Start");
                 await Until(() => Get<TextBlock>(window, "Status").Text.Contains("iPhone подключён"));
-                Check(!engine.LastStartWireless, "Selected USB device is passed to the USB session");
+                Check(!engine.LastStartWireless && !engine.LastUsbCompatibility, "USB starts with the phone's default capture resolution");
+                var usbWindow = window.OwnedWindows.Cast<Window>().Single();
+                usbWindow.Close();
+                await Until(() => !usbWindow.IsVisible && Get<Button>(window, "Start").IsEnabled);
+                Check(!engine.HasSession && window.IsVisible, "Closing the video stops USB and restores connection controls");
+                Get<CheckBox>(window, "UsbCompatibility").IsChecked = true;
+                Click(window, "Start");
+                await Until(() => Get<TextBlock>(window, "Status").Text.Contains("iPhone подключён"));
+                Check(engine.LastUsbCompatibility, "The optional lighter USB mode reaches the capture engine");
                 bool closed = false;
                 window.Closed += (s, e) => closed = true;
                 Click(window, "CloseButton");
                 await Until(() => closed);
-                Check(engine.Disposed && !engine.HasSession, "Closing waits for native cleanup before destroying preview");
+                Check(engine.Disposed && !engine.HasSession && engine.PreviewAliveOnStop,
+                    "Closing waits for native cleanup before destroying preview");
 
                 var slowEngine = new FakeEngine { SlowInitialize = true };
                 var slowWindow = new IPhoneMirrorDialog(slowEngine).Window;
@@ -148,10 +211,11 @@ class IPhoneTests
     sealed class FakeEngine : IIPhoneMirrorEngine
     {
         readonly int uiThread = Thread.CurrentThread.ManagedThreadId;
-        public int InitializeCalls, UsbCalls, AttachCalls, StatusCalls;
+        public int InitializeCalls, UsbCalls, AttachCalls, StatusCalls, FrameChecks;
         public IntPtr AttachedWindow;
-        public volatile bool Listening, WirelessDevice, AttachStarted, Attached, Failed, Disposed;
-        public bool AttachOnUiThread, MetadataRefresh, LastStartWireless, SlowInitialize;
+        public volatile bool Listening, WirelessDevice, AttachStarted, Attached, Failed, Disposed, VideoReady, Landscape, Disconnected;
+        public bool PreviewAliveOnStop;
+        public bool AttachOnUiThread, MetadataRefresh, LastStartWireless, LastUsbCompatibility, SlowInitialize;
         public readonly ManualResetEventSlim AttachGate = new ManualResetEventSlim();
         public readonly ManualResetEventSlim InitializeGate = new ManualResetEventSlim();
         public bool HasSession { get; private set; }
@@ -169,7 +233,12 @@ class IPhoneTests
         }
         public void Listen() { Listening = true; }
         public bool ReceiverReady() { return Listening; }
-        public void Start(IPhoneMirrorEngine.Device device, bool wifi) { LastStartWireless = wifi; HasSession = true; }
+        public void Start(IPhoneMirrorEngine.Device device, bool wifi, bool usbCompatibility)
+        {
+            LastStartWireless = wifi;
+            LastUsbCompatibility = usbCompatibility;
+            HasSession = true;
+        }
         public void Attach(IntPtr handle)
         {
             if (handle == IntPtr.Zero) throw new IOException("Missing preview HWND");
@@ -183,11 +252,23 @@ class IPhoneTests
         public IPhoneMirrorEngine.CaptureStatus Status()
         {
             Interlocked.Increment(ref StatusCalls);
-            return new IPhoneMirrorEngine.CaptureStatus { State = Failed ? 7 : 4, VideoFrames = 1,
-                Width = 1170, Height = 2532, Fps = 60, ErrorCode = Failed ? -4 : 0,
+            return new IPhoneMirrorEngine.CaptureStatus { State = Failed ? 7 : Disconnected ? 6 : 4, VideoFrames = (ulong)StatusCalls * 15,
+                Width = Landscape ? 2532u : 1170u, Height = Landscape ? 1170u : 2532u, Fps = 60,
+                FailureKind = Disconnected ? 8 : 0, ErrorCode = Failed ? -4 : 0,
                 FailureStage = Failed ? 7 : 0, Message = Failed ? "test decoder failure" : "" };
         }
-        public void Stop() { HasSession = false; }
+        public bool HasVideoFrame() { Interlocked.Increment(ref FrameChecks); return VideoReady; }
+        public BitmapSource CaptureFrame()
+        {
+            var image = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgr32, null, new byte[4], 4);
+            image.Freeze();
+            return image;
+        }
+        public void Stop()
+        {
+            if (HasSession) PreviewAliveOnStop = IsWindow(AttachedWindow);
+            HasSession = false;
+        }
         public void StopListening() { Listening = false; }
         public void Dispose() { Stop(); StopListening(); Disposed = true; }
     }

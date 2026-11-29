@@ -1,13 +1,10 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Automation;
 using System.Windows.Threading;
@@ -17,16 +14,25 @@ namespace Morror
     internal sealed class IPhoneMirrorDialog
     {
         readonly Window window;
+        readonly UserControl content;
+        readonly bool standalone;
         readonly IIPhoneMirrorEngine engine;
-        readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
-        PreviewHost preview;
-        bool busy, listening, closeRequested, allowClose;
-        DateTime started;
-        T Get<T>(string name) where T : FrameworkElement { return (T)window.FindName(name); }
+        readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
+        Task pendingPoll = Task.FromResult(0);
+        Task pendingAction = Task.FromResult(0), shutdown;
+        IPhoneStreamWindow streamWindow;
+        bool busy, listening, stopRequested, closeRequested, allowClose, standaloneClosing;
+        string deviceName;
+        readonly Stopwatch operationTime = new Stopwatch();
+        readonly Stopwatch frameSampleTime = new Stopwatch();
+        ulong sampledFrames;
+        int? sourceFps;
+        T Get<T>(string name) where T : FrameworkElement { return (T)content.FindName(name); }
         bool WiFi { get { return Get<ComboBox>("Transport").SelectedIndex == 1; } }
         void Status(string message)
         {
             var status = Get<TextBlock>("Status");
+            if (status.Text == message) return;
             status.Text = message;
             status.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
         }
@@ -37,30 +43,30 @@ namespace Morror
             network.Visibility = WiFi && !string.IsNullOrEmpty(network.Text) ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        internal IPhoneMirrorDialog(string directory) : this(new IPhoneMirrorEngine(directory)) { }
+        internal IPhoneMirrorDialog(string directory, Window owner = null) : this(new IPhoneMirrorEngine(directory), owner) { }
 
-        internal IPhoneMirrorDialog(IIPhoneMirrorEngine engine)
+        internal IPhoneMirrorDialog(IIPhoneMirrorEngine engine, Window owner = null)
         {
             this.engine = engine;
-            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("IPhoneWindow.xaml"))
-                window = (Window)XamlReader.Load(stream);
-            using (var style = Assembly.GetExecutingAssembly().GetManifestResourceStream("MainWindow.xaml"))
+            standalone = owner == null;
+            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("IPhonePage.xaml"))
+                content = (UserControl)XamlReader.Load(stream);
+            window = owner ?? CreateStandaloneWindow();
+            if (owner == null)
             {
-                var themeWindow = (Window)XamlReader.Load(style);
-                window.Resources.MergedDictionaries.Add(themeWindow.Resources);
-                // XamlReader registers even an unshown Window with Application.
-                // Keeping this temporary window alive prevents normal process exit.
-                themeWindow.Close();
+                ((ContentControl)window.FindName("SetupHost")).Content = content;
+                content.Margin = new Thickness(22, 8, 22, 16);
+                window.ContentRendered += (s, e) => Get<ComboBox>("Transport").Focus();
+                window.Closing += async (s, e) =>
+                {
+                    if (allowClose) return;
+                    e.Cancel = true;
+                    if (standaloneClosing) return;
+                    standaloneClosing = true;
+                    await Shutdown();
+                    await window.Dispatcher.InvokeAsync(new Action(() => { allowClose = true; window.Close(); }));
+                };
             }
-            using (var icon = Assembly.GetExecutingAssembly().GetManifestResourceStream("Morror.ico"))
-                window.Icon = System.Windows.Media.Imaging.BitmapFrame.Create(icon,
-                    System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
-            var workArea = SystemParameters.WorkArea;
-            window.MinWidth = Math.Min(window.MinWidth, workArea.Width);
-            window.MinHeight = Math.Min(window.MinHeight, workArea.Height);
-            window.Width = Math.Min(window.Width, workArea.Width);
-            window.Height = Math.Min(window.Height, workArea.Height);
-            WindowFrame.Bind(window, Get<Border>("WindowFrame"), Get<Button>("MinimizeButton"), Get<Button>("MaximizeButton"), Get<Button>("CloseButton"));
 
             Get<ComboBox>("Transport").SelectionChanged += async (s, e) =>
             {
@@ -73,27 +79,72 @@ namespace Morror
             Get<Button>("Network").Click += async (s, e) => await ConfigureNetwork();
             Get<Button>("Start").Click += async (s, e) => await Start();
             Get<Button>("Stop").Click += async (s, e) => await Stop();
+            Get<Button>("ShowStream").Click += (s, e) => Activate();
             // Show the window immediately. USB discovery is only needed when USB is selected.
-            window.Loaded += (s, e) => timer.Start();
-            timer.Tick += async (s, e) => await Poll();
-            window.Closing += async (s, e) =>
+            timer.Start();
+            timer.Tick += (s, e) =>
             {
-                if (allowClose) return;
-                e.Cancel = true;
-                closeRequested = true;
-                timer.Stop();
-                if (busy) { Status("Завершаем текущую операцию…"); return; }
-                busy = true;
-                UpdateButtons();
-                try { await Task.Run(() => engine.Dispose()); }
-                catch (Exception error) { Trace.WriteLine(error); }
-                RemovePreview();
-                await window.Dispatcher.InvokeAsync(new Action(() => { allowClose = true; window.Close(); }));
+                if (!busy && !closeRequested && pendingPoll.IsCompleted && (listening || engine.HasSession))
+                    pendingPoll = Poll();
             };
             TransportChanged();
         }
 
+        static Window CreateStandaloneWindow()
+        {
+            Window standalone;
+            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("IPhoneWindow.xaml"))
+                standalone = (Window)XamlReader.Load(stream);
+            using (var style = Assembly.GetExecutingAssembly().GetManifestResourceStream("MainWindow.xaml"))
+            {
+                var theme = (Window)XamlReader.Load(style);
+                standalone.Resources.MergedDictionaries.Add(theme.Resources);
+                theme.Close();
+            }
+            using (var icon = Assembly.GetExecutingAssembly().GetManifestResourceStream("Morror.ico"))
+                standalone.Icon = System.Windows.Media.Imaging.BitmapFrame.Create(icon,
+                    System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+            var workArea = SystemParameters.WorkArea;
+            standalone.MinWidth = Math.Min(standalone.MinWidth, workArea.Width);
+            standalone.MinHeight = Math.Min(standalone.MinHeight, workArea.Height);
+            standalone.Width = Math.Min(standalone.Width, workArea.Width);
+            standalone.MaxHeight = workArea.Height;
+            WindowFrame.Bind(standalone, (Border)standalone.FindName("WindowFrame"), (Button)standalone.FindName("MinimizeButton"),
+                (Button)standalone.FindName("MaximizeButton"), (Button)standalone.FindName("CloseButton"));
+            return standalone;
+        }
+
         internal Window Window { get { return window; } }
+        internal UserControl Content { get { return content; } }
+        internal bool Active { get { return busy || listening || streamWindow != null || engine.HasSession || !pendingPoll.IsCompleted; } }
+
+        internal Task Shutdown()
+        {
+            if (shutdown == null) shutdown = ShutdownSession();
+            return shutdown;
+        }
+
+        async Task ShutdownSession()
+        {
+            closeRequested = true;
+            timer.Stop();
+            if (busy) Status("Завершаем текущую операцию…");
+            UpdateButtons();
+            await pendingAction;
+            await pendingPoll;
+            try { await Task.Run(() => engine.Dispose()); }
+            catch (Exception error) { Trace.WriteLine(error); }
+            listening = false;
+            CloseStream();
+        }
+
+        internal void Activate()
+        {
+            if (closeRequested) return;
+            if (window.WindowState == WindowState.Minimized) SystemCommands.RestoreWindow(window);
+            if (streamWindow != null) streamWindow.Activate();
+            else window.Activate();
+        }
 
         void TransportChanged()
         {
@@ -117,26 +168,39 @@ namespace Morror
             bool idle = !busy && !active && !closeRequested;
             Get<ComboBox>("Transport").IsEnabled = idle;
             Get<ComboBox>("Devices").IsEnabled = idle;
+            Get<CheckBox>("UsbCompatibility").IsEnabled = idle;
             Get<Button>("Refresh").IsEnabled = idle;
             Get<Button>("Driver").IsEnabled = idle;
             Get<Button>("Network").IsEnabled = !busy && !engine.HasSession && !closeRequested;
             Get<Button>("Start").IsEnabled = idle && (WiFi || Get<ComboBox>("Devices").SelectedItem != null);
+            Get<Button>("Start").Visibility = active ? Visibility.Collapsed : Visibility.Visible;
             Get<Button>("Stop").IsEnabled = !busy && active && !closeRequested;
+            Get<Button>("ShowStream").Visibility = streamWindow == null ? Visibility.Collapsed : Visibility.Visible;
         }
 
-        async Task Run(Func<Task> operation)
+        Task Run(Func<Task> operation)
         {
-            if (busy || closeRequested) return;
+            if (busy || closeRequested) return Task.FromResult(0);
             busy = true;
             UpdateButtons();
-            try { await operation(); }
+            pendingAction = RunAction(operation);
+            return pendingAction;
+        }
+
+        async Task RunAction(Func<Task> operation)
+        {
+            try
+            {
+                await pendingPoll;
+                if (!closeRequested) await operation();
+            }
             catch (Exception error) { Trace.WriteLine(error); Status(error.Message); }
             finally
             {
                 busy = false;
                 UpdateButtons();
             }
-            if (closeRequested) await window.Dispatcher.InvokeAsync(new Action(window.Close));
+            if (!closeRequested && stopRequested) await Stop();
         }
 
         Task RefreshUsb()
@@ -159,10 +223,12 @@ namespace Morror
         {
             return Run(async () =>
             {
-                if (listening) await StopSession();
+                if (engine.HasSession) return;
                 Status("Разрешаем AirPlay в частной сети. Windows запросит права администратора…");
-                await IPhoneNetwork.Configure();
-                Status("Правила AirPlay добавлены для частной сети. Запустите AirPlay и откройте «Повтор экрана» на iPhone.");
+                await IPhoneNetwork.Configure(Path.GetDirectoryName(engine.DriverTool));
+                if (closeRequested) return;
+                if (listening) await StopSession();
+                await StartAirPlay();
             });
         }
 
@@ -183,141 +249,180 @@ namespace Morror
         {
             return Run(async () =>
             {
-                if (WiFi)
-                {
-                    Status("Запускаем приёмник AirPlay…");
-                    string network = await Task.Run(() => IPhoneNetwork.Describe());
-                    Get<TextBlock>("NetworkStatus").Text = network;
-                    UpdateNetworkStatus();
-                    await Task.Run(() => { engine.Initialize(); engine.Listen(); });
-                    listening = true;
-                    started = DateTime.UtcNow;
-                }
+                if (WiFi) await StartAirPlay();
                 else
                 {
                     var device = Get<ComboBox>("Devices").SelectedItem as IPhoneMirrorEngine.Device?;
-                    if (device.HasValue) await StartPreview(device.Value, false);
+                    if (device.HasValue) await StartSession(device.Value, false);
                 }
             });
         }
 
-        async Task StartPreview(IPhoneMirrorEngine.Device device, bool wifi)
+        async Task StartAirPlay()
         {
-            Status("Подключаем экран iPhone…");
-            Exception startupFailure = null;
-            try
-            {
-                await Task.Run(() => engine.Start(device, wifi));
-                preview = new PreviewHost();
-                Get<Grid>("Preview").Children.Add(preview);
-                preview.UpdateLayout();
-                var handle = preview.Handle;
-                await Task.Run(() => engine.Attach(handle));
-                started = DateTime.UtcNow;
-            }
-            catch (Exception error) { startupFailure = error; }
-            if (startupFailure == null) return;
-            // Finish native teardown before destroying the preview handle.
-            try { await Task.Run(() => engine.Stop()); }
-            finally { RemovePreview(); }
-            throw startupFailure;
+            Status("Запускаем приёмник AirPlay…");
+            Get<TextBlock>("NetworkStatus").Text = await Task.Run(() => IPhoneNetwork.Describe());
+            UpdateNetworkStatus();
+            if (closeRequested) return;
+            await Task.Run(() => { engine.Initialize(); engine.Listen(); });
+            listening = true;
+            operationTime.Restart();
         }
 
-        Task Poll()
+        async Task StartSession(IPhoneMirrorEngine.Device device, bool wifi)
         {
-            if (!listening && !engine.HasSession) return Task.FromResult(0);
-            return Run(async () =>
+            Status("Подключаем экран iPhone…");
+            bool compatibilityMode = !wifi && Get<CheckBox>("UsbCompatibility").IsChecked == true;
+            await Task.Run(() => engine.Start(device, wifi, compatibilityMode));
+            deviceName = device.Label;
+            operationTime.Restart();
+        }
+
+        async Task Poll()
+        {
+            Exception failure = null;
+            try { await PollConnection(); }
+            catch (Exception error) { failure = error; }
+            if (failure != null)
             {
-                Exception failure = null;
-                try
+                Trace.WriteLine(failure);
+                try { await StopSession(); }
+                catch (Exception error) { Trace.WriteLine(error); }
+                Status(failure.Message);
+            }
+            UpdateButtons();
+        }
+
+        async Task PollConnection()
+        {
+            if (engine.HasSession)
+            {
+                var state = await Task.Run(() => engine.Status());
+                if (closeRequested || busy) return;
+                if (state.State == 6 || state.State == 7 || state.FailureKind != 0)
                 {
-                    if (engine.HasSession)
+                    bool disconnected = state.FailureKind == 8 || (state.State == 6 && state.FailureKind == 0);
+                    await StopSession(!WiFi || !disconnected);
+                    Status(disconnected ? "iPhone отключился." :
+                        "Трансляция завершилась (код " + state.ErrorCode + ", этап " + state.FailureStage + "). " + state.Message +
+                        (WiFi ? "" : " Проверьте «Настроить USB в Windows» и переподключите кабель."));
+                    return;
+                }
+                if (streamWindow == null)
+                {
+                    bool ready = state.State == 4 && state.Width > 0 && state.Height > 0 &&
+                        await Task.Run(() => engine.HasVideoFrame());
+                    if (closeRequested || busy) return;
+                    if (!ready)
                     {
-                        var state = await Task.Run(() => engine.Status());
-                        if (state.State == 6 || state.State == 7 || state.FailureKind != 0)
-                        {
-                            await StopSession();
-                            Status(state.FailureKind == 8 ? "iPhone отключился." :
-                                "Трансляция завершилась (код " + state.ErrorCode + ", этап " + state.FailureStage + "). " + state.Message +
-                                (WiFi ? "" : " Проверьте «Настроить USB в Windows» и переподключите кабель."));
-                        }
-                        else if (state.State == 4 && state.VideoFrames > 0)
-                            Status("iPhone подключён · " + state.Width + " × " + state.Height + " · " + Math.Round(state.Fps) + " FPS");
-                        else if (DateTime.UtcNow - started > TimeSpan.FromSeconds(25))
+                        if (operationTime.Elapsed.TotalSeconds > 25)
                             throw new IOException("iPhone не передал изображение. Разблокируйте телефон и попробуйте снова.");
                         return;
                     }
-                    bool ready = await Task.Run(() => engine.ReceiverReady());
-                    if (!ready)
-                    {
-                        if (DateTime.UtcNow - started > TimeSpan.FromSeconds(15))
-                            throw new IOException("AirPlay не запустился. Проверьте доступ к частной сети в брандмауэре Windows.");
-                        return;
-                    }
-                    var devices = await Task.Run(() => engine.Devices(true, false));
-                    if (devices.Length == 0) Status(DateTime.UtcNow - started > TimeSpan.FromSeconds(15)
-                        ? "iPhone пока не обнаружен. Если Morror отсутствует в «Повторе экрана», нажмите «Настроить сеть AirPlay». Проверьте общую сеть, VPN и изоляцию устройств в роутере."
-                        : "Приёмник AirPlay запущен; ожидаем iPhone. Откройте Пункт управления → «Повтор экрана» → Morror.");
-                    else await StartPreview(devices.First(), true);
+                    streamWindow = new IPhoneStreamWindow(window, state, () => Stop(), () => Capture(), standalone);
+                    var handle = streamWindow.Show();
+                    await Task.Run(() => engine.Attach(handle));
+                    if (closeRequested || busy) return;
                 }
-                catch (Exception error) { failure = error; }
-                if (failure == null) return;
-                await StopSession();
-                throw failure;
+                Status("iPhone подключён · " + deviceName + (WiFi ? " · AirPlay" : " · USB"));
+                UpdateFrameRate(state.VideoFrames);
+                streamWindow.Update(state, sourceFps);
+                return;
+            }
+            bool receiverReady = await Task.Run(() => engine.ReceiverReady());
+            if (closeRequested || busy) return;
+            if (!receiverReady)
+            {
+                if (operationTime.Elapsed.TotalSeconds > 15)
+                    throw new IOException("AirPlay не запустился. Проверьте доступ к частной сети в брандмауэре Windows.");
+                return;
+            }
+            var devices = await Task.Run(() => engine.Devices(true, false));
+            if (closeRequested || busy) return;
+            if (devices.Length != 0) await StartSession(devices[0], true);
+            else Status(operationTime.Elapsed.TotalSeconds > 15
+                ? "Если Morror не видно в «Повторе экрана», нажмите «Настроить сеть AirPlay». Проверьте, что оба устройства подключены к одному роутеру, и отключите VPN для проверки."
+                : "Приёмник AirPlay запущен, ожидаем iPhone. Откройте Пункт управления → «Повтор экрана» → Morror.");
+        }
+
+        void UpdateFrameRate(ulong frames)
+        {
+            if (!frameSampleTime.IsRunning || frames < sampledFrames)
+            {
+                sampledFrames = frames;
+                frameSampleTime.Restart();
+            }
+            double seconds = frameSampleTime.Elapsed.TotalSeconds;
+            if (seconds < 1) return;
+            sourceFps = (int)Math.Round((frames - sampledFrames) / seconds);
+            sampledFrames = frames;
+            frameSampleTime.Restart();
+        }
+
+        Task Capture()
+        {
+            return Run(async () =>
+            {
+                if (streamWindow == null) return;
+                try
+                {
+                    var image = await Task.Run(() => engine.CaptureFrame());
+                    Clipboard.SetImage(image);
+                    streamWindow.SetScreenshotFeedback(IPhoneStreamWindow.ScreenshotCopied);
+                }
+                catch (Exception error)
+                {
+                    Trace.WriteLine(error);
+                    streamWindow.SetScreenshotFeedback("Не удалось скопировать кадр. Повторите попытку.");
+                }
             });
         }
 
         Task Stop()
         {
+            if (busy)
+            {
+                stopRequested = !closeRequested;
+                return Task.FromResult(0);
+            }
+            stopRequested = false;
             return Run(async () =>
             {
                 Status("Останавливаем трансляцию…");
-                await StopSession();
-                Status("Трансляция остановлена.");
+                try
+                {
+                    await StopSession();
+                    Status("Трансляция остановлена.");
+                }
+                finally { Activate(); }
             });
         }
 
-        async Task StopSession()
+        async Task StopSession(bool stopReceiver = true)
         {
             try
             {
                 await Task.Run(() =>
                 {
                     try { engine.Stop(); }
-                    finally { engine.StopListening(); }
+                    finally { if (stopReceiver) engine.StopListening(); }
                 });
             }
             finally
             {
-                listening = false;
-                RemovePreview();
+                if (stopReceiver) listening = false;
+                operationTime.Restart();
+                CloseStream();
             }
         }
 
-        void RemovePreview()
+        void CloseStream()
         {
-            if (preview == null) return;
-            Get<Grid>("Preview").Children.Remove(preview);
-            preview.Dispose();
-            preview = null;
-        }
-
-        sealed class PreviewHost : HwndHost
-        {
-            protected override HandleRef BuildWindowCore(HandleRef parent)
-            {
-                IntPtr hwnd = CreateWindowEx(0, "STATIC", null, 0x56000000, 0, 0, 1, 1, parent.Handle,
-                    IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
-                if (hwnd == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-                return new HandleRef(this, hwnd);
-            }
-
-            protected override void DestroyWindowCore(HandleRef hwnd) { DestroyWindow(hwnd.Handle); }
-
-            [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-            static extern IntPtr CreateWindowEx(int style, string className, string text, uint windowStyle, int x, int y,
-                int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr value);
-            [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr hwnd);
+            if (streamWindow == null) return;
+            streamWindow.Close();
+            streamWindow = null;
+            frameSampleTime.Reset();
+            sourceFps = null;
         }
     }
 }

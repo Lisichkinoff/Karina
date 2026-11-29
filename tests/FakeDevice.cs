@@ -4,6 +4,8 @@ using System.IO;
 using System.Reflection;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
 using System.Windows;
 
 class FakeDevice
@@ -22,6 +24,22 @@ class FakeDevice
         int quote = command.IndexOf('\'');
         return command.Substring(quote + 1, command.Length - quote - 2).Replace("'\\''", "'");
     }
+
+    static void CopySlow(string source, string destination)
+    {
+        using (var input = File.OpenRead(source))
+        using (var output = new FileStream(destination, FileMode.Create, FileAccess.Write, FileShare.ReadWrite))
+        {
+            byte[] buffer = new byte[256 * 1024];
+            int bytes;
+            while ((bytes = input.Read(buffer, 0, buffer.Length)) != 0)
+            {
+                output.Write(buffer, 0, bytes);
+                output.Flush();
+                Thread.Sleep(350);
+            }
+        }
+    }
     [STAThread]
     static int Main(string[] args)
     {
@@ -38,14 +56,17 @@ class FakeDevice
             }
             if (pull >= 0)
             {
-                if (args[pull+1].EndsWith("/fail.png")) { File.WriteAllBytes(args[pull+2],new byte[]{1,2,3}); return 1; }
+                if (args[pull+1].EndsWith("/fail.png") && !File.Exists(Path.Combine(Storage, "allow-fixture-failed-download")))
+                { File.WriteAllBytes(args[pull+2],new byte[]{1,2,3}); return 1; }
+                if (Path.GetFileName(args[pull+1]).StartsWith("slow-transfer-")) { CopySlow(Local(args[pull+1]), args[pull+2]); return 0; }
                 File.Copy(Local(args[pull+1]), args[pull+2], false); return 0;
             }
             if (push >= 0)
             {
                 if (Path.GetFileName(args[push+1]).StartsWith("fail-send-")) { File.WriteAllBytes(Local(args[push+2]),new byte[]{1,2,3}); return 1; }
                 if (Path.GetFileName(args[push+1]).StartsWith("short-send-")) { File.WriteAllBytes(Local(args[push+2]),new byte[]{1}); return 0; }
-                File.Copy(args[push+1], Local(args[push+2]), false);
+                if (Path.GetFileName(args[push+1]).StartsWith("slow-transfer-")) CopySlow(args[push+1], Local(args[push+2]));
+                else File.Copy(args[push+1], Local(args[push+2]), true);
                 if (File.Exists(Path.Combine(Storage, "send-second-phone"))) File.WriteAllText(Path.Combine(Storage, "last-send-target"), args[1]);
                 return 0;
             }
@@ -53,6 +74,21 @@ class FakeDevice
             {
                 string command = args[3];
                 if (command == "ip -o -4 addr show") { Console.WriteLine("1: lo inet 127.0.0.1/8\n4: wlan0 inet 192.168.1.20/24 brd 192.168.1.255"); return 0; }
+                if (command == "getprop ro.serialno") { Console.WriteLine(args[1]); return 0; }
+                if (command.StartsWith("find "))
+                {
+                    string remote = LastShellArgument(command.Substring(0, command.IndexOf(" -mindepth ", StringComparison.Ordinal)));
+                    string folder = Local(remote);
+                    if (!Directory.Exists(folder)) return 1;
+                    foreach (string path in Directory.EnumerateFileSystemEntries(folder))
+                    {
+                        bool directory = Directory.Exists(path);
+                        long bytes = directory ? 0 : new FileInfo(path).Length;
+                        long seconds = (long)(File.GetLastWriteTimeUtc(path) - new DateTime(1970, 1, 1)).TotalSeconds;
+                        Console.WriteLine((directory ? "41ff" : "81ff") + "|" + bytes + "|" + seconds + "|" + remote + "/" + Path.GetFileName(path));
+                    }
+                    return 0;
+                }
                 if (command.StartsWith("ls -1pa -- "))
                 {
                     string folder = Local(LastShellArgument(command));
@@ -62,9 +98,28 @@ class FakeDevice
                     return 0;
                 }
                 if (command.StartsWith("mkdir -p -- ")) { Directory.CreateDirectory(Local(LastShellArgument(command))); return 0; }
-                if (command.StartsWith("test ! -e ")) return File.Exists(Local(LastShellArgument(command))) ? 1 : 0;
+                if (command.StartsWith("test ! -e "))
+                {
+                    string path = Local(LastShellArgument(command));
+                    return File.Exists(path) || Directory.Exists(path) ? 1 : 0;
+                }
+                if (command.StartsWith("mv -nT -- "))
+                {
+                    var paths = Regex.Matches(command, @"'((?:[^']|'\\'')*)'").Cast<Match>()
+                        .Select(match => Local(match.Groups[1].Value.Replace("'\\''", "'"))).ToArray();
+                    if (paths.Length != 4 || File.Exists(paths[1]) || Directory.Exists(paths[1])) return 1;
+                    File.Move(paths[0], paths[1]);
+                    return 0;
+                }
                 if (command.StartsWith("rm -f -- ")) { File.Delete(Local(LastShellArgument(command))); return 0; }
-                if (command.StartsWith("stat -c %s -- ")) { Console.WriteLine(new FileInfo(Local(LastShellArgument(command))).Length); return 0; }
+                if (command.StartsWith("stat -c %s -- "))
+                {
+                    var file = new FileInfo(Local(LastShellArgument(command)));
+                    if (!file.Exists) return 1;
+                    Console.WriteLine(file.Length);
+                    return 0;
+                }
+                if (command.StartsWith("realpath -- ")) { Console.WriteLine(LastShellArgument(command)); return 0; }
                 if (command.StartsWith("content call ")) { Console.WriteLine(command.Contains("no-index-") ? "Error: media scan unavailable" : "Result: Bundle[{}]"); return 0; }
                 if (command.StartsWith("content query ")) { Console.WriteLine(command.Contains("no-index-") ? "No result found." : "Row: 0 _id=42, mime_type=image/png"); return 0; }
                 if (command.StartsWith("am start ")) { Console.WriteLine("Starting: Intent"); return 0; }

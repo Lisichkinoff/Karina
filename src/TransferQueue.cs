@@ -1,0 +1,180 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Controls;
+
+namespace Morror
+{
+    internal sealed class LocalTransferItem
+    {
+        internal readonly string Id = Guid.NewGuid().ToString("N");
+        public string FullName { get; private set; }
+        public string Name { get { return IsDirectory ? RelativeFolder + "/" :
+            (RelativeFolder.Length == 0 ? "" : RelativeFolder + "/") + Path.GetFileName(FullName); } }
+        internal string RelativeFolder { get; private set; }
+        internal bool IsDirectory { get; private set; }
+        internal long? Bytes { get; private set; }
+        internal string TargetDevice, TargetFolder, TargetPath;
+        internal bool CommitAttempted;
+
+        internal LocalTransferItem(string path, string relativeFolder, bool isDirectory = false)
+        {
+            FullName = Path.GetFullPath(path);
+            RelativeFolder = relativeFolder;
+            IsDirectory = isDirectory;
+            Bytes = isDirectory ? 0 : Size(FullName);
+        }
+
+        static long? Size(string path)
+        {
+            try { return new FileInfo(path).Length; }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+
+        internal static List<LocalTransferItem> Expand(IEnumerable<string> paths, CancellationToken token, out int skipped)
+        {
+            var items = new List<LocalTransferItem>();
+            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            skipped = 0;
+            foreach (string path in paths.OrderBy(path => path.Length))
+                AddPath(path, "", items, visited, token, ref skipped);
+            return items;
+        }
+
+        static void AddPath(string path, string parent, List<LocalTransferItem> items, HashSet<string> visited,
+            CancellationToken token, ref int skipped)
+        {
+            token.ThrowIfCancellationRequested();
+            string full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
+            if (full.Length == 0 || full.EndsWith(":", StringComparison.Ordinal)) { skipped++; return; }
+            if (!visited.Add(full)) return;
+            try
+            {
+                var attributes = File.GetAttributes(full);
+                if ((attributes & FileAttributes.ReparsePoint) != 0) { skipped++; return; }
+                if ((attributes & FileAttributes.Directory) == 0)
+                {
+                    items.Add(new LocalTransferItem(full, parent));
+                    return;
+                }
+                string folder = (parent.Length == 0 ? "" : parent + "/") + FileTransfer.SafeName(Path.GetFileName(full));
+                items.Add(new LocalTransferItem(full, folder, true));
+                foreach (string child in Directory.EnumerateFileSystemEntries(full))
+                    AddPath(child, folder, items, visited, token, ref skipped);
+            }
+            catch (IOException) { skipped++; }
+            catch (UnauthorizedAccessException) { skipped++; }
+        }
+    }
+
+    internal sealed class TransferJob : INotifyPropertyChanged
+    {
+        public string Name { get; private set; }
+        public string State { get; private set; }
+        internal readonly long? Bytes;
+        internal readonly Func<CancellationToken, Action<long, long>, Task> Copy;
+        public event PropertyChangedEventHandler PropertyChanged;
+
+        internal TransferJob(string name, long? bytes, Func<CancellationToken, Action<long, long>, Task> copy)
+        {
+            Name = name;
+            Bytes = bytes;
+            Copy = copy;
+            State = "Ожидает";
+        }
+
+        internal void SetState(string value)
+        {
+            State = value;
+            var changed = PropertyChanged;
+            if (changed != null) changed(this, new PropertyChangedEventArgs("State"));
+        }
+    }
+
+    internal sealed class TransferQueue
+    {
+        readonly List<TransferJob> jobs;
+        readonly long?[] sizes;
+        long completedBytes;
+        internal int Completed { get; private set; }
+        internal int Count { get { return jobs.Count; } }
+        internal bool HasRemaining { get { return Completed < Count; } }
+        internal string CurrentName { get { return HasRemaining ? jobs[Completed].Name : ""; } }
+        internal string Summary { get { return Completed + " из " + Count; } }
+        internal IEnumerable<TransferJob> Items { get { return jobs; } }
+
+        internal TransferQueue(IEnumerable<TransferJob> jobs)
+        {
+            this.jobs = jobs.ToList();
+            sizes = this.jobs.Select(job => job.Bytes).ToArray();
+        }
+
+        internal async Task Run(CancellationToken token, ProgressBar bar, Action<string> status)
+        {
+            while (HasRemaining)
+            {
+                token.ThrowIfCancellationRequested();
+                var job = jobs[Completed];
+                var time = Stopwatch.StartNew();
+                job.SetState("Передаётся");
+                Report(bar, status, job.Name, 0, 0);
+                try
+                {
+                    await job.Copy(token, (bytes, total) =>
+                    {
+                        sizes[Completed] = total;
+                        Report(bar, status, job.Name, Math.Min(bytes, total), bytes / Math.Max(0.25, time.Elapsed.TotalSeconds));
+                    });
+                }
+                catch (OperationCanceledException) { job.SetState("Отменено"); throw; }
+                catch (Exception) { job.SetState("Ошибка"); throw; }
+                job.SetState("Готово");
+                completedBytes += sizes[Completed].GetValueOrDefault();
+                Completed++;
+            }
+            bar.IsIndeterminate = false;
+            bar.Value = bar.Maximum;
+        }
+
+        void Report(ProgressBar bar, Action<string> status, string name, long bytes, double speed)
+        {
+            long overall = completedBytes + bytes;
+            long? total = sizes.All(size => size.HasValue) ? (long?)sizes.Sum(size => size.Value) : null;
+            bool countAvailable = total.HasValue && total.Value > 0;
+            bar.IsIndeterminate = !countAvailable;
+            if (countAvailable)
+            {
+                bar.Maximum = total.Value;
+                bar.Value = overall;
+            }
+            string text = "Готово " + Summary + " · " + name + "\n" + FormatBytes(overall);
+            if (countAvailable) text += " / " + FormatBytes(total.Value);
+            if (speed > 0)
+            {
+                text += " · " + FormatBytes((long)speed) + "/с";
+                if (countAvailable && total.Value > overall)
+                {
+                    double seconds = Math.Min(TimeSpan.MaxValue.TotalSeconds / 2, (total.Value - overall) / speed);
+                    var eta = TimeSpan.FromSeconds(seconds);
+                    text += " · ≈ " + (eta.TotalHours >= 1 ? (int)eta.TotalHours + " ч " + eta.Minutes + " мин" :
+                        eta.TotalMinutes >= 1 ? (int)eta.TotalMinutes + " мин " + eta.Seconds + " с" : Math.Max(1, eta.Seconds) + " с");
+                }
+            }
+            status(text);
+        }
+
+        internal static string FormatBytes(long bytes)
+        {
+            if (bytes < 1024) return bytes + " Б";
+            if (bytes < 1024L * 1024) return (bytes / 1024.0).ToString("0.#") + " КБ";
+            if (bytes < 1024L * 1024 * 1024) return (bytes / (1024.0 * 1024)).ToString("0.##") + " МБ";
+            return (bytes / (1024.0 * 1024 * 1024)).ToString("0.##") + " ГБ";
+        }
+    }
+}

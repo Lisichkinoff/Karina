@@ -12,7 +12,7 @@ An Android phone or tablet can act as an extended Windows display. Windows appli
 
 If the stream drops, reconnect the device using the same connection and select **«Возобновить»** (Resume) to restart with the previous settings.
 
-Open **«Скачать Morror Монитор на Android по QR-коду»** in the second-screen window. Select an authorized Android device connected by USB or wireless debugging. Morror transfers the bundled APK through that connection. Scan the download QR with the camera on the selected phone or click **«Установить на подключённый Android»** to install it from Windows.
+Open **«Скачать Morror Монитор на Android по QR-коду»** in the **«Второй экран»** section of the main window. Select an authorized Android device connected by USB or wireless debugging. Morror transfers the bundled APK through that connection. Scan the download QR with the camera on the selected phone or click **«Установить на подключённый Android»** to install it from Windows.
 
 To download before pairing, select your PC's address on the same local network as your phone. If Windows Firewall blocks the connection, **«Разрешить скачивание в Windows»** requests a temporary rule scoped to the current app, address, port and local subnet. Scan the download code with the Android camera, open the APK and confirm installation. The code expires after five minutes or when you close the section.
 

@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -14,6 +15,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using CheckBox = System.Windows.Controls.CheckBox;
 using ComboBox = System.Windows.Controls.ComboBox;
+using UserControl = System.Windows.Controls.UserControl;
 using Morror;
 
 class DesktopTests
@@ -229,12 +231,40 @@ class DesktopTests
                     await Until(() => !Field<bool>(secondScreenDialog,"busy"));
                     secondScreenWindow.Width = Math.Min(920, SystemParameters.WorkArea.Width);
                     secondScreenWindow.Height = Math.Min(1040, SystemParameters.WorkArea.Height);
-                    secondScreenShown = ((ComboBox)secondScreenWindow.FindName("MonitorTransport")).IsVisible;
+                    secondScreenShown = ((ComboBox)secondScreenDialog.Content.FindName("MonitorTransport")).IsVisible;
                     Snapshot(secondScreenWindow, "second-screen-design.png");
                     ((System.Windows.Controls.Button)secondScreenWindow.FindName("ScreenTitleClose")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 };
                 secondScreenDialog.Show();
                 Check(secondScreenShown && !secondScreenWindow.IsVisible, "Second-screen dialog uses the shared theme and its custom title close button closes the idle session");
+                int windowCount = application.Windows.Count;
+                ((System.Windows.Controls.Button)window.FindName("IPhoneTask")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                var iPhoneSetup = (ContentControl)window.FindName("IPhoneSetup");
+                var iPhoneActions = (ContentControl)window.FindName("IPhoneActions");
+                var iPhonePage = (UserControl)iPhoneSetup.Content;
+                window.UpdateLayout();
+                Check(application.Windows.Count == windowCount && iPhoneSetup.IsVisible && iPhoneActions.IsVisible &&
+                    ((System.Windows.Controls.Button)iPhonePage.FindName("Start")).IsVisible &&
+                    !((FrameworkElement)window.FindName("AndroidSetup")).IsVisible,
+                    "The iPhone task opens its connection page and actions inside the main window");
+                Snapshot(window, "main-iphone-page.png");
+                ((System.Windows.Controls.Button)window.FindName("SecondScreenButton")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                var monitorSetup = (ContentControl)window.FindName("SecondScreenSetup");
+                var monitorActions = (ContentControl)window.FindName("SecondScreenActions");
+                var monitorPage = (UserControl)monitorSetup.Content;
+                await Until(() => ((ComboBox)monitorPage.FindName("MonitorDevices")).Items.Count > 0);
+                Check(application.Windows.Count == windowCount && monitorSetup.IsVisible && monitorActions.IsVisible &&
+                    ((System.Windows.Controls.Button)monitorPage.FindName("MonitorStart")).IsVisible && !iPhoneSetup.IsVisible,
+                    "The Second screen sidebar link reuses the main window and loads the Android device list");
+                Snapshot(window, "main-second-screen-page.png");
+                ((System.Windows.Controls.Button)window.FindName("IPhoneButton")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                Check(iPhoneSetup.Content == iPhonePage && iPhoneSetup.IsVisible && !monitorSetup.IsVisible,
+                    "Switching tasks reuses the configured pages without opening a window");
+                ((System.Windows.Controls.Button)window.FindName("OverviewNav")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                Check(application.Windows.Count == windowCount && !iPhoneSetup.IsVisible && !monitorSetup.IsVisible,
+                    "Home returns to the task cards without opening or closing a dialog");
+                ((System.Windows.Controls.Button)window.FindName("AndroidTask")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                await Until(() => !Field<bool>(controller, "refreshing"));
                 var clipboardPng = new System.Windows.DataObject();
                 var pixels = new byte[160 * 100 * 4];
                 for (int p = 0; p < pixels.Length; p += 4) { pixels[p] = (byte)(70 + p / 4 % 160); pixels[p + 1] = (byte)(100 + p / 640); pixels[p + 2] = 60; pixels[p + 3] = 255; }
@@ -245,6 +275,7 @@ class DesktopTests
                 string galleryPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FakeRuntime", "Storage", "DCIM", "Camera", gallery);
                 Directory.CreateDirectory(Path.Combine(galleryPath, "Альбом"));
                 for (int photo = 1; photo <= 13; photo++) File.WriteAllBytes(Path.Combine(galleryPath, "Фото " + photo.ToString("00") + ".png"), testPng.ToArray());
+                File.SetLastWriteTimeUtc(Path.Combine(galleryPath, "Фото 02.png"), DateTime.UtcNow.AddHours(3));
                 var fileDialog = new TransferDialog(window, new FileTransfer(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"FakeRuntime","adb.exe"),"TEST-PHONE"), "Тестовое устройство", Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Received-Test"), () => clipboardPng);
                 var fileWindow = Field<Window>(fileDialog,"window");
                 bool fileUiReady = false;
@@ -291,6 +322,29 @@ class DesktopTests
                     Check(chosen.SetEquals(new[] { failedPhoto }) && Directory.GetFiles(retryFolder).Length == 1 &&
                         ((TextBlock)fileWindow.FindName("TransferStatus")).Text.Contains("1 из 2"),
                         "A failed batch keeps completed originals and leaves unfinished files selected for retry");
+                    string allowRetry = Path.Combine(storage, "allow-fixture-failed-download");
+                    File.WriteAllBytes(Path.Combine(galleryPath, "fail.png"), testPng.ToArray());
+                    var retry = (System.Windows.Controls.Button)fileWindow.FindName("RetryBatch");
+                    try
+                    {
+                        File.WriteAllText(allowRetry, "fixture");
+                        Check(retry.IsVisible, "A failed download exposes the retry action");
+                        retry.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                        await Until(() => !Field<bool>(fileDialog, "busy") && !retry.IsVisible);
+                        Check(chosen.Count == 0 && Directory.GetFiles(retryFolder).Length == 2, "Retry transfers only the unfinished download");
+                    }
+                    finally { File.Delete(allowRetry); }
+                    ((ComboBox)fileWindow.FindName("RemoteView")).SelectedIndex = 1;
+                    ((System.Windows.Controls.TextBox)fileWindow.FindName("RemoteSearch")).Text = "фото 1";
+                    Check(galleryList.Items.Count == 4 && ((RemoteEntry)galleryList.Items[0]).Bytes.HasValue &&
+                        ((RemoteEntry)galleryList.Items[0]).Modified.HasValue, "Details view shows metadata and searches all pages by name");
+                    ((System.Windows.Controls.TextBox)fileWindow.FindName("RemoteSearch")).Text = "";
+                    ((ComboBox)fileWindow.FindName("RemoteSort")).SelectedIndex = 1;
+                    Check(((RemoteEntry)galleryList.Items[1]).Name == "Фото 02.png" &&
+                        galleryList.Items.Cast<RemoteEntry>().Where(item => !item.IsDirectory).Select(item => item.Modified)
+                        .SequenceEqual(galleryList.Items.Cast<RemoteEntry>().Where(item => !item.IsDirectory).Select(item => item.Modified).OrderByDescending(date => date)),
+                        "Date sorting keeps folders first and orders files newest first");
+                    Snapshot(fileWindow, "transfer-details.png");
                     ((System.Windows.Controls.Button)fileWindow.FindName("SendClipboardImage")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                     await Until(() => !Field<bool>(fileDialog,"busy"));
                     Check(((TextBlock)fileWindow.FindName("TransferStatus")).Text.Contains("размер проверен") && ((System.Windows.Controls.Button)fileWindow.FindName("OpenSentFile")).IsEnabled, "PNG-only clipboard upload through the actual button confirms delivery and enables opening on the phone without touching the user's clipboard");
@@ -402,6 +456,7 @@ class DesktopTests
                     "Resume restores the original device, frame rate and audio settings");
                 var notification = Field<NotifyIcon>(tray, "notification");
                 menu.Items["exit"].PerformClick();
+                await Until(() => Field<bool>(controller, "closing") && mirror.HasExited && !notification.Visible);
                 Check(Field<bool>(controller, "closing") && mirror.HasExited && !notification.Visible, "Tray Exit terminates the owned stream and removes the icon");
                 Console.WriteLine(count + " desktop lifecycle checks passed.");
                 result = 0;
@@ -421,11 +476,16 @@ class DesktopTests
     {
         string marker = Path.Combine(storage, "send-second-phone");
         string target = Path.Combine(storage, "last-send-target");
-        string document = Path.Combine(galleryPath, "Заметка с пробелами.txt");
+        string albumName = "Album-" + Guid.NewGuid().ToString("N");
+        string album = Path.Combine(galleryPath, albumName);
+        Directory.CreateDirectory(Path.Combine(album, "Пустая папка"));
+        string document = Path.Combine(album, "Заметка с пробелами.txt");
+        string phoneFolder = "Inbox-" + Guid.NewGuid().ToString("N");
+        Directory.CreateDirectory(Path.Combine(storage, phoneFolder));
         File.WriteAllText(document, "Explorer transfer test");
         File.WriteAllText(marker, "test only");
         var dialog = new SendFilesDialog(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FakeRuntime", "adb.exe"),
-            new[] { document, Path.Combine(galleryPath, "Фото 01.png"), galleryPath });
+            new[] { document, Path.Combine(galleryPath, "Фото 01.png"), album });
         var window = Field<Window>(dialog, "window");
         try
         {
@@ -434,21 +494,50 @@ class DesktopTests
             var device = (ComboBox)window.FindName("SendDevice");
             var send = (System.Windows.Controls.Button)window.FindName("SendStart");
             Check(device.Items.Count == 2 && device.SelectedIndex == -1 && !send.IsEnabled &&
-                ((TextBlock)window.FindName("SendCount")).Text.Contains("К отправке: 2"),
+                ((TextBlock)window.FindName("SendCount")).Text.Contains("К отправке: 4"),
                 "Explorer batch shows the files and requires a recipient when multiple Android devices are ready");
             device.SelectedIndex = 1;
-            Check(send.IsEnabled && ((TextBlock)window.FindName("SendStatus")).Text.Contains("Pictures/Morror"),
+            await Until(() => send.IsEnabled);
+            Check(((TextBlock)window.FindName("SendDestination")).Text == TransferFolderDialog.Automatic,
                 "Choosing a recipient enables sending and shows the phone folders");
+            var pickedFolder = new TaskCompletionSource<bool>();
+            var browse = window.Dispatcher.BeginInvoke(new Action(async () =>
+            {
+                Window picker = null;
+                try
+                {
+                    await Until(() => window.OwnedWindows.Cast<Window>().Any(item => item.IsVisible));
+                    picker = window.OwnedWindows.Cast<Window>().Single(item => item.IsVisible);
+                    var list = (System.Windows.Controls.ListBox)picker.FindName("Folders");
+                    await Until(() => list.Items.Cast<RemoteEntry>().Any(item => item.Name == phoneFolder));
+                    list.SelectedItem = list.Items.Cast<RemoteEntry>().Single(item => item.Name == phoneFolder);
+                    ((System.Windows.Controls.Button)picker.FindName("Open")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    await Until(() => ((TextBlock)picker.FindName("Path")).Text == "/sdcard/" + phoneFolder);
+                    Snapshot(picker, "transfer-folder-picker.png");
+                    ((System.Windows.Controls.Button)picker.FindName("Choose")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    pickedFolder.SetResult(true);
+                }
+                catch (Exception error) { pickedFolder.SetException(error); }
+                finally { if (picker != null && picker.IsVisible) picker.Close(); }
+            }));
+            ((System.Windows.Controls.Button)window.FindName("SendChooseFolder")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            await browse.Task;
+            await pickedFolder.Task;
+            Check(((TextBlock)window.FindName("SendDestination")).Text == "/sdcard/" + phoneFolder,
+                "The folder picker browses Android storage and applies the selected destination");
             Snapshot(window, "explorer-send.png");
             send.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
             await Until(() => !Field<bool>(dialog, "busy"));
-            Check(File.ReadAllText(target) == "SECOND-PHONE" && ((TextBlock)window.FindName("SendStatus")).Text.Contains("2 из 2") &&
-                ((System.Windows.Controls.ListBox)window.FindName("SendList")).Items.Count == 0,
-                "Explorer sends both Unicode filenames to the selected recipient and reports completion");
+            string sentAlbum = Path.Combine(storage, phoneFolder, albumName);
+            Check(File.ReadAllText(target) == "SECOND-PHONE" && ((TextBlock)window.FindName("SendStatus")).Text.Contains("4 из 4") &&
+                ((System.Windows.Controls.ListBox)window.FindName("SendList")).Items.Count == 0 &&
+                Directory.Exists(Path.Combine(sentAlbum, "Пустая папка")) && File.Exists(Path.Combine(sentAlbum, "Заметка с пробелами.txt")),
+                "Explorer sends files and nested empty folders to the selected phone without duplicating explicitly selected children");
         }
         finally
         {
             window.Close();
+            TransferFolderDialog.Remember("SECOND-PHONE", "");
             File.Delete(marker);
             File.Delete(target);
         }
@@ -544,13 +633,35 @@ class DesktopTests
             AppUpdate.ParseRelease(json.Replace("Setup-win64.exe", "win64.zip"), installed) == null &&
             AppUpdate.ParseRelease(json.Replace(new string('a', 64), ""), installed) == null, "Updater requires the official installer URL and SHA-256");
 
+        var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
+        Func<string, AppUpdate> withNotes = notes => AppUpdate.ParseRelease(
+            json.Insert(1, "\"body\":" + serializer.Serialize(notes) + ","), installed);
+        var described = withNotes("Подробное вступление релиза.\r\n<!-- Служебный комментарий -->\r\n## Что нового\r\n" +
+            "- **Настройки iPhone** теперь в главном окне.\r\n- Добавили [очередь файлов](https://example.com/help).\r\n" +
+            "- Поиск и сортировка в галерее.\r\n- Четвёртый пункт.\r\n## Загрузки\r\n- Установщик.");
+        Check(described.ReleaseSummary == "• Настройки iPhone теперь в главном окне.\n• Добавили очередь файлов.\n• Поиск и сортировка в галерее.",
+            "The update uses up to three plain-text highlights from the release description");
+        var excerpt = withNotes("## Downloads\n- [Installer](https://example.com/setup.exe)\n## Improvements\n```\ncode example\n```\n" +
+            "- Исправили обмен файлами.\n- " + new string('я', 140));
+        Check(excerpt.ReleaseSummary.StartsWith("• Исправили обмен файлами.\n") &&
+            !excerpt.ReleaseSummary.Contains("Installer") && !excerpt.ReleaseSummary.Contains("code example") &&
+            excerpt.ReleaseSummary.Split('\n')[1].Length <= 92 && excerpt.ReleaseSummary.EndsWith("…"),
+            "The fallback skips downloads and code and bounds long release notes");
+
         var notice = (Border)window.FindName("UpdateNotice");
         Check(!notice.IsVisible, "Update notice starts hidden");
-        controller.GetType().GetMethod("ShowUpdate", Flags).Invoke(controller, new object[] { update });
+        controller.GetType().GetMethod("ShowUpdate", Flags).Invoke(controller, new object[] { described });
         var later = (System.Windows.Controls.Button)window.FindName("LaterUpdate");
         var download = (System.Windows.Controls.Button)window.FindName("DownloadUpdate");
+        var changes = (StackPanel)window.FindName("UpdateChanges");
         Check(notice.IsVisible && ((TextBlock)window.FindName("UpdateTitle")).Text.Contains("9.10.0") &&
             (string)download.Content == "Скачать" && (string)later.Content == "Позже", "New release shows the download and defer actions");
+        Check(changes.IsVisible && ((TextBlock)window.FindName("UpdateSummary")).Text == described.ReleaseSummary &&
+            download.IsEnabled, "The update shows the changes before download starts");
+        Snapshot(window, "main-update-notes.png");
+        controller.GetType().GetMethod("ShowUpdate", Flags).Invoke(controller, new object[] { update });
+        Check(notice.IsVisible && changes.Visibility == Visibility.Collapsed && download.IsEnabled,
+            "A release without notes still offers the update");
         later.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
         Check(!notice.IsVisible, "Later dismisses the update notice");
     }

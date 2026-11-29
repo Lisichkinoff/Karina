@@ -17,6 +17,7 @@ namespace Morror
     public sealed class SecondScreenDialog
     {
         readonly Window window;
+        readonly UserControl content;
         readonly string adb;
         readonly Device initialDevice;
         readonly string runtime=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"runtime");
@@ -44,19 +45,21 @@ namespace Morror
             internal int Quality, FrameRate;
             internal bool Touch, Audio;
         }
-        T Get<T>(string name) where T:class{return window.FindName(name) as T;}
+        T Get<T>(string name) where T:class{return content.FindName(name) as T;}
         void Status(string text){Get<TextBlock>("MonitorStatus").Text=text;}
-        public SecondScreenDialog(Window owner,string adb,Device device)
+        public SecondScreenDialog(Window owner,string adb,Device device) : this(owner, adb, device, false) { }
+
+        internal SecondScreenDialog(Window owner, string adb, Device device, bool embedded)
         {
             this.adb=adb;initialDevice=device;
-            using(var source=Assembly.GetExecutingAssembly().GetManifestResourceStream("SecondScreenWindow.xaml"))window=(Window)System.Windows.Markup.XamlReader.Load(source);
-            window.Resources=owner.Resources;window.Owner=owner;window.Icon=owner.Icon;
-            var area=SystemParameters.WorkArea;window.Width=Math.Min(window.Width,area.Width);window.Height=Math.Min(window.Height,area.Height);window.MinWidth=Math.Min(window.MinWidth,area.Width);window.MinHeight=Math.Min(window.MinHeight,area.Height);
+            using(var source=Assembly.GetExecutingAssembly().GetManifestResourceStream("SecondScreenPage.xaml"))content=(UserControl)System.Windows.Markup.XamlReader.Load(source);
+            window = embedded ? owner : CreateStandaloneWindow(owner, content);
             Get<Button>("MonitorStart").Click+=async(s,e)=>await Start();
             Get<Button>("MonitorResume").Click+=async(s,e)=>await StartMonitor(true);
             Get<Button>("MonitorStop").Click+=async(s,e)=>await Stop();
-            WindowFrame.Bind(window, Get<Border>("WindowFrame"), Get<Button>("ScreenTitleClose"));
-            Get<Button>("MonitorClose").Click+=(s,e)=>window.Close();
+            var close = Get<Button>("MonitorClose");
+            if (embedded) close.Visibility = Visibility.Collapsed;
+            else close.Click+=(s,e)=>window.Close();
             Get<Button>("MonitorRefresh").Click+=async(s,e)=>await Refresh();
             Get<Button>("MonitorQr").Click+=async(s,e)=>await Pair();
             Get<Expander>("MonitorApk").Expanded += async (s,e) => await ShowApkNetworks();
@@ -70,22 +73,66 @@ namespace Morror
             };
             Get<Button>("MonitorInstallDriver").Click+=async(s,e)=>await InstallDriver();
             Get<Button>("MonitorHideDriver").Click+=async(s,e)=>await HideIdleDriver();
-            Get<ComboBox>("MonitorTransport").SelectionChanged+=async(s,e)=>{UpdateHint();if(!busy)await Refresh();};
-            window.Loaded+=async(s,e)=>await Refresh();
-            timer.Tick+=async(s,e)=>await CheckSession();
-            window.Closed += (s,e) => StopApkDownload();
-            window.Closing+=async(s,e)=>
-            {
-                if(allowClose)return;e.Cancel=true;if(busy || installingApk){Status("Дождитесь завершения установки или подключения.");return;}
-                await Stop();if(sessionDisplay!=null||displayActivated)return;
-                StopApkDownload();
-                await apkTransfer;
-                await window.Dispatcher.InvokeAsync(new Action(()=>{allowClose=true;window.Close();}));
-            };
             if(device!=null)Get<ComboBox>("MonitorTransport").SelectedIndex=device.Wireless?1:0;
+            Get<ComboBox>("MonitorTransport").SelectionChanged+=async(s,e)=>{UpdateHint();if(!busy)await Refresh();};
+            timer.Tick+=async(s,e)=>await CheckSession();
+            if (!embedded)
+            {
+                window.Loaded += async (s,e) => await Activate();
+                window.Closing += async (s,e) =>
+                {
+                    if (allowClose) return;
+                    e.Cancel = true;
+                    if (await Shutdown())
+                        await window.Dispatcher.InvokeAsync(new Action(() => { allowClose = true; window.Close(); }));
+                };
+            }
             UpdateHint();UpdateDriver();
         }
+
+        static Window CreateStandaloneWindow(Window owner, UserControl page)
+        {
+            Window dialog;
+            using (var source = Assembly.GetExecutingAssembly().GetManifestResourceStream("SecondScreenWindow.xaml"))
+                dialog = (Window)System.Windows.Markup.XamlReader.Load(source);
+            dialog.Resources = owner.Resources;
+            dialog.Owner = owner;
+            dialog.Icon = owner.Icon;
+            var area = SystemParameters.WorkArea;
+            dialog.Width = Math.Min(dialog.Width, area.Width);
+            dialog.Height = Math.Min(dialog.Height, area.Height);
+            dialog.MinWidth = Math.Min(dialog.MinWidth, area.Width);
+            dialog.MinHeight = Math.Min(dialog.MinHeight, area.Height);
+            page.Margin = new Thickness(24, 18, 24, 16);
+            ((ContentControl)dialog.FindName("SetupHost")).Content = page;
+            WindowFrame.Bind(dialog, (Border)dialog.FindName("WindowFrame"), (Button)dialog.FindName("ScreenTitleClose"));
+            return dialog;
+        }
+
         public void Show(){window.ShowDialog();}
+        internal UserControl Content { get { return content; } }
+        internal bool Active { get { return busy || installingApk || server != null || sessionDisplay != null || displayActivated || driverWorker != null; } }
+        internal Task Activate() { return Refresh(); }
+        internal void Deactivate()
+        {
+            Get<Expander>("MonitorApk").IsExpanded = false;
+            StopApkDownload();
+        }
+
+        internal async Task<bool> Shutdown()
+        {
+            if (busy || installingApk)
+            {
+                Status("Дождитесь завершения установки или подключения.");
+                return false;
+            }
+            if (Active) await Stop();
+            if (sessionDisplay != null || displayActivated) return false;
+            Deactivate();
+            await apkTransfer;
+            timer.Stop();
+            return true;
+        }
 
         sealed class ApkTarget
         {

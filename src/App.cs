@@ -21,7 +21,11 @@ namespace Morror
         bool wifi, refreshing, networkBusy, starting, closing, stopRequested, exitRequested, hiddenToTray, trayHintShown, applyingPreset;
         Process mirror;
         MirrorToolbar mirrorToolbar;
-        Process iPhoneWindow;
+        IPhoneMirrorDialog iPhone;
+        SecondScreenDialog secondScreen;
+        SetupTask setupTask;
+        bool closingFeatures, featuresClosed;
+        enum SetupTask { None, Android, IPhone, SecondScreen }
         Device activeDevice, interruptedDevice;
         bool streamStarted;
         Dictionary<string, object> interruptedSettings;
@@ -57,6 +61,7 @@ namespace Morror
         T Get<T>(string name) where T : class { return window.FindName(name) as T; }
         string Adb { get { return Path.Combine(runtime, "adb.exe"); } }
         bool Running { get { return mirror != null; } }
+        bool FeatureActive { get { return iPhone != null && iPhone.Active || secondScreen != null && secondScreen.Active; } }
 
         [STAThread]
         public static void Main()
@@ -176,10 +181,14 @@ namespace Morror
                 UpdateLayout();
             };
             WindowFrame.Bind(window, Get<Border>("WindowFrame"), Get<Button>("MinimizeButton"), Get<Button>("MaximizeButton"), Get<Button>("CloseButton"));
-            Get<Button>("OverviewNav").Click += (s, e) => ShowPage("Dashboard");
-            Get<Button>("AndroidTask").Click += async (s, e) => { ShowAndroidSetup(true); await Refresh(); };
-            Get<Button>("IPhoneTask").Click += async (s, e) => { if (!Running && !starting) ShowAndroidSetup(false); await OpenIPhone(); };
-            Get<Button>("MonitorTask").Click += (s, e) => { if (!Running && !starting) ShowAndroidSetup(false); OpenSecondScreen(); };
+            Get<Button>("OverviewNav").Click += (s, e) =>
+            {
+                if (setupTask == SetupTask.IPhone || setupTask == SetupTask.SecondScreen) SelectSetup(SetupTask.None);
+                else ShowPage("Dashboard");
+            };
+            Get<Button>("AndroidTask").Click += async (s, e) => { SelectSetup(SetupTask.Android); await Refresh(); };
+            Get<Button>("IPhoneTask").Click += (s, e) => OpenIPhone();
+            Get<Button>("MonitorTask").Click += async (s, e) => await OpenSecondScreen();
             Get<Button>("SettingsNav").Click += (s, e) => ShowPage("Settings");
             Get<Button>("OpenSettingsButton").Click += (s, e) => ShowPage("Settings");
             Get<Button>("LogNav").Click += (s, e) => ShowPage("Log");
@@ -245,8 +254,8 @@ namespace Morror
             Get<Button>("ResumeButton").Click += async (s, e) => await Resume();
             Get<Button>("StopButton").Click += (s, e) => Stop();
             Get<Button>("TransferButton").Click += (s, e) => OpenTransfer();
-            Get<Button>("SecondScreenButton").Click += (s, e) => OpenSecondScreen();
-            Get<Button>("IPhoneButton").Click += async (s, e) => await OpenIPhone();
+            Get<Button>("SecondScreenButton").Click += async (s, e) => await OpenSecondScreen();
+            Get<Button>("IPhoneButton").Click += (s, e) => OpenIPhone();
             Get<CheckBox>("Control").Checked += (s, e) => UpdateButtons();
             Get<CheckBox>("Control").Unchecked += (s, e) => UpdateButtons();
             Get<CheckBox>("AlwaysOnTop").Checked += (s, e) => ApplyPin();
@@ -258,15 +267,29 @@ namespace Morror
                 if (window.WindowState == WindowState.Minimized && tray != null) HideToTray();
                 else if (window.WindowState != WindowState.Minimized) lastWindowState = window.WindowState;
             };
-            window.Closing += (s, e) =>
+            window.Closing += async (s, e) =>
             {
-                if (!exitRequested && (Running || iPhoneWindow != null) && tray != null) { e.Cancel = true; HideToTray(); return; }
-                if (iPhoneWindow != null && !iPhoneWindow.HasExited)
+                if (!exitRequested && (Running || FeatureActive) && tray != null) { e.Cancel = true; HideToTray(); return; }
+                if (!featuresClosed && (iPhone != null || secondScreen != null))
                 {
                     e.Cancel = true;
-                    iPhoneWindow.Refresh();
-                    if (!iPhoneWindow.CloseMainWindow())
-                        Notice("Закройте окно iPhone перед выходом из Morror.");
+                    if (closingFeatures) return;
+                    closingFeatures = true;
+                    try
+                    {
+                        if (secondScreen != null && !await secondScreen.Shutdown())
+                        {
+                            exitRequested = false;
+                            RestoreFromTray();
+                            SelectSetup(SetupTask.SecondScreen);
+                            return;
+                        }
+                        if (iPhone != null) await iPhone.Shutdown();
+                        featuresClosed = true;
+                        await window.Dispatcher.InvokeAsync(new Action(window.Close));
+                    }
+                    catch (Exception error) { Notice(error.Message); AddLog(error.Message); }
+                    finally { closingFeatures = false; }
                     return;
                 }
                 closing = true; updateLifetime.Cancel(); profileLifetime.Cancel(); if (timer != null) timer.Stop(); Stop();
@@ -402,6 +425,9 @@ namespace Morror
         {
             availableUpdate = update;
             Get<TextBlock>("UpdateTitle").Text = "Доступна новая версия Morror " + update.Version;
+            Get<TextBlock>("UpdateSummary").Text = update.ReleaseSummary;
+            Get<StackPanel>("UpdateChanges").Visibility = update.ReleaseSummary.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            Get<TextBlock>("UpdateStatus").Text = "После установки Morror перезапустится.";
             Get<Border>("UpdateNotice").Visibility = Visibility.Visible;
         }
 
@@ -422,9 +448,9 @@ namespace Morror
                 });
                 folder = await availableUpdate.DownloadAsync(progress, updateLifetime.Token);
                 status.Text = "Установщик проверен.";
-                if (window.OwnedWindows.Cast<Window>().Any(owned => owned.IsVisible) || iPhoneWindow != null || starting || networkBusy)
+                if (window.OwnedWindows.Cast<Window>().Any(owned => owned.IsVisible) || FeatureActive || starting || networkBusy)
                     status.Text = "Обновление начнётся после завершения текущей операции.";
-                while (!closing && (window.OwnedWindows.Cast<Window>().Any(owned => owned.IsVisible) || iPhoneWindow != null || starting || networkBusy))
+                while (!closing && (window.OwnedWindows.Cast<Window>().Any(owned => owned.IsVisible) || FeatureActive || starting || networkBusy))
                     await Task.Delay(300, updateLifetime.Token);
                 if (closing) return;
                 status.Text = "Установка обновления. Morror откроется снова.";
@@ -457,59 +483,21 @@ namespace Morror
             }
         }
 
-        bool iPhoneOpening;
-        async Task OpenIPhone()
+        void OpenIPhone()
         {
-            if (iPhoneOpening) return;
-            iPhoneOpening = true;
+            if (closing || closingFeatures) return;
             try
             {
-                if (iPhoneWindow != null && !iPhoneWindow.HasExited)
+                if (iPhone == null)
                 {
-                    await ActivateIPhone(iPhoneWindow);
-                    return;
+                    string directory = Path.Combine(runtime, "iphone");
+                    iPhone = new IPhoneMirrorDialog(directory, window);
+                    EmbedSetup(iPhone.Content, "IPhone");
                 }
-                string executable = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runtime", "iphone", "Morror.iPhone.exe");
-                if (!File.Exists(executable)) throw new IOException("Установите полный пакет Morror с поддержкой iPhone.");
-                int parent;
-                using (var current = Process.GetCurrentProcess()) parent = current.Id;
-                var process = new Process { StartInfo = new ProcessStartInfo(executable, parent.ToString())
-                { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(executable) }, EnableRaisingEvents = true };
-                process.Exited += (s, e) =>
-                {
-                    if (window.Dispatcher.HasShutdownStarted) { process.Dispose(); return; }
-                    window.Dispatcher.BeginInvoke(new Action(() =>
-                    {
-                        if (iPhoneWindow != process) { process.Dispose(); return; }
-                        iPhoneWindow = null;
-                        process.Dispose();
-                        if (exitRequested && !closing) window.Close();
-                    }));
-                };
-                try { process.Start(); iPhoneWindow = process; }
-                catch { process.Dispose(); throw; }
-                await ActivateIPhone(process);
+                SelectSetup(SetupTask.IPhone);
             }
             catch (Exception error) { Notice(error.Message); AddLog(error.Message); }
-            finally { iPhoneOpening = false; }
         }
-
-        async Task ActivateIPhone(Process process)
-        {
-            // MainWindowHandle is zero during WPF startup. A click must not be lost.
-            for (int attempt = 0; attempt < 100 && !closing; attempt++)
-            {
-                if (iPhoneWindow != process || process.HasExited) return;
-                process.Refresh();
-                var handle = process.MainWindowHandle;
-                if (handle != IntPtr.Zero) { ShowWindow(handle, 9); SetForegroundWindow(handle); return; }
-                await Task.Delay(100);
-            }
-            if (!closing) Notice("Окно iPhone ещё запускается. Повторите нажатие через несколько секунд.");
-        }
-
-        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int command);
-        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
 
         void UpdateLayout()
         {
@@ -525,26 +513,57 @@ namespace Morror
 
         void ShowPage(string page)
         {
+            if (page != "Dashboard" && setupTask == SetupTask.SecondScreen && secondScreen != null) secondScreen.Deactivate();
             foreach (string name in new[] { "Dashboard", "Settings", "Log" })
                 Get<StackPanel>(name + "Page").Visibility = name == page ? Visibility.Visible : Visibility.Collapsed;
             Get<TextBlock>("PageTitle").Text = page == "Settings" ? "Настройки трансляции" : page == "Log" ? "Журнал подключения" : "Что хотите сделать?";
-            string selectedNav = page == "Dashboard" ? "OverviewNav" : page + "Nav";
-            foreach (string name in new[] { "OverviewNav", "SettingsNav", "LogNav" })
+            Get<Border>("StatusPill").Visibility = page == "Dashboard" && (setupTask == SetupTask.IPhone || setupTask == SetupTask.SecondScreen)
+                ? Visibility.Collapsed : Visibility.Visible;
+            Get<ContentControl>("IPhoneActions").Visibility = page == "Dashboard" && setupTask == SetupTask.IPhone ? Visibility.Visible : Visibility.Collapsed;
+            Get<ContentControl>("SecondScreenActions").Visibility = page == "Dashboard" && setupTask == SetupTask.SecondScreen ? Visibility.Visible : Visibility.Collapsed;
+            string selectedNav = page != "Dashboard" ? page + "Nav" :
+                setupTask == SetupTask.IPhone ? "IPhoneButton" :
+                setupTask == SetupTask.SecondScreen ? "SecondScreenButton" : "OverviewNav";
+            foreach (string name in new[] { "OverviewNav", "SettingsNav", "LogNav", "IPhoneButton", "SecondScreenButton" })
                 Get<Button>(name).Tag = name == selectedNav ? "Selected" : null;
             Get<ScrollViewer>("MainScroll").ScrollToTop();
         }
 
-        void ShowAndroidSetup(bool show)
+        void SelectSetup(SetupTask task)
         {
-            var visibility = show ? Visibility.Visible : Visibility.Collapsed;
-            Get<Grid>("AndroidSetup").Visibility = visibility;
-            Get<Grid>("StreamActions").Visibility = visibility;
-            Get<Button>("AndroidTask").Tag = show ? "Selected" : null;
+            if (setupTask == SetupTask.SecondScreen && task != setupTask && secondScreen != null) secondScreen.Deactivate();
+            if (setupTask != task) Get<TextBlock>("Notice").Visibility = Visibility.Collapsed;
+            setupTask = task;
+            Get<Grid>("AndroidSetup").Visibility = Get<Grid>("StreamActions").Visibility =
+                task == SetupTask.Android ? Visibility.Visible : Visibility.Collapsed;
+            Get<ContentControl>("IPhoneSetup").Visibility = task == SetupTask.IPhone ? Visibility.Visible : Visibility.Collapsed;
+            Get<ContentControl>("SecondScreenSetup").Visibility = task == SetupTask.SecondScreen ? Visibility.Visible : Visibility.Collapsed;
+            Get<Button>("AndroidTask").Tag = task == SetupTask.Android ? "Selected" : null;
+            Get<Button>("IPhoneTask").Tag = task == SetupTask.IPhone ? "Selected" : null;
+            Get<Button>("MonitorTask").Tag = task == SetupTask.SecondScreen ? "Selected" : null;
+            ShowPage("Dashboard");
         }
 
-        void OpenSecondScreen()
+        async Task OpenSecondScreen()
         {
-            new SecondScreenDialog(window, Adb, Get<ComboBox>("Devices").SelectedItem as Device).Show();
+            if (closing || closingFeatures) return;
+            if (secondScreen == null)
+            {
+                secondScreen = new SecondScreenDialog(window, Adb, Get<ComboBox>("Devices").SelectedItem as Device, true);
+                EmbedSetup(secondScreen.Content, "SecondScreen");
+            }
+            SelectSetup(SetupTask.SecondScreen);
+            await secondScreen.Activate();
+        }
+
+        void EmbedSetup(UserControl page, string name)
+        {
+            var actions = (Border)page.FindName("SessionActions");
+            ((Grid)page.Content).Children.Remove(actions);
+            actions.Background = null;
+            actions.BorderThickness = actions.Padding = new Thickness(0);
+            Get<ContentControl>(name + "Setup").Content = page;
+            Get<ContentControl>(name + "Actions").Content = actions;
         }
 
         void InitializeTray()
@@ -887,7 +906,7 @@ namespace Morror
             if (closing || Running || starting || networkBusy || refreshing) return;
             var device = resume ? interruptedDevice : Get<ComboBox>("Devices").SelectedItem as Device;
             if (device == null || !device.Ready || !resume && device.Wireless != wifi) return;
-            ShowAndroidSetup(true);
+            SelectSetup(SetupTask.Android);
             starting = true; stopRequested = false; streamStarted = false; UpdateButtons(); Badge("●  Запуск…");
             Process launched = null;
             try

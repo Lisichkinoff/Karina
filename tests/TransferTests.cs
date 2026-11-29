@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -43,6 +44,9 @@ class TransferTests
         Check(FileTransfer.ShellQuote("a'b") == "'a'\\''b'", "Android shell paths escape embedded quotes");
         var entries = await transfer.List(remoteFolder,CancellationToken.None);
         Check(entries.Count == 2 && entries[0].IsDirectory && entries[1].Name == "Фото ' лето.png", "File listing preserves Unicode and spaces and sorts directories first");
+        Check(entries[0].Modified.HasValue && !entries[0].Bytes.HasValue &&
+            entries[1].Bytes == new FileInfo(original).Length && entries[1].Modified.HasValue,
+            "Android listing carries modification times and exact file sizes");
         var preview = await transfer.ReadPreview(entries[1].Path, CancellationToken.None);
         Check(preview != null && preview.SequenceEqual(File.ReadAllBytes(original)), "Photo preview reads the exact image without keeping a local original");
         Check(await transfer.ReadPreview(entries[1].Path, CancellationToken.None, 1) == null && await transfer.ReadPreview(remoteFolder + "/notes.txt", CancellationToken.None) == null, "Preview transfer respects its byte budget and skips non-images");
@@ -55,6 +59,7 @@ class TransferTests
         try { await transfer.Pull(entries[1].Path,destination,CancellationToken.None); } catch (IOException) { existing = true; }
         Check(existing && File.ReadAllBytes(original).SequenceEqual(File.ReadAllBytes(destination)), "A local file is not overwritten without explicit replacement");
         bool partialFailed = false; string failed = Path.Combine(targetFolder,"failed.png");
+        File.Copy(original, Path.Combine(sourceFolder, "fail.png"));
         try { await transfer.Pull(remoteFolder + "/fail.png",failed,CancellationToken.None); } catch (IOException) { partialFailed = true; }
         Check(partialFailed && !File.Exists(failed) && !Directory.GetFiles(targetFolder,"*.part").Any(), "Failed downloads remove their own partial file");
         var receipt = await transfer.Push(destination,CancellationToken.None);
@@ -80,6 +85,25 @@ class TransferTests
         string noIndex = Path.Combine(targetFolder,"no-index-" + test + ".png"); File.Copy(original,noIndex);
         var noIndexReceipt = await transfer.Push(noIndex,CancellationToken.None);
         Check(noIndexReceipt.MediaUri == null && File.Exists(Path.Combine(storage,noIndexReceipt.Path.Substring(8).Replace('/',Path.DirectorySeparatorChar))), "Unavailable gallery indexing preserves the delivered file without claiming it can be opened automatically");
+        string slowSource = Path.Combine(targetFolder, "slow-transfer-" + test + ".bin");
+        File.WriteAllBytes(slowSource, new byte[1024 * 1024]);
+        var sentBytes = new List<long>();
+        var slowUpload = await transfer.Push(new LocalTransferItem(slowSource, ""), remoteFolder, CancellationToken.None,
+            (sent, total) => { if (total == 1024 * 1024) sentBytes.Add(sent); });
+        var downloadedBytes = new List<long>();
+        await transfer.Pull(slowUpload.Path, Path.Combine(targetFolder, "slow-result.bin"), CancellationToken.None, false,
+            (received, total) => { if (total == 1024 * 1024) downloadedBytes.Add(received); });
+        Check(sentBytes.Any(bytes => bytes > 0 && bytes < 1024 * 1024) && downloadedBytes.Any(bytes => bytes > 0 && bytes < 1024 * 1024),
+            "Uploads and downloads report intermediate byte counts while ADB is still running");
+        var sameName = await transfer.Push(new LocalTransferItem(slowSource, ""), remoteFolder, CancellationToken.None, null);
+        Check(slowUpload.Path == remoteFolder + "/" + Path.GetFileName(slowSource) && sameName.Path != slowUpload.Path,
+            "A selected phone folder keeps the original filename and handles collisions");
+        string preferences = Path.Combine(targetFolder, "folder-preferences");
+        TransferFolderDialog.Remember("fixture-one", remoteFolder, preferences);
+        Check(TransferFolderDialog.Read("fixture-one", preferences) == remoteFolder && TransferFolderDialog.Read("fixture-two", preferences) == "",
+            "The remembered destination is stored independently for each Android device");
+        TransferFolderDialog.Remember("fixture-one", "", preferences);
+        Check(TransferFolderDialog.Read("fixture-one", preferences) == "", "Selecting automatic destination clears the remembered folder");
         string screenshot = await transfer.Screenshot(targetFolder,CancellationToken.None);
         Check(File.ReadAllBytes(screenshot).SequenceEqual(File.ReadAllBytes(original)), "Screenshot capture carries raw PNG bytes without text encoding corruption");
         bool picture;

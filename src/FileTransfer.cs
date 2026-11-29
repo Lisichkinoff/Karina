@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -24,6 +26,10 @@ namespace Morror
         public string Name { get; set; }
         public string Path { get; set; }
         public bool IsDirectory { get; set; }
+        public long? Bytes { get; set; }
+        public DateTime? Modified { get; set; }
+        public string SizeLabel { get { return Bytes.HasValue ? TransferQueue.FormatBytes(Bytes.Value) : "—"; } }
+        public string DateLabel { get { return Modified.HasValue ? Modified.Value.ToLocalTime().ToString("g") : "—"; } }
         System.Windows.Media.Imaging.BitmapSource preview;
         string previewHint;
         public System.Windows.Media.Imaging.BitmapSource Preview { get { return preview; } set { preview = value; Changed("Preview"); } }
@@ -38,6 +44,7 @@ namespace Morror
     {
         readonly string adb;
         readonly string serial;
+        string folderKey;
         public FileTransfer(string adb, string serial) { this.adb = adb; this.serial = serial; }
 
         public static string SharedPath(string path)
@@ -60,7 +67,7 @@ namespace Morror
             {
                 string name = line.TrimEnd('\r'); bool folder = name.EndsWith("/", StringComparison.Ordinal);
                 if (folder) name = name.Substring(0, name.Length - 1);
-                if (name.Length == 0 || name == "." || name == ".." || name.Any(char.IsControl) || name.Contains("/") || name.Contains("\\")) continue;
+                if (!ValidEntryName(name)) continue;
                 entries.Add(new RemoteEntry { Name = name, Path = SharedPath(directory + "/" + name), IsDirectory = folder });
             }
             return entries.OrderByDescending(e => e.IsDirectory).ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
@@ -107,26 +114,130 @@ namespace Morror
         public async Task<List<RemoteEntry>> List(string directory, CancellationToken token)
         {
             directory = SharedPath(directory);
+            var detailed = await Run(token, "shell", "find " + ShellQuote(directory + "/.") + " -mindepth 1 -maxdepth 1 -exec stat -c '%f|%s|%Y|%n' -- {} +");
+            if (detailed.ExitCode == 0) return ParseDetailedListing(directory, detailed.Output);
             var result = await Run(token, "shell", "ls -1pa -- " + ShellQuote(directory));
             if (result.ExitCode != 0) throw new IOException("Не удалось открыть папку. Проверьте подключение и доступ к общей памяти телефона.");
             return ParseListing(directory, result.Output);
         }
-        public async Task<string> Pull(string remote, string destination, CancellationToken token, bool replaceExisting = false)
+
+        internal static List<RemoteEntry> ParseDetailedListing(string directory, string output)
         {
+            var entries = new List<RemoteEntry>();
+            string prefix = SharedPath(directory) + "/";
+            foreach (string line in output.Split('\n'))
+            {
+                var fields = line.TrimEnd('\r').Split(new[] { '|' }, 4);
+                int mode;
+                long bytes, epoch;
+                if (fields.Length != 4 || !fields[3].StartsWith(prefix, StringComparison.Ordinal) ||
+                    !int.TryParse(fields[0], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out mode) ||
+                    !long.TryParse(fields[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out bytes) || bytes < 0 ||
+                    !long.TryParse(fields[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out epoch)) continue;
+                string name = fields[3].Substring(prefix.Length);
+                if (name.StartsWith("./", StringComparison.Ordinal)) name = name.Substring(2);
+                int kind = mode & 0xf000;
+                if (kind != 0x4000 && kind != 0x8000 || !ValidEntryName(name)) continue;
+                DateTime? modified = null;
+                try { modified = DateTimeOffset.FromUnixTimeSeconds(epoch).UtcDateTime; }
+                catch (ArgumentOutOfRangeException) { }
+                entries.Add(new RemoteEntry { Name = name, Path = prefix + name, IsDirectory = kind == 0x4000,
+                    Bytes = kind == 0x8000 ? (long?)bytes : null, Modified = modified });
+            }
+            return entries.OrderByDescending(entry => entry.IsDirectory).ThenBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        }
+
+        static bool ValidEntryName(string name)
+        {
+            return name.Length != 0 && name != "." && name != ".." && !name.Any(char.IsControl) &&
+                !name.Contains("/") && !name.Contains("\\") &&
+                !(name.StartsWith(".morror-", StringComparison.Ordinal) && name.EndsWith(".part", StringComparison.Ordinal));
+        }
+
+        internal async Task<string> FolderKey(CancellationToken token)
+        {
+            if (folderKey != null) return folderKey;
+            string identity = null;
+            try
+            {
+                var result = await Commands.RunCancellable(adb, 3000, token, "-s", serial, "shell", "getprop ro.serialno");
+                string candidate = result.Output.Trim();
+                if (result.ExitCode == 0 && Regex.IsMatch(candidate, @"^[\w.-]{2,128}$") &&
+                    !candidate.Equals("unknown", StringComparison.OrdinalIgnoreCase)) identity = candidate;
+            }
+            catch (TimeoutException) { }
+            if (identity != null) folderKey = identity;
+            return identity ?? serial;
+        }
+
+        public async Task<string> Pull(string remote, string destination, CancellationToken token, bool replaceExisting = false,
+            Action<long, long> progress = null)
+        {
+            token.ThrowIfCancellationRequested();
             remote = SharedPath(remote); destination = System.IO.Path.GetFullPath(destination);
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(destination));
             if (!replaceExisting && File.Exists(destination)) throw new IOException("Файл на ПК уже существует. Выберите другое имя.");
             string partial = destination + ".morror-" + Guid.NewGuid().ToString("N") + ".part";
             try
             {
-                var result = await Run(token, "pull", remote, partial);
+                long? expected = await RemoteSize(remote, token, 10000);
+                if (!expected.HasValue) throw new IOException("Не удалось определить размер файла на телефоне: " + System.IO.Path.GetFileName(remote));
+                if (progress != null) progress(0, expected.Value);
+                var result = await CopyWithProgress(token, bytes => { if (progress != null) progress(bytes, expected.Value); },
+                    ct => Task.FromResult(File.Exists(partial) ? (long?)new FileInfo(partial).Length : null), "pull", remote, partial);
                 token.ThrowIfCancellationRequested();
-                if (result.ExitCode != 0 || !File.Exists(partial)) throw new IOException("Не удалось скопировать файл с телефона. Оригинал не изменён.");
+                if (result.ExitCode != 0 || !File.Exists(partial) || new FileInfo(partial).Length != expected.Value)
+                    throw new IOException("Файл с телефона не скопирован полностью. Проверьте подключение и повторите передачу.");
                 if (replaceExisting && File.Exists(destination)) File.Replace(partial, destination, null);
                 else File.Move(partial, destination);
                 return destination;
             }
             finally { if (File.Exists(partial)) File.Delete(partial); }
+        }
+
+        async Task<long?> RemoteSize(string remote, CancellationToken token, int timeout)
+        {
+            var size = await Commands.RunCancellable(adb, timeout, token, "-s", serial, "shell", "stat -c %s -- " + ShellQuote(remote));
+            long bytes;
+            return size.ExitCode == 0 && long.TryParse(size.Output.Trim(), out bytes) && bytes >= 0 ? (long?)bytes : null;
+        }
+
+        async Task<CommandResult> CopyWithProgress(CancellationToken token, Action<long> report,
+            Func<CancellationToken, Task<long?>> sample, params string[] args)
+        {
+            using (var active = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                var copy = Commands.RunCancellable(adb, Timeout.Infinite, active.Token, new[] { "-s", serial }.Concat(args).ToArray());
+                var idle = Stopwatch.StartNew();
+                long observed = 0;
+                Exception sampleFailure = null;
+                try
+                {
+                    while (await Task.WhenAny(copy, Task.Delay(750, active.Token)) != copy)
+                    {
+                        active.Token.ThrowIfCancellationRequested();
+                        long? bytes = null;
+                        try { bytes = await sample(active.Token); }
+                        catch (TimeoutException) { }
+                        catch (FileNotFoundException) { }
+                        if (copy.IsCompleted) break;
+                        if (bytes.HasValue && bytes.Value > observed)
+                        {
+                            observed = bytes.Value;
+                            idle.Restart();
+                        }
+                        report(observed);
+                        if (idle.Elapsed >= TimeSpan.FromSeconds(45))
+                            throw new TimeoutException("45 секунд без прогресса. Проверьте подключение и повторите передачу.");
+                    }
+                }
+                catch (Exception error) { sampleFailure = error; }
+                if (sampleFailure == null) return await copy;
+                active.Cancel();
+                try { await copy; } catch (Exception) { }
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(sampleFailure).Throw();
+                return null;
+            }
         }
 
         public async Task<byte[]> ReadPreview(string remote, CancellationToken token, long budget = 8 * 1024 * 1024)
@@ -148,38 +259,79 @@ namespace Morror
             }
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
         }
-        public async Task<TransferReceipt> Push(string source, CancellationToken token)
+        public Task<TransferReceipt> Push(string source, CancellationToken token)
         {
-            source = System.IO.Path.GetFullPath(source);
-            if (!File.Exists(source)) throw new FileNotFoundException("Файл на ПК не найден.");
-            bool image = IsImage(source);
-            string directory = image ? "/sdcard/Pictures/Morror" : "/sdcard/Download/Morror";
-            string name = SafeName(System.IO.Path.GetFileName(source));
-            if (name.Length > 70) name = Guid.NewGuid().ToString("N") + System.IO.Path.GetExtension(name);
-            string remote = directory + "/" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N").Substring(0, 8) + "-" + name;
+            return Push(new LocalTransferItem(source, ""), "", token, null);
+        }
+
+        internal async Task<TransferReceipt> Push(LocalTransferItem item, string destination, CancellationToken token, Action<long, long> progress)
+        {
+            string source = item.FullName;
+            string directory = string.IsNullOrEmpty(destination)
+                ? (FileTransfer.IsImage(source) && item.RelativeFolder.Length == 0 && !item.IsDirectory ? "/sdcard/Pictures/Morror" : "/sdcard/Download/Morror")
+                : SharedPath(destination);
+            if (item.RelativeFolder.Length != 0) directory = SharedPath(directory + "/" + item.RelativeFolder);
             var folder = await Run(token, "shell", "mkdir -p -- " + ShellQuote(directory));
-            if (folder.ExitCode != 0) throw new IOException("Не удалось создать папку передачи на телефоне.");
-            var available = await Run(token, "shell", "test ! -e " + ShellQuote(remote));
-            if (available.ExitCode != 0) throw new IOException("Имя файла на телефоне уже занято. Повторите передачу.");
+            if (folder.ExitCode != 0) throw new IOException("Не удалось создать папку на телефоне: " + directory);
+            if (item.IsDirectory) return new TransferReceipt { Path = directory };
+            if (!File.Exists(source)) throw new FileNotFoundException("Файл на ПК не найден.");
+            long expected = new FileInfo(source).Length;
+            string name = SafeName(System.IO.Path.GetFileName(source));
+            if (Encoding.UTF8.GetByteCount(name) > 220) name = item.Id + System.IO.Path.GetExtension(name);
+            string partial = directory + "/.morror-" + item.Id + ".part";
+            string remote = item.TargetDevice == serial && item.TargetFolder == directory && item.CommitAttempted ? item.TargetPath : null;
+            if (remote != null && await RemoteSize(remote, token, 5000) == expected &&
+                (await Run(token, "shell", "test ! -e " + ShellQuote(partial))).ExitCode == 0)
+                return await Index(new TransferReceipt { Path = remote, Bytes = expected }, token);
+            bool automaticFile = string.IsNullOrEmpty(destination) && item.RelativeFolder.Length == 0;
+            remote = await FindDestination(directory, name, automaticFile, item.Id, token);
+            item.TargetDevice = serial;
+            item.TargetFolder = directory;
+            item.TargetPath = remote;
+            item.CommitAttempted = false;
+            if (progress != null) progress(0, expected);
             Exception transferError = null;
             try
             {
-                var pushed = await Run(token, "push", source, remote);
+                var pushed = await CopyWithProgress(token, bytes => { if (progress != null) progress(bytes, expected); },
+                    ct => RemoteSize(partial, ct, 3000), "push", source, partial);
                 token.ThrowIfCancellationRequested();
                 if (pushed.ExitCode != 0) throw new IOException("Не удалось отправить файл. Проверьте подключение и свободное место на телефоне.");
-                var size = await Run(token, "shell", "stat -c %s -- " + ShellQuote(remote));
-                long actual;
-                if (size.ExitCode != 0 || !long.TryParse(size.Output.Trim(), out actual) || actual != new FileInfo(source).Length)
+                if (await RemoteSize(partial, token, 10000) != expected)
                     throw new IOException("Телефон не подтвердил полный размер файла. Передача не завершена; повторите попытку.");
+                item.CommitAttempted = true;
+                string sourceArgument = ShellQuote(partial), targetArgument = ShellQuote(remote);
+                string verify = " && test ! -e " + sourceArgument + " && test -f " + targetArgument;
+                var commit = await Run(token, "shell", "mv -nT -- " + sourceArgument + " " + targetArgument + verify);
+                if (commit.ExitCode != 0 && Regex.IsMatch(commit.Combined, @"(?i)(unknown|invalid|unrecognized|bad) option[^\r\n]*\bT\b"))
+                    commit = await Run(token, "shell", "test ! -d " + targetArgument + " && mv -n -- " + sourceArgument + " " + targetArgument + verify);
+                if (commit.ExitCode != 0)
+                {
+                    item.CommitAttempted = false;
+                    throw new IOException("Не удалось сохранить файл под выбранным именем. Повторите передачу.");
+                }
             }
             catch (Exception error) { transferError = error; }
             if (transferError != null)
             {
                 // This is the newly generated destination of this operation, never the source.
-                try { await Commands.Run(adb, 3000, "-s", serial, "shell", "rm -f -- " + ShellQuote(remote)); } catch (Exception) { }
+                if (!item.CommitAttempted)
+                    try { await Commands.Run(adb, 3000, "-s", serial, "shell", "rm -f -- " + ShellQuote(partial)); } catch (Exception) { }
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(transferError).Throw();
             }
-            var receipt = new TransferReceipt { Path = remote, Bytes = new FileInfo(source).Length };
+            return await Index(new TransferReceipt { Path = remote, Bytes = expected }, token);
+        }
+
+        async Task<string> FindDestination(string directory, string name, bool automatic, string id, CancellationToken token)
+        {
+            string target = directory + "/" + name;
+            if (!automatic && (await Run(token, "shell", "test ! -e " + ShellQuote(target))).ExitCode == 0) return target;
+            return directory + "/" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + id.Substring(0, 8) + "-" + name;
+        }
+
+        async Task<TransferReceipt> Index(TransferReceipt receipt, CancellationToken token)
+        {
+            string remote = receipt.Path;
             try
             {
                 var scan = await Commands.RunCancellable(adb, 10000, token, "-s", serial, "shell", "content call --uri content://media --method scan_file --arg " + ShellQuote(remote));
@@ -188,7 +340,10 @@ namespace Morror
                     string uri = "file://" + string.Join("/", remote.Split('/').Select(Uri.EscapeDataString));
                     await Commands.RunCancellable(adb, 4000, token, "-s", serial, "shell", "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d " + ShellQuote(uri));
                 }
-                string where = "_display_name='" + System.IO.Path.GetFileName(remote).Replace("'", "''") + "'";
+                var resolved = await Commands.RunCancellable(adb, 3000, token, "-s", serial, "shell", "realpath -- " + ShellQuote(remote));
+                string exactPath = resolved.ExitCode == 0 && resolved.Output.Trim().StartsWith("/", StringComparison.Ordinal)
+                    ? resolved.Output.Trim() : "/storage/emulated/0/" + remote.Substring("/sdcard/".Length);
+                string where = "_data='" + exactPath.Replace("'", "''") + "'";
                 var query = await Commands.RunCancellable(adb, 5000, token, "-s", serial, "shell", "content query --uri content://media/external/file --projection _id:mime_type --where " + ShellQuote(where));
                 var match = Regex.Match(query.Output, @"\b_id=(\d+),\s*mime_type=([a-zA-Z0-9.+/-]+)");
                 if (query.ExitCode == 0 && match.Success)

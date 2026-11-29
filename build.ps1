@@ -7,13 +7,17 @@ if (!$OutputDirectory) { $OutputDirectory = 'dist\Morror-' + (& (Join-Path $proj
 $output = if ([System.IO.Path]::IsPathRooted($OutputDirectory)) { $OutputDirectory } else { Join-Path $projectRoot $OutputDirectory }
 if (!(Test-Path -LiteralPath $compiler)) { throw 'Нужен .NET Framework 4.8 (встроен в Windows 10/11).' }
 New-Item -ItemType Directory -Force -Path $output | Out-Null
-$references = @('System.dll','System.Core.dll','System.Xaml.dll','System.Drawing.dll','System.Windows.Forms.dll','System.Web.dll','System.Web.Extensions.dll','WPF\WindowsBase.dll','WPF\PresentationCore.dll','WPF\PresentationFramework.dll') | ForEach-Object { '/reference:' + (Join-Path $framework $_) }
+$references = @('System.dll','System.Core.dll','System.Xaml.dll','System.Drawing.dll','System.Windows.Forms.dll','System.Web.dll','System.Web.Extensions.dll','Microsoft.CSharp.dll','WPF\WindowsBase.dll','WPF\PresentationCore.dll','WPF\PresentationFramework.dll') | ForEach-Object { '/reference:' + (Join-Path $framework $_) }
 $qrLibrary = Join-Path $projectRoot 'tools\qrcoder-1.8.1\lib\net40\QRCoder.dll'
 if (!(Test-Path -LiteralPath $qrLibrary)) { throw 'Сначала выполните scripts\get-qr-dependencies.ps1.' }
 $references += '/reference:' + $qrLibrary
 $sources = @('Core.cs','App.cs','TrayController.cs','WirelessPairing.cs','QrPairingDialog.cs','MirrorWindow.cs','DeviceCapabilities.cs','FileTransfer.cs','ClipboardTransfer.cs','TransferDialog.cs','SecondScreenProtocol.cs','MonitorResolution.cs','ScreenTouchInjection.cs','NativeMonitor.cs','DisplayTopology.cs','VirtualMonitorDriver.cs','WasapiMonitorAudio.cs','AndroidMonitorClient.cs','SecondScreenDialog.cs','AssemblyInfo.cs') | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
-$sources += 'AppUpdate.cs','MonitorCapture.cs','StreamSettings.cs','MonitorApkDownload.cs','MonitorApkFirewall.cs','SendFilesDialog.cs','WindowFrame.cs','MirrorToolbar.cs' | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
-$resources = @('MainWindow.xaml','QrWindow.xaml','TransferWindow.xaml','SecondScreenWindow.xaml','SendFilesWindow.xaml','MirrorToolbar.xaml') | ForEach-Object { '/resource:' + (Join-Path $projectRoot ('src\' + $_)) + ',' + $_ }
+$sources += 'AppUpdate.cs','MonitorCapture.cs','StreamSettings.cs','MonitorApkDownload.cs','MonitorApkFirewall.cs','SendFilesDialog.cs','WindowFrame.cs','MirrorToolbar.cs','TransferQueue.cs','TransferFolderDialog.cs' | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
+$iphoneShared = @('IPhoneMirrorDialog.cs','IPhoneStreamWindow.cs','IPhoneMirrorEngine.cs','IPhoneNetwork.cs') | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
+$sources += $iphoneShared
+$iphoneWindows = @('IPhoneWindow.xaml','IPhonePage.xaml','IPhoneStreamWindow.xaml') | ForEach-Object { '/resource:' + (Join-Path $projectRoot ('src\' + $_)) + ',' + $_ }
+$resources = @('MainWindow.xaml','QrWindow.xaml','TransferWindow.xaml','SecondScreenWindow.xaml','SecondScreenPage.xaml','SendFilesWindow.xaml','MirrorToolbar.xaml','TransferFolderWindow.xaml') | ForEach-Object { '/resource:' + (Join-Path $projectRoot ('src\' + $_)) + ',' + $_ }
+$resources += $iphoneWindows
 $icon = Join-Path $projectRoot 'assets\morror.ico'
 $mirrorIcon = Join-Path $projectRoot 'assets\morror.png'
 if (!(Test-Path -LiteralPath $icon) -or !(Test-Path -LiteralPath $mirrorIcon)) { & (Join-Path $projectRoot 'scripts\build-icon.ps1') }
@@ -32,11 +36,10 @@ if (!(Test-Path -LiteralPath (Join-Path $iphoneSource 'iPhoneMirror.Core.dll')))
 $iphoneRuntime = Join-Path $runtime 'iphone'
 New-Item -ItemType Directory -Path $iphoneRuntime -Force | Out-Null
 Copy-Item -Path (Join-Path $iphoneSource '*') -Destination $iphoneRuntime -Recurse -Force
-$iphoneSources = @('IPhoneApp.cs','IPhoneMirrorDialog.cs','IPhoneMirrorEngine.cs','IPhoneNetwork.cs','WindowFrame.cs','AssemblyInfo.cs') | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
-$iphoneReferences = $references + ('/reference:' + (Join-Path $framework 'Microsoft.CSharp.dll'))
-$iphoneWindow = '/resource:' + (Join-Path $projectRoot 'src\IPhoneWindow.xaml') + ',IPhoneWindow.xaml'
+$iphoneSources = @('IPhoneApp.cs','WindowFrame.cs','AssemblyInfo.cs') | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
+$iphoneSources += $iphoneShared
 $iphoneTheme = '/resource:' + (Join-Path $projectRoot 'src\MainWindow.xaml') + ',MainWindow.xaml'
-& $compiler /nologo /target:winexe /platform:x64 /main:Morror.IPhoneApp /optimize+ /utf8output ("/out:" + (Join-Path $iphoneRuntime 'Morror.iPhone.exe')) ("/win32icon:" + $icon) $iphoneTheme $iphoneWindow $iconResource ("/win32manifest:" + (Join-Path $projectRoot 'src\app.manifest')) $iphoneReferences $iphoneSources
+& $compiler /nologo /target:winexe /platform:x64 /main:Morror.IPhoneApp /optimize+ /utf8output ("/out:" + (Join-Path $iphoneRuntime 'Morror.iPhone.exe')) ("/win32icon:" + $icon) $iphoneTheme $iphoneWindows $iconResource ("/win32manifest:" + (Join-Path $projectRoot 'src\app.manifest')) $references $iphoneSources
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции компонента iPhone.' }
 $nativeApk = Join-Path $nativeTools 'MorrorMonitor.apk'
 $nativeEncoder = Get-ChildItem -LiteralPath (Join-Path $nativeTools 'ffmpeg') -Filter ffmpeg.exe -Recurse -File | Select-Object -First 1 -ExpandProperty FullName
@@ -101,7 +104,7 @@ if ($Test) {
     $testOutput = Join-Path $projectRoot 'test-output'
     New-Item -ItemType Directory -Force -Path $testOutput | Out-Null
     $iphoneTestExe = Join-Path $testOutput 'Morror.IPhoneTests.exe'
-    & $compiler /nologo /target:exe /platform:x64 /main:IPhoneTests /utf8output ("/out:" + $iphoneTestExe) $iphoneTheme $iphoneWindow $iconResource $iphoneReferences $iphoneSources (Join-Path $projectRoot 'tests\IPhoneTests.cs')
+    & $compiler /nologo /target:exe /platform:x64 /main:IPhoneTests /utf8output ("/out:" + $iphoneTestExe) $iphoneTheme $iphoneWindows $iconResource $references $iphoneSources (Join-Path $projectRoot 'tests\IPhoneTests.cs')
     if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок iPhone.' }
     & $iphoneTestExe
     if ($LASTEXITCODE -ne 0) { throw 'Проверки iPhone завершились с ошибкой.' }
