@@ -1,74 +1,76 @@
 # Karina
 
-Karina выводит экран Android или iPhone на Windows, превращает Android в дополнительный монитор и передаёт файлы между Android и ПК по USB или Wi‑Fi. Раньше приложение называлось Morror.
+Karina mirrors your Android or iPhone screen on Windows, turns an Android device into a second monitor, and transfers files between Android and your PC over USB or Wi-Fi. Karina was previously called Morror.
 
-[Установщик Windows](https://github.com/Lisichkinoff/Karina/releases/download/v0.9.8/Karina-0.9.8-Setup-win64.exe) · [Портативная версия](https://github.com/Lisichkinoff/Karina/releases/download/v0.9.8/Karina-0.9.8-win64.zip) · [APK для Android](https://github.com/Lisichkinoff/Karina/releases/download/v0.9.8/Karina-0.9.8.apk) · [Все релизы](https://github.com/Lisichkinoff/Karina/releases) · [SHA-256](https://github.com/Lisichkinoff/Karina/releases/download/v0.9.8/SHA256SUMS.txt)
+[Windows installer](https://github.com/Lisichkinoff/Karina/releases/download/v0.9.8/Karina-0.9.8-Setup-win64.exe) · [Portable version](https://github.com/Lisichkinoff/Karina/releases/download/v0.9.8/Karina-0.9.8-win64.zip) · [Android APK](https://github.com/Lisichkinoff/Karina/releases/download/v0.9.8/Karina-0.9.8.apk) · [All releases](https://github.com/Lisichkinoff/Karina/releases) · [SHA-256](https://github.com/Lisichkinoff/Karina/releases/download/v0.9.8/SHA256SUMS.txt)
 
-![Главная Karina 0.9.8 и настройка отправки файлов с Android](docs/images/overview.png)
+![Karina 0.9.8 home screen and setup for sending files from Android](docs/images/overview.png)
 
-## Что умеет Karina
+## What Karina can do
 
-| Сценарий | Возможности |
+| Use case | Features |
 | --- | --- |
-| **Android → Windows** | Изображение и звук, управление мышью и клавиатурой, общий текстовый буфер, полноэкранный режим и снимки экрана. |
-| **iPhone → Windows** | Изображение и звук через AirPlay или USB, отдельное окно с изменяемым размером и снимки в буфер. |
-| **Windows → Android** | Расширение рабочего стола, родное разрешение устройства, касания и передача системного звука. |
-| **Файлы в обе стороны** | Галерея, поиск, сортировка, перетаскивание и очередь в главном окне. На Android есть **Отправить файлы на ПК**, **Поделиться → Karina** и **Входящие с ПК**. |
+| **Android → Windows** | Video and audio, mouse and keyboard control, a shared text clipboard, fullscreen mode, and screenshots. |
+| **iPhone → Windows** | Video and audio over AirPlay or USB, a separate resizable window, and screenshots copied to the clipboard. |
+| **Windows → Android** | Extended desktop, the device's native resolution, touch input, and system audio streaming. |
+| **File transfer in both directions** | Gallery, search, sorting, drag and drop, and a transfer queue in the main window. On Android, use **Send files to PC**, **Share → Karina**, or **Inbox from PC**. |
 
-## Установка
+## Installation
 
-- **Windows.** Нужны Windows 10 версии 1809 или новее либо Windows 11, x64, и .NET Framework 4.8. Запустите установщик или распакуйте весь портативный архив и откройте `Karina.exe`.
-- **Android.** Для обмена файлами из приложения и второго экрана нужен Android 8.0 или новее. Для сопряжения по QR-коду и передачи звука с телефона нужен Android 11 или новее.
-- **Переход с Morror.** Выйдите из Morror через трей и один раз запустите установщик Karina. Windows-пакеты содержат Android-компонент. Подключите телефон и выберите **Отправка файлов с Android → Включить** в Karina на ПК, чтобы установить или обновить его. APK также можно скачать отдельно.
+- **Windows.** You need 64-bit Windows 10 version 1809 or later or 64-bit Windows 11, plus .NET Framework 4.8. Run the installer or extract the entire portable archive and open `Karina.exe`.
+- **Android.** In-app file transfer and second-screen mode require Android 8.0 or later. QR code pairing and audio streaming from the phone require Android 11 or later.
+- **Upgrading from Morror.** Exit Morror from the system tray and run the Karina installer once. Both Windows packages include the Android companion app. Connect your phone and choose **Send files from Android → Enable** in Karina on your PC to install or update it. You can also download the APK separately.
 
-Karina проверяет новые выпуски на GitHub и показывает краткий список изменений в главном окне.
+Karina checks GitHub for new releases and shows a short list of changes in the main window.
 
-## Подключение устройств
+## Connecting devices
+
+The instructions use English translations of the app's Russian labels.
 
 ### Android
 
-- **USB.** Подключите кабель с передачей данных, включите **Отладку по USB** в настройках разработчика и разрешите подключение на телефоне. В Karina выберите **Показать Android на ПК** и начните трансляцию.
-- **Wi‑Fi.** Подключите устройства к одной сети. В Karina выберите **Подключить по QR-коду**. На телефоне откройте **Для разработчиков → Беспроводная отладка → Подключить устройство по QR-коду** и отсканируйте код. Можно также ввести код сопряжения вручную.
+- **USB.** Connect your phone with a USB data cable, enable **USB debugging** in Developer options, and authorize the connection on your phone. In Karina, select **Show Android on PC** and start mirroring.
+- **Wi-Fi.** Connect both devices to the same network. In Karina, select **Connect with a QR code**. On your phone, open **Developer options → Wireless debugging → Pair device with QR code** and scan the code. You can also enter a pairing code manually.
 
 ### iPhone
 
-- **AirPlay.** Подключите iPhone и ПК к одной частной сети. В Karina откройте **iPhone → Запустить AirPlay**, затем на телефоне выберите **Пункт управления → Повтор экрана → Karina**. Если приёмник отсутствует в списке, воспользуйтесь кнопкой **Настроить сеть AirPlay**.
-- **USB.** Подключите iPhone, разблокируйте его и подтвердите **Доверять**. При первом подключении может понадобиться кнопка **Настроить USB в Windows**.
+- **AirPlay.** Connect your iPhone and PC to the same private network. In Karina, open **iPhone → Start AirPlay**, then select **Control Center → Screen Mirroring → Karina** on your phone. If the receiver does not appear in the list, select **Set up the AirPlay network** in Karina.
+- **USB.** Connect and unlock your iPhone, then tap **Trust** when prompted. On your first connection, you may need to select **Set up USB on Windows**.
 
-### Android как второй экран
+### Android as a second screen
 
-Откройте **Второй экран**, установите включённый в сборку драйвер виртуального дисплея и выберите подключённый Android. Нажмите **Включить монитор**. Windows может запросить права администратора для установки драйвера или добавления нового разрешения. Подробности и результаты проверок описаны в [руководстве по второму экрану](docs/second-screen.md).
+Open **Second screen**, install the bundled virtual display driver, and select your connected Android device. Click **Enable monitor**. Windows may ask for administrator permissions to install the driver or add a new resolution. See the [second-screen guide](docs/second-screen.md) for details and test results.
 
-## Фото и файлы
+## Photos and files
 
-![Встроенная галерея Android и панель отправки файлов в Karina 0.9.8](docs/images/files-and-clipboard.png)
+![Built-in Android gallery and file transfer panel in Karina 0.9.8](docs/images/files-and-clipboard.png)
 
-- **С ПК на Android.** Откройте **Фото и файлы**, выберите папку назначения и добавьте файлы или перетащите их на страницу. Чтобы получить их в Android-клиенте, выберите **Входящие Karina**, затем откройте **Входящие с ПК** на телефоне.
-- **С Android на ПК.** На телефоне нажмите **Поделиться → Karina** или **Отправить файлы на ПК** в самом приложении. После подключения файлы сохраняются в **Загрузки → Karina**. Галерея на ПК также позволяет сохранить выбранные файлы или скопировать один файл в буфер обмена.
-- Установщик добавляет ярлык **Karina — на телефон** в меню **Отправить** Проводника Windows. При прерывании передачи в Karina можно нажать **Повторить оставшиеся**.
+- **From PC to Android.** Open **Photos and files**, choose a destination folder, and add files or drag them onto the page. To receive files in the Android app, select **Karina inbox** on your PC and open **Inbox from PC** on your phone.
+- **From Android to PC.** On your phone, tap **Share → Karina** or choose **Send files to PC** in the app. Once connected, Karina saves the files to **Downloads → Karina**. You can also use the gallery on your PC to save selected files or copy a single file to the clipboard.
+- The installer adds a **Karina to phone** shortcut to the **Send to** menu in Windows File Explorer. If a transfer is interrupted, select **Retry remaining files** in Karina.
 
 <details>
-<summary>Ещё скриншоты Karina 0.9.8</summary>
+<summary>More screenshots of Karina 0.9.8</summary>
 
-**Второй экран**
+**Second screen**
 
-![Подключение Android как второго монитора из главного окна](docs/images/second-monitor.png)
+![Connecting an Android device as a second monitor from the main window](docs/images/second-monitor.png)
 
-**iPhone и AirPlay**
+**iPhone and AirPlay**
 
-![Настройка трансляции iPhone по AirPlay](docs/images/iphone.png)
+![Setting up iPhone screen mirroring over AirPlay](docs/images/iphone.png)
 
-**Настройки трансляции**
+**Mirroring settings**
 
-![Разрешение, частота кадров и параметры управления Karina](docs/images/settings.png)
+![Resolution, frame rate, and device control settings in Karina](docs/images/settings.png)
 
 </details>
 
-Скриншоты сделаны в Windows-сборке 0.9.8 с тестовым устройством и демонстрационными файлами.
+The screenshots show the Windows build of Karina 0.9.8 using a test device and sample files.
 
-## Сборка из исходников
+## Building from source
 
-Запустите команды из корня репозитория в PowerShell.
+Run these commands from the repository root in PowerShell.
 
 ```powershell
 ./scripts/get-scrcpy.ps1
@@ -81,8 +83,8 @@ Karina проверяет новые выпуски на GitHub и показы�
 ./scripts/build-installer.ps1 -SkipBuild -Test
 ```
 
-Windows-сборка появляется в `dist/Karina-<версия>`. Используется компилятор .NET Framework 4.8. Android-клиент собирается с закреплёнными версиями JDK и Android SDK. Для совместимых обновлений сохраняйте локальный ключ подписи APK вне Git.
+The Windows build is written to `dist/Karina-<version>` and uses the .NET Framework 4.8 compiler. The Android app builds with pinned versions of the JDK and Android SDK. Keep your local APK signing key outside Git so you can sign future updates with the same key.
 
-## Благодарности и лицензии
+## Credits and licenses
 
-Трансляция Android использует [scrcpy 5.0.1](https://github.com/Genymobile/scrcpy/tree/v5.0.1) от Genymobile и Romain Vimont (rom1v). Для iPhone используется [iPhoneMirror 1.8.3](https://github.com/RayrenSX/iPhoneMirror/tree/v1.8.3). Список сторонних компонентов и условия их лицензий приведены в [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) и каталоге [licenses](licenses).
+Android mirroring uses [scrcpy 5.0.1](https://github.com/Genymobile/scrcpy/tree/v5.0.1) by Genymobile and Romain Vimont (rom1v). iPhone mirroring uses [iPhoneMirror 1.8.3](https://github.com/RayrenSX/iPhoneMirror/tree/v1.8.3). See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and the [licenses](licenses) directory for third-party components and their license terms.
