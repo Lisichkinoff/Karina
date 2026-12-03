@@ -2,7 +2,7 @@
 
 Karina mirrors your Android or iPhone screen on Windows, turns an Android device into a second monitor, and transfers files between Android and your PC over USB or Wi-Fi. Karina was previously called Morror.
 
-[Windows installer](https://github.com/Lisichkinoff/Karina/releases/download/v0.10.0/Karina-0.10.0-Setup-win64.exe) · [Portable version](https://github.com/Lisichkinoff/Karina/releases/download/v0.10.0/Karina-0.10.0-win64.zip) · [Android APK](https://github.com/Lisichkinoff/Karina/releases/download/v0.10.0/Karina-0.10.0.apk) · [All releases](https://github.com/Lisichkinoff/Karina/releases) · [SHA-256](https://github.com/Lisichkinoff/Karina/releases/download/v0.10.0/SHA256SUMS.txt)
+[Windows installer](https://github.com/Lisichkinoff/Karina/releases/download/v0.9.9/Karina-0.9.9-Setup-win64.exe) · [Portable version](https://github.com/Lisichkinoff/Karina/releases/download/v0.9.9/Karina-0.9.9-win64.zip) · [Android APK](https://github.com/Lisichkinoff/Karina/releases/download/v0.9.9/Karina-0.9.9.apk) · [All releases](https://github.com/Lisichkinoff/Karina/releases) · [SHA-256](https://github.com/Lisichkinoff/Karina/releases/download/v0.9.9/SHA256SUMS.txt)
 
 ![Karina 0.9.8 home screen and setup for sending files from Android](docs/images/overview.png)
 
