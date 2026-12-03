@@ -6,7 +6,9 @@
 #include <SDL3/SDL_main.h>
 #include <libavcodec/avcodec.h>
 #include "screen.h"
+#include "scrcpy-recording.h"
 #include "trait/packet_sink.h"
+#include "trait/packet_source.h"
 #define COBJMACROS
 #include <d3d11.h>
 #include <windows.h>
@@ -79,6 +81,43 @@ set_pinned_from_toolbar(struct sc_screen *screen, HWND hwnd, bool expected) {
         SDL_Delay(10);
     } while (SDL_GetTicks() < deadline);
     return false;
+}
+
+static bool
+change_privacy_from_toolbar(struct sc_screen *screen, HWND hwnd, bool expected) {
+    UINT message = RegisterWindowMessageW(L"Karina.Scrcpy.SetPrivacy");
+    if (!message || !PostMessageW(hwnd, message, expected, 0)) return false;
+    Uint64 deadline = SDL_GetTicks() + 1500;
+    do {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) sc_screen_handle_event(screen, &event);
+        if (screen->privacy_paused == expected
+                && atomic_load(karina_recording_privacy_flag(screen->karina_recording)) == expected) return true;
+        SDL_Delay(10);
+    } while (SDL_GetTicks() < deadline);
+    return false;
+}
+
+static bool
+exercise_privacy(struct sc_screen *screen, AVFrame *frame, HWND hwnd) {
+    wchar_t event_name[64];
+    swprintf(event_name, 64, L"Local\\Karina.Privacy.Fixture.%lu", GetCurrentProcessId());
+    HANDLE toggle = CreateEventW(NULL, FALSE, FALSE, event_name);
+    if (!toggle) return false;
+    SetEnvironmentVariableW(L"KARINA_RECORD_EVENT", event_name);
+    SetEnvironmentVariableW(L"KARINA_RECORD_PREFIX", L"karina-preview-test");
+    struct sc_packet_source video;
+    sc_packet_source_init(&video);
+    screen->karina_recording = karina_recording_create(&video, NULL);
+    bool ok = screen->karina_recording
+           && change_privacy_from_toolbar(screen, hwnd, true)
+           && exercise_modal_loop(screen, frame, hwnd, true) >= 25
+           && screen->privacy_paused
+           && change_privacy_from_toolbar(screen, hwnd, false);
+    karina_recording_destroy(screen->karina_recording);
+    screen->karina_recording = NULL;
+    CloseHandle(toggle);
+    return ok;
 }
 
 static bool
@@ -252,6 +291,7 @@ main(void) {
     if (av_frame_get_buffer(frame, 0) < 0) return 1;
     int moving = exercise_modal_loop(&screen, frame, hwnd, false);
     int resizing = exercise_modal_loop(&screen, frame, hwnd, true);
+    bool privacy = exercise_privacy(&screen, frame, hwnd);
     sc_screen_set_paused(&screen, true);
     int paused = exercise_modal_loop(&screen, frame, hwnd, false);
     while (SDL_PollEvent(&event)) sc_screen_handle_event(&screen, &event);
@@ -271,6 +311,7 @@ main(void) {
            moving, resizing, paused);
     printf("Fullscreen via toolbar message: %s\n", fullscreen ? "PASS" : "FAIL");
     printf("Pinning after a pinned launch: %s\n", pinning ? "PASS" : "FAIL");
+    printf("Privacy pause and resume through the window message: %s\n", privacy ? "PASS" : "FAIL");
     return moving < 25 || resizing < 25 || paused != 0 || !fullscreen || !pinning
-        || !video_upload;
+        || !video_upload || !privacy;
 }

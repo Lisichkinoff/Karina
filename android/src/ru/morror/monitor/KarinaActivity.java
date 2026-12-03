@@ -67,11 +67,11 @@ public final class KarinaActivity extends Activity {
         brand.addView(title);
         layout.addView(brand);
 
-        TextView hint = label("Подключите телефон к Karina на ПК по USB или Wi-Fi.", 15, 0xffd5c1e1);
+        TextView hint = label(getString(R.string.connect_hint), 15, 0xffd5c1e1);
         hint.setPadding(0, dp(6), 0, dp(16));
         layout.addView(hint);
         Button send = new Button(this);
-        send.setText("Отправить файлы на ПК");
+        send.setText(getString(R.string.send_files_to_pc));
         send.setAllCaps(false);
         send.setTextColor(0xff241a39);
         send.setMinHeight(dp(48));
@@ -85,12 +85,12 @@ public final class KarinaActivity extends Activity {
         LinearLayout header = new LinearLayout(this);
         header.setGravity(android.view.Gravity.CENTER_VERTICAL);
         header.setPadding(0, dp(16), 0, 0);
-        TextView inboxTitle = label("Входящие с ПК", 21, 0xfffaf3ff);
+        TextView inboxTitle = label(getString(R.string.pc_inbox), 21, 0xfffaf3ff);
         inboxTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         header.addView(inboxTitle, new LinearLayout.LayoutParams(0, -2, 1));
         ColorStateList secondary = ColorStateList.valueOf(0xff473950);
         Button refresh = new Button(this);
-        refresh.setText("Обновить");
+        refresh.setText(getString(R.string.refresh));
         refresh.setAllCaps(false);
         refresh.setBackgroundTintList(secondary);
         refresh.setOnClickListener(v -> showInbox());
@@ -98,7 +98,7 @@ public final class KarinaActivity extends Activity {
         layout.addView(header);
 
         backToInbox = new Button(this);
-        backToInbox.setText("На уровень выше");
+        backToInbox.setText(getString(R.string.parent_folder));
         backToInbox.setAllCaps(false);
         backToInbox.setBackgroundTintList(secondary);
         backToInbox.setOnClickListener(v -> { directory = directory.getParentFile(); showInbox(); });
@@ -161,7 +161,7 @@ public final class KarinaActivity extends Activity {
         Intent share = new Intent(this, ShareActivity.class).setAction(Intent.ACTION_SEND_MULTIPLE).setType("*/*")
                 .putParcelableArrayListExtra(Intent.EXTRA_STREAM, new ArrayList<>(uris))
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        share.setClipData(clips == null ? ClipData.newRawUri("Файл", result.getData()) : clips);
+        share.setClipData(clips == null ? ClipData.newRawUri(getString(R.string.file), result.getData()) : clips);
         startActivity(share);
     }
 
@@ -194,7 +194,7 @@ public final class KarinaActivity extends Activity {
         backToInbox.setVisibility(directory == null || directory.equals(root) ? View.GONE : View.VISIBLE);
         if (entries == null) {
             inboxList.setAdapter(null);
-            inboxStatus.setText("Хранилище недоступно. Разблокируйте устройство и попробуйте ещё раз.");
+            inboxStatus.setText(getString(R.string.storage_unavailable));
             return;
         }
         Arrays.sort(entries, Comparator.comparing((File file) -> !file.isDirectory())
@@ -207,7 +207,7 @@ public final class KarinaActivity extends Activity {
             if (chosen.isDirectory()) { directory = chosen; showInbox(); }
             else chooseSaveLocation(chosen);
         });
-        inboxStatus.setText(entries.length == 0 ? "На ПК выберите папку назначения «Входящие Karina»." : "Нажмите на файл, чтобы сохранить его.");
+        inboxStatus.setText(entries.length == 0 ? getString(R.string.inbox_empty) : getString(R.string.inbox_instructions));
         watcher = new FileObserver(directory.getPath(), FileObserver.MOVED_TO | FileObserver.MOVED_FROM | FileObserver.CREATE | FileObserver.DELETE) {
             @Override public void onEvent(int event, String path) {
                 if (path != null && !path.startsWith(".")) runOnUiThread(() -> { if (watcher == this) showInbox(); });
@@ -247,7 +247,7 @@ public final class KarinaActivity extends Activity {
                 try { DocumentsContract.deleteDocument(getContentResolver(), destination); }
                 catch (RuntimeException | IOException ignored) { }
             }
-            final String message = saved ? "Файл сохранён" : "Не удалось сохранить файл. Повторите попытку.";
+            final String message = saved ? getString(R.string.file_saved) : getString(R.string.file_save_failed);
             runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
         }, "Karina Save").start();
     }

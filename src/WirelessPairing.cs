@@ -69,7 +69,7 @@ namespace Morror
         {
             cancellation.ThrowIfCancellationRequested();
             var result = await execute(new[] { "mdns", "services" }, cancellation);
-            if (result.ExitCode != 0) throw new InvalidOperationException("Не удалось включить обнаружение телефона. Попробуйте ручное сопряжение по коду.");
+            if (result.ExitCode != 0) throw new InvalidOperationException(Localization.Text("Не удалось включить обнаружение телефона. Попробуйте ручное сопряжение по коду."));
             return ParseServices(result.Output);
         }
 
@@ -112,7 +112,7 @@ namespace Morror
             var paired = await execute(new[] { "pair", endpoint, secret }, cancellation);
             cancellation.ThrowIfCancellationRequested();
             if (paired.ExitCode != 0 || paired.Combined.IndexOf("Successfully paired", StringComparison.OrdinalIgnoreCase) < 0)
-                throw new InvalidOperationException("Сопряжение не завершено. Проверьте адрес и код на телефоне и повторите попытку.");
+                throw new InvalidOperationException(Localization.Text("Сопряжение не завершено. Проверьте адрес и код на телефоне и повторите попытку."));
         }
 
         async Task<PairingResult> ConnectAfterPair(string endpoint, string connectAddress, CancellationToken cancellation)
@@ -131,23 +131,23 @@ namespace Morror
         {
             // Read the Wi-Fi interface itself, never a VPN/mobile default route.
             var match = Regex.Match(output, @"(?m)^\d+:\s+(?:wlan|swlan|wifi)\S*\s+inet\s+(\d{1,3}(?:\.\d{1,3}){3})/\d+");
-            if (!match.Success) throw new InvalidOperationException("Подключите телефон к Wi-Fi и оставьте USB-кабель подключённым.");
+            if (!match.Success) throw new InvalidOperationException(Localization.Text("Подключите телефон к Wi-Fi и оставьте USB-кабель подключённым."));
             return Protocol.Endpoint(match.Groups[1].Value + ":5555");
         }
 
         public async Task<PairingResult> Pair(QrSession session, Action<string> progress, CancellationToken cancellation)
         {
             MdnsService phone = null;
-            progress("Ожидаем сканирование QR-кода на телефоне…");
+            progress(Localization.Text("Ожидаем сканирование QR-кода на телефоне…"));
             while (phone == null)
             {
                 cancellation.ThrowIfCancellationRequested();
                 phone = (await Discover(cancellation)).FirstOrDefault(s => s.Type == "_adb-tls-pairing._tcp" && string.Equals(s.Name, session.ServiceName, StringComparison.OrdinalIgnoreCase));
                 if (phone == null) await pause(cancellation);
             }
-            progress("Телефон найден. Выполняем сопряжение…");
+            progress(Localization.Text("Телефон найден. Выполняем сопряжение…"));
             await PairEndpoint(phone.Address, session.Password, cancellation);
-            progress("Сопряжение выполнено. Подключаем телефон по Wi-Fi…");
+            progress(Localization.Text("Сопряжение выполнено. Подключаем телефон по Wi-Fi…"));
             // Only connect TLS services on the address of the phone that scanned this QR.
             // A stale discovery record must not prevent trying other ports on that phone.
             return await ConnectAfterPair(phone.Address, null, cancellation);

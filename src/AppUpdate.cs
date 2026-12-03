@@ -203,12 +203,12 @@ namespace Morror
                     {
                         Uri next;
                         if (!Uri.TryCreate(uri, response.Headers["Location"], out next) || !IsDownloadHost(next))
-                            throw new IOException("GitHub вернул недопустимый адрес установщика.");
+                            throw new IOException(Localization.Text("GitHub вернул недопустимый адрес установщика."));
                         uri = next;
                         continue;
                     }
                     if (status != 200 || (response.ContentLength >= 0 && response.ContentLength != Size))
-                        throw new IOException("Размер установщика не совпадает с данными релиза.");
+                        throw new IOException(Localization.Text("Размер установщика не совпадает с данными релиза."));
 
                     using (var stream = response.GetResponseStream())
                     using (var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
@@ -220,18 +220,18 @@ namespace Morror
                         while ((count = await stream.ReadAsync(buffer, 0, buffer.Length, cancellation).ConfigureAwait(false)) != 0)
                         {
                             received += count;
-                            if (received > Size) throw new IOException("Размер установщика превышает размер в релизе.");
+                            if (received > Size) throw new IOException(Localization.Text("Размер установщика превышает размер в релизе."));
                             await output.WriteAsync(buffer, 0, count, cancellation).ConfigureAwait(false);
                             int nextPercent = (int)(received * 100 / Size);
                             if (nextPercent != percent) progress.Report(percent = nextPercent);
                         }
-                        if (received != Size) throw new IOException("Загрузка установщика прервалась.");
+                        if (received != Size) throw new IOException(Localization.Text("Загрузка установщика прервалась."));
                     }
                     await Task.Run(() => VerifyInstaller(file, Sha256), cancellation).ConfigureAwait(false);
                     return;
                 }
             }
-            throw new IOException("Слишком много перенаправлений при скачивании.");
+            throw new IOException(Localization.Text("Слишком много перенаправлений при скачивании."));
         }
 
         static bool IsDownloadHost(Uri uri)
@@ -248,7 +248,7 @@ namespace Morror
             {
                 string actual = BitConverter.ToString(sha256.ComputeHash(stream)).Replace("-", "");
                 if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
-                    throw new IOException("Контрольная сумма установщика не совпадает с данными GitHub.");
+                    throw new IOException(Localization.Text("Контрольная сумма установщика не совпадает с данными GitHub."));
             }
         }
 
@@ -270,7 +270,7 @@ namespace Morror
                 try { if (!process.HasExited) process.Kill(); }
                 catch (InvalidOperationException) { }
                 cancellation.ThrowIfCancellationRequested();
-                throw new IOException("Процесс обновления не запустился.");
+                throw new IOException(Localization.Text("Процесс обновления не запустился."));
             }
         }
 
@@ -322,12 +322,12 @@ namespace Morror
                     }))
                     {
                         setup.WaitForExit();
-                        if (setup.ExitCode == 3010) throw new IOException("Для завершения обновления требуется перезагрузка Windows.");
-                        if (setup.ExitCode != 0) throw new IOException("Код завершения установщика: " + setup.ExitCode + ".");
+                        if (setup.ExitCode == 3010) throw new IOException(Localization.Text("Для завершения обновления требуется перезагрузка Windows."));
+                        if (setup.ExitCode != 0) throw new IOException(Localization.Text("Код завершения установщика: ") + setup.ExitCode + ".");
                     }
                     string expectedVersion = version + ".0";
                     if (FileVersionInfo.GetVersionInfo(executable).FileVersion != expectedVersion)
-                        throw new IOException("Версия приложения после установки не совпадает с версией релиза.");
+                        throw new IOException(Localization.Text("Версия приложения после установки не совпадает с версией релиза."));
                 }
                 catch (Exception error)
                 {
@@ -341,7 +341,7 @@ namespace Morror
             }
 
             if (failure != null)
-                MessageBox.Show("Не удалось завершить обновление Karina.\n\n" + failure, "Обновление Karina", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(Localization.Text("Не удалось завершить обновление Karina.\n\n") + failure, Localization.Text("Обновление Karina"), MessageBoxButton.OK, MessageBoxImage.Warning);
             if (!restart) return;
             try
             {
@@ -353,7 +353,7 @@ namespace Morror
             }
             catch (Win32Exception error)
             {
-                MessageBox.Show("Не удалось снова открыть Karina.\n\n" + error.Message, "Обновление Karina", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(Localization.Text("Не удалось снова открыть Karina.\n\n") + error.Message, Localization.Text("Обновление Karina"), MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
 
@@ -364,7 +364,7 @@ namespace Morror
             catch (ArgumentException) { return; }
             using (process)
             {
-                if (!process.WaitForExit(30000)) throw new IOException("Karina не завершил работу. Закройте приложение и повторите попытку.");
+                if (!process.WaitForExit(30000)) throw new IOException(Localization.Text("Karina не завершил работу. Закройте приложение и повторите попытку."));
             }
         }
 

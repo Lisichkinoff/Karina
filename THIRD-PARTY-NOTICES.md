@@ -1,6 +1,6 @@
 # Компоненты сторонних разработчиков
 
-Morror использует **scrcpy 5.0.1** от Genymobile. Windows-клиент собран из исходников этой версии с [исправлением обновления кадров при перемещении и изменении размеров окна](scripts/scrcpy-windows-live-resize.patch) и значком Morror. Сервер scrcpy, ADB, SDL, FFmpeg и libusb взяты из официального бинарного пакета. Лицензия scrcpy находится в `runtime/LICENSE.txt` (Apache License 2.0).
+Karina использует **scrcpy 5.0.1** от Genymobile. Windows-клиент собран из исходников этой версии с изменениями для [обновления кадров при перемещении и изменении размеров окна](scripts/scrcpy-windows-live-resize.patch), [записи MP4](scripts/scrcpy-recording.patch) и [паузы показа и записи](scripts/scrcpy-privacy.patch). Исходный код записи находится в [scrcpy-recording.c](scripts/scrcpy-recording.c) и [scrcpy-recording.h](scripts/scrcpy-recording.h). Сервер scrcpy, ADB, SDL, FFmpeg и libusb взяты из официального бинарного пакета. Лицензия scrcpy находится в `runtime/LICENSE.txt` (Apache License 2.0).
 
 Morror является отдельной Windows-оболочкой для scrcpy. Захват экрана, звука и управление Android выполняет scrcpy; интерфейс и дополнительные функции Morror разработаны в этом репозитории. Morror не является официальным продуктом Genymobile или авторов scrcpy.
 

@@ -17,6 +17,8 @@
                 ToolTip="Закрепить поверх окон" AutomationProperties.Name="Закрепить поверх окон"/>
         <Button x:Name="Fullscreen" Style="{DynamicResource CaptionButton}" Width="30" Content="&#xE740;"
                 ToolTip="Полный экран · Alt+F или F11" AutomationProperties.Name="Полный экран"/>
+        <Button x:Name="Annotate" Style="{DynamicResource CaptionButton}" Width="30" Content="&#xE70F;"
+                ToolTip="Снимок области с пометками" AutomationProperties.Name="Снимок области с пометками"/>
         <Button x:Name="Screenshot" Style="{DynamicResource CaptionButton}" Width="30" Content="&#xE722;"
                 ToolTip="Скопировать кадр в буфер обмена" AutomationProperties.Name="Скопировать кадр в буфер обмена"/>
         <Button x:Name="Minimize" Style="{DynamicResource CaptionButton}" Width="30" Content="&#xE921;" AutomationProperties.Name="Свернуть"/>

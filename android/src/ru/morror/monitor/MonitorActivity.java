@@ -63,14 +63,14 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
         status = new TextView(this); status.setTextColor(Color.WHITE); status.setTextSize(18); status.setGravity(Gravity.CENTER); status.setBackgroundColor(0xdd181922);
         root.addView(status,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout toolbar = new LinearLayout(this); toolbar.setPadding(12,4,12,4);
-        Button exit = new Button(this); exit.setText("Отключить"); exit.setOnClickListener(v -> {sessionPort=0;sessionToken=null;finish();}); toolbar.addView(exit);
+        Button exit = new Button(this); exit.setText(getString(R.string.disconnect)); exit.setOnClickListener(v -> {sessionPort=0;sessionToken=null;finish();}); toolbar.addView(exit);
         root.addView(toolbar,new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.END));
         Runnable hideToolbar=()->toolbar.setVisibility(View.GONE);toolbar.postDelayed(hideToolbar,3000);
         root.setOnTouchListener((v,event)->{toolbar.setVisibility(View.VISIBLE);toolbar.removeCallbacks(hideToolbar);toolbar.postDelayed(hideToolbar,3000);return true;});
         surface.setOnTouchListener((v,e)->touch(e));
         root.addOnLayoutChangeListener((v,a,b,c,d,e,f,g,h)->resize());
         setContentView(root); immersive();
-        show("Karina · дополнительный монитор\nПодключите телефон в Karina на ПК по USB или QR-коду и включите второй экран.");
+        show(getString(R.string.monitor_instructions));
     }
     private void immersive() { getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_STABLE); }
     @Override public void onWindowFocusChanged(boolean focus) { super.onWindowFocusChanged(focus); if(focus) immersive(); }
@@ -97,18 +97,18 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
     }
     private void receive(int port,String token) {
         try {
-            show("Подключаем дополнительный монитор…");
+            show(getString(R.string.monitor_connecting));
             Socket connection=new Socket(); socket=connection; connection.setTcpNoDelay(true); connection.connect(new InetSocketAddress("127.0.0.1",port),6000); connection.setSoTimeout(15000);
             DataOutputStream out=new DataOutputStream(new BufferedOutputStream(connection.getOutputStream(),8192));
             out.write("MRRMN001".getBytes("US-ASCII")); out.write(token.getBytes("US-ASCII")); out.flush(); connected=true;android.util.Log.i("MorrorMonitor","Native transport connected");
             sender=new Thread(()->send(out),"Karina touch"); sender.start();
             DataInputStream in=new DataInputStream(new BufferedInputStream(connection.getInputStream(),65536));
             while(!closed) {
-                int length=in.readInt(); if(length<9 || length>4*1024*1024) throw new IOException("Недопустимый размер пакета");
+                int length=in.readInt(); if(length<9 || length>4*1024*1024) throw new IOException(getString(R.string.invalid_packet_size));
                 int type=in.readUnsignedByte(); long pts=in.readLong(); byte[] data=new byte[length-9]; in.readFully(data);
                 if(type==0) {
                     JSONObject hello=new JSONObject(new String(data,"UTF-8")); videoWidth=hello.getInt("width"); videoHeight=hello.getInt("height");
-                    if(videoWidth<16 || videoHeight<16 || videoWidth>8192 || videoHeight>8192) throw new IOException("Недопустимое разрешение");
+                    if(videoWidth<16 || videoHeight<16 || videoWidth>8192 || videoHeight>8192) throw new IOException(getString(R.string.invalid_resolution));
                     videoFps=Math.max(1,Math.min(60,hello.optInt("fps",30)));
                     sampleRate=hello.optInt("sampleRate",48000); channels=hello.optInt("channels",2); floatAudio=hello.optBoolean("floatAudio",true);
                     runOnUiThread(()->{surface.getHolder().setFixedSize(videoWidth,videoHeight);resize();});
@@ -119,7 +119,7 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
                 } else if(type==2) enqueueAudio(data);
                 else if(type==3) throw new IOException(new String(data,"UTF-8"));
             }
-        } catch(Exception e) { if(!closed) {android.util.Log.e("MorrorMonitor","Native receiver stopped",e);show("Передача остановлена\n"+(e.getMessage()==null?"Проверьте подключение и включите экран в Karina на ПК.":e.getMessage()));} }
+        } catch(Exception e) { if(!closed) {android.util.Log.e("MorrorMonitor","Native receiver stopped",e);show(getString(R.string.stream_stopped, e.getMessage() == null ? getString(R.string.monitor_retry) : e.getMessage()));} }
         finally { connected=false; closeSocket(); releaseMedia();runOnUiThread(()->getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)); }
     }
     private static byte[] nal(byte[] data,int type) {
@@ -146,8 +146,8 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
     }
     private void decode(byte[] data,long pts) throws Exception {
         int slot=decoder.dequeueInputBuffer(150000);
-        if(slot>=0) { ByteBuffer b=decoder.getInputBuffer(slot); if(b==null || b.capacity()<data.length) throw new IOException("Недостаточный буфер декодера"); b.clear();b.put(data);decoder.queueInputBuffer(slot,0,data.length,pts,0); }
-        else throw new IOException("Декодер не успевает. Уменьшите разрешение или FPS на ПК.");
+        if(slot>=0) { ByteBuffer b=decoder.getInputBuffer(slot); if(b==null || b.capacity()<data.length) throw new IOException(getString(R.string.decoder_buffer)); b.clear();b.put(data);decoder.queueInputBuffer(slot,0,data.length,pts,0); }
+        else throw new IOException(getString(R.string.decoder_slow));
     }
     private void drainDecoder(MediaCodec codec) {
         try {
@@ -203,10 +203,10 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
             JSONObject packet=new JSONObject().put("type",type).put("sequence",++sequence).put("generation",0).put("points",points);
             synchronized(controls) {
                 if(type.equals("move") && !controls.isEmpty() && controls.peekLast().type.equals("move")) controls.removeLast();
-                if(controls.size()>=64) throw new IOException("Канал управления перегружен");
+                if(controls.size()>=64) throw new IOException(getString(R.string.control_channel_overload));
                 controls.addLast(new Control(type,packet.toString().getBytes("UTF-8")));controls.notifyAll();
             }
-        } catch(Exception e) { disconnect(); show("Управление прервано. Перезапустите сеанс на ПК."); }
+        } catch(Exception e) { disconnect(); show(getString(R.string.control_interrupted)); }
         return true;
     }
     private void send(DataOutputStream out) {

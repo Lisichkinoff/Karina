@@ -1,0 +1,236 @@
+diff --git a/app/src/screen.h b/app/src/screen.h
+index 21dcc8a..471fe6b 100644
+--- a/app/src/screen.h
++++ b/app/src/screen.h
+@@ -100,6 +100,10 @@ struct sc_screen {
+     bool window_moving_or_resizing;
+ #endif
+     bool paused;
++#ifdef _WIN32
++    bool privacy_paused;
++    struct karina_recording *karina_recording;
++#endif
+     AVFrame *resume_frame;
+ 
+     bool disconnected;
+diff --git a/app/src/screen.c b/app/src/screen.c
+index 2a669d1..6110659 100644
+--- a/app/src/screen.c
++++ b/app/src/screen.c
+@@ -1,4 +1,7 @@
+ #include "screen.h"
++#ifdef _WIN32
++# include "scrcpy-recording.h"
++#endif
+ 
+ #include <assert.h>
+ #include <string.h>
+@@ -272,6 +275,9 @@ sc_screen_render(struct sc_screen *screen, bool update_content_rect) {
+     struct sc_screen_bg_color bg = screen->bg;
+     SDL_SetRenderDrawColor(renderer, bg.r, bg.g, bg.b, 0);
+     sc_sdl_render_clear(renderer);
++#ifdef _WIN32
++    if (screen->privacy_paused) goto end;
++#endif
+ 
+     SDL_Texture *texture = screen->is_icon_active
+                          ? screen->icon_tex
+@@ -410,6 +416,7 @@ sc_screen_update_frame(struct sc_screen *screen);
+ 
+ static UINT morror_fullscreen_message;
+ static UINT morror_topmost_message;
++static UINT karina_privacy_message;
+ 
+ static bool SDLCALL
+ handle_morror_window_message(void *data, MSG *message) {
+@@ -417,7 +424,8 @@ handle_morror_window_message(void *data, MSG *message) {
+                           && message->message == morror_fullscreen_message;
+     bool set_topmost = morror_topmost_message
+                     && message->message == morror_topmost_message;
+-    if (!toggle_fullscreen && !set_topmost
++    bool privacy = karina_privacy_message && message->message == karina_privacy_message;
++    if (!toggle_fullscreen && !set_topmost && !privacy
+                            && message->message != WM_ENTERSIZEMOVE
+                            && message->message != WM_EXITSIZEMOVE) {
+         return true;
+@@ -429,6 +437,21 @@ handle_morror_window_message(void *data, MSG *message) {
+     if (message->hwnd != window) {
+         return true;
+     }
++    if (privacy) {
++        if (screen->karina_recording && screen->window_shown) {
++            bool paused = message->wParam != 0;
++            if (paused) {
++                karina_recording_set_privacy(screen->karina_recording, true);
++            }
++            screen->privacy_paused = paused;
++            sc_screen_render(screen, false);
++            if (!paused) {
++                karina_recording_set_privacy(screen->karina_recording, false);
++            }
++            LOGI(paused ? "KARINA_REC paused" : "KARINA_REC resumed");
++        }
++        return false;
++    }
+     if (set_topmost) {
+         if (!SDL_SetWindowAlwaysOnTop(screen->window, message->wParam != 0)) {
+             LOGW("Could not change window pin state: %s", SDL_GetError());
+@@ -593,6 +616,10 @@ sc_screen_init(struct sc_screen *screen,
+     screen->window_moving_or_resizing = false;
+ #endif
+     screen->paused = false;
++#ifdef _WIN32
++    screen->privacy_paused = false;
++    screen->karina_recording = NULL;
++#endif
+     screen->resume_frame = NULL;
+     screen->orientation = SC_ORIENTATION_0;
+     screen->disconnected = false;
+@@ -793,6 +820,7 @@ sc_screen_init(struct sc_screen *screen,
+             RegisterWindowMessageW(L"Morror.Scrcpy.ToggleFullscreen");
+         morror_topmost_message =
+             RegisterWindowMessageW(L"Morror.Scrcpy.SetAlwaysOnTop");
++        karina_privacy_message = RegisterWindowMessageW(L"Karina.Scrcpy.SetPrivacy");
+         SDL_SetWindowsMessageHook(handle_morror_window_message, screen);
+ #endif
+     }
+diff --git a/app/src/audio_player.h b/app/src/audio_player.h
+index 786200b..13d7ed7 100644
+--- a/app/src/audio_player.h
++++ b/app/src/audio_player.h
+@@ -26,6 +26,9 @@ struct sc_audio_player {
+     size_t aout_buffer_size;
+ 
+     SDL_AudioStream *stream;
++#ifdef _WIN32
++    struct karina_recording *karina_recording;
++#endif
+     SDL_AudioDeviceID device; // owned by the audio stream
+     struct sc_audio_regulator audioreg;
+ };
+diff --git a/app/src/audio_player.c b/app/src/audio_player.c
+index 98a5f70..b52b284 100644
+--- a/app/src/audio_player.c
++++ b/app/src/audio_player.c
+@@ -1,4 +1,7 @@
+ #include "audio_player.h"
++#ifdef _WIN32
++# include "scrcpy-recording.h"
++#endif
+ 
+ #include "util/log.h"
+ #include "util/memory.h"
+@@ -116,9 +119,15 @@ sc_audio_player_frame_sink_open(struct sc_frame_sink *sink,
+     ap->device = SDL_GetAudioStreamDevice(ap->stream);
+     assert(ap->device);
+ 
++#ifdef _WIN32
++    karina_recording_bind_audio(ap->karina_recording, ap->stream);
++#endif
+     ok = SDL_ResumeAudioDevice(ap->device);
+     if (!ok) {
+         LOGE("Could not resume audio device: %s", SDL_GetError());
++#ifdef _WIN32
++        karina_recording_bind_audio(ap->karina_recording, NULL);
++#endif
+         SDL_DestroyAudioStream(ap->stream);
+         free(ap->aout_buffer);
+         sc_audio_regulator_destroy(&ap->audioreg);
+@@ -135,6 +144,9 @@ sc_audio_player_frame_sink_close(struct sc_frame_sink *sink) {
+     assert(ap->stream);
+     assert(ap->device);
+     SDL_PauseAudioDevice(ap->device);
++#ifdef _WIN32
++    karina_recording_bind_audio(ap->karina_recording, NULL);
++#endif
+ 
+     // ap->device is owned by ap->stream
+     SDL_DestroyAudioStream(ap->stream);
+@@ -148,6 +160,9 @@ void
+ sc_audio_player_init(struct sc_audio_player *ap, sc_tick target_buffering,
+                      sc_tick output_buffer_duration) {
+     ap->target_buffering_delay = target_buffering;
++#ifdef _WIN32
++    ap->karina_recording = NULL;
++#endif
+     ap->output_buffer_duration = output_buffer_duration;
+ 
+     static const struct sc_frame_sink_ops ops = {
+diff --git a/app/src/demuxer.h b/app/src/demuxer.h
+index 417cb2d..c380b52 100644
+--- a/app/src/demuxer.h
++++ b/app/src/demuxer.h
+@@ -4,6 +4,7 @@
+ #include "common.h"
+ 
+ #include <stdbool.h>
++#include <stdatomic.h>
+ 
+ #include "trait/packet_source.h"
+ #include "util/net.h"
+@@ -14,6 +15,7 @@ struct sc_demuxer {
+ 
+     const char *name; // must be statically allocated (e.g. a string literal)
+     bool set_recv_date;
++    const atomic_bool *drop_media_packets;
+ 
+     sc_socket socket;
+     sc_thread thread;
+diff --git a/app/src/demuxer.c b/app/src/demuxer.c
+index 69e0a77..c57a64a 100644
+--- a/app/src/demuxer.c
++++ b/app/src/demuxer.c
+@@ -313,6 +313,12 @@ run_demuxer(void *data) {
+                 break;
+             }
+ 
++            if (demuxer->drop_media_packets && packet->pts != AV_NOPTS_VALUE
++                    && atomic_load(demuxer->drop_media_packets)) {
++                av_packet_unref(packet);
++                continue;
++            }
++
+             if (must_merge_config_packet) {
+                 // Prepend any config packet to the next media packet
+                 ok = sc_packet_merger_merge(&merger, packet);
+@@ -359,6 +365,7 @@ sc_demuxer_init(struct sc_demuxer *demuxer, const char *name, sc_socket socket,
+     sc_packet_source_init(&demuxer->packet_source);
+ 
+     demuxer->set_recv_date = set_recv_date;
++    demuxer->drop_media_packets = NULL;
+ 
+     assert(cbs && cbs->on_ended);
+ 
+diff --git a/app/src/scrcpy.c b/app/src/scrcpy.c
+index e15359b..3bdecc0 100644
+--- a/app/src/scrcpy.c
++++ b/app/src/scrcpy.c
+@@ -860,6 +860,9 @@ aoa_complete:
+             goto end;
+         }
+         screen_initialized = true;
++#ifdef _WIN32
++        s->screen.karina_recording = karina_recording;
++#endif
+     }
+ 
+     bool needs_video_decoder = options->video_playback;
+@@ -940,6 +943,10 @@ aoa_complete:
+     if (options->audio_playback) {
+         sc_audio_player_init(&s->audio_player, options->audio_buffer,
+                              options->audio_output_buffer);
++#ifdef _WIN32
++        s->audio_player.karina_recording = karina_recording;
++        s->audio_demuxer.drop_media_packets = karina_recording_privacy_flag(karina_recording);
++#endif
+         sc_frame_source_add_sink(&s->audio_decoder.frame_source,
+                                  &s->audio_player.frame_sink);
+     }
+@@ -1139,6 +1146,7 @@ end:
+     }
+ 
+ #ifdef _WIN32
++    if (screen_initialized) s->screen.karina_recording = NULL;
+     karina_recording_destroy(karina_recording);
+ #endif
+ 

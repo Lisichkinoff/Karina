@@ -11,13 +11,8 @@ if (!(Test-Path -LiteralPath $nativeAndroidJar) -or (Get-FileHash -LiteralPath $
 $buildDir = Join-Path $projectRoot 'test-output\android-monitor'
 $classes = Join-Path $buildDir 'classes'
 $dex = Join-Path $buildDir 'dex'
-New-Item -ItemType Directory -Force -Path $buildDir,$classes,$dex | Out-Null
-$sources = Get-ChildItem -LiteralPath (Join-Path $projectRoot 'android\src') -Filter '*.java' -Recurse -File | ForEach-Object FullName
-& (Join-Path $jdk 'bin\javac.exe') -encoding UTF-8 -source 8 -target 8 -classpath $androidJar -d $classes $sources
-if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции Android-клиента.' }
-$classFiles = Get-ChildItem -LiteralPath $classes -Filter '*.class' -Recurse -File | ForEach-Object FullName
-& (Join-Path $jdk 'bin\java.exe') -cp (Join-Path $androidTools 'lib\d8.jar') com.android.tools.r8.D8 --lib $androidJar --min-api 26 --output $dex $classFiles
-if ($LASTEXITCODE -ne 0) { throw 'Ошибка D8.' }
+$generatedJava = Join-Path $buildDir 'generated'
+New-Item -ItemType Directory -Force -Path $buildDir,$classes,$dex,$generatedJava | Out-Null
 $unsigned = Join-Path $buildDir 'unsigned.apk'
 $aapt = Join-Path $androidTools 'aapt2.exe'
 # AAPT2 cannot enumerate resource directories through every Windows system code page.
@@ -25,9 +20,15 @@ Push-Location -LiteralPath (Join-Path $projectRoot 'android')
 try {
     & $aapt compile --dir res -o '..\test-output\android-monitor\resources.zip'
     if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции ресурсов Android.' }
-    & $aapt link -I $nativeAndroidJar --manifest AndroidManifest.xml -o '..\test-output\android-monitor\unsigned.apk' '..\test-output\android-monitor\resources.zip'
+    & $aapt link -I $nativeAndroidJar --manifest AndroidManifest.xml --java '..\test-output\android-monitor\generated' -o '..\test-output\android-monitor\unsigned.apk' '..\test-output\android-monitor\resources.zip'
     if ($LASTEXITCODE -ne 0) { throw 'Ошибка упаковки APK.' }
 } finally { Pop-Location }
+$sources = Get-ChildItem -LiteralPath (Join-Path $projectRoot 'android\src'),$generatedJava -Filter '*.java' -Recurse -File | ForEach-Object FullName
+& (Join-Path $jdk 'bin\javac.exe') -encoding UTF-8 -source 8 -target 8 -classpath $androidJar -d $classes $sources
+if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции Android-клиента.' }
+$classFiles = Get-ChildItem -LiteralPath $classes -Filter '*.class' -Recurse -File | ForEach-Object FullName
+& (Join-Path $jdk 'bin\java.exe') -cp (Join-Path $androidTools 'lib\d8.jar') com.android.tools.r8.D8 --lib $androidJar --min-api 26 --output $dex $classFiles
+if ($LASTEXITCODE -ne 0) { throw 'Ошибка D8.' }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [System.IO.Compression.ZipFile]::Open($unsigned,[System.IO.Compression.ZipArchiveMode]::Update)
 try { [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,(Join-Path $dex 'classes.dex'),'classes.dex') | Out-Null } finally { $archive.Dispose() }

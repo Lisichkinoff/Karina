@@ -283,6 +283,7 @@
       <StackPanel Grid.Row="1">
         <Button x:Name="OverviewNav" Style="{StaticResource NavButton}" Tag="Selected" ToolTip="Главная" AutomationProperties.Name="Главная"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE80F;" Style="{StaticResource Icon}" Width="20" VerticalAlignment="Center"/><TextBlock x:Name="OverviewLabel" Text="Главная" Margin="8,0,0,0"/></StackPanel></Button>
         <Button x:Name="TransferButton" Style="{StaticResource NavButton}" ToolTip="Фото и файлы" AutomationProperties.Name="Фото и файлы"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xEB9F;" Style="{StaticResource Icon}" Width="20" VerticalAlignment="Center"/><TextBlock x:Name="TransferLabel" Text="Фото и файлы" Margin="12,0,0,0"/></StackPanel></Button>
+        <Button x:Name="ShowRecordings" Style="{StaticResource NavButton}" ToolTip="Библиотека записей" AutomationProperties.Name="Библиотека записей"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE714;" Style="{StaticResource Icon}" Width="20" VerticalAlignment="Center"/><TextBlock x:Name="RecordingsLabel" Text="Записи" Margin="12,0,0,0"/></StackPanel></Button>
         <Button x:Name="SecondScreenButton" Style="{StaticResource NavButton}" ToolTip="Телефон как дополнительный монитор" AutomationProperties.Name="Дополнительный монитор"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7F4;" Style="{StaticResource Icon}" Width="20" VerticalAlignment="Center"/><TextBlock x:Name="SecondScreenLabel" Text="Второй экран" Margin="12,0,0,0"/></StackPanel></Button>
         <Button x:Name="IPhoneButton" Style="{StaticResource NavButton}" ToolTip="Трансляция iPhone" AutomationProperties.Name="Трансляция iPhone"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8EA;" Style="{StaticResource Icon}" Width="20" VerticalAlignment="Center"/><TextBlock x:Name="IPhoneLabel" Text="iPhone" Margin="12,0,0,0"/></StackPanel></Button>
         <Border Height="1" Background="#4D415C" Margin="10,10"/>
@@ -293,9 +294,10 @@
     </Grid>
     <Grid Grid.Row="1" Grid.Column="1">
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-      <Grid Margin="22,10,22,17"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <Grid Margin="22,10,22,17"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <TextBlock x:Name="PageTitle" Text="Что хотите сделать?" FontSize="28" FontWeight="SemiBold" Foreground="#FAF3FF" VerticalAlignment="Center"/>
-        <Border x:Name="StatusPill" Grid.Column="1" CornerRadius="16" MinWidth="138" Padding="10,6" VerticalAlignment="Center" Margin="12,0,0,0" BorderThickness="1">
+        <Button x:Name="ShowTransferHistory" Grid.Column="1" Content="История передач" Visibility="Collapsed" Margin="12,0,0,0"/>
+        <Border x:Name="StatusPill" Grid.Column="2" CornerRadius="16" MinWidth="138" Padding="10,6" VerticalAlignment="Center" Margin="12,0,0,0" BorderThickness="1">
           <Border.Style><Style TargetType="Border">
             <Setter Property="Background" Value="#BC3A324A"/><Setter Property="BorderBrush" Value="#655475"/><Setter Property="TextElement.Foreground" Value="#E7D7FC"/>
             <Style.Triggers><Trigger Property="Tag" Value="Ready">
@@ -391,6 +393,14 @@
               </StackPanel>
               <ComboBox x:Name="Devices" DisplayMemberPath="Label" AutomationProperties.Name="Телефон"/>
               <TextBlock x:Name="DeviceHint" AutomationProperties.LiveSetting="Polite" Text="Ищем устройства…" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,0"/>
+              <StackPanel x:Name="ActiveMirrorsRow" Visibility="Collapsed" Margin="0,12,0,0">
+                <TextBlock Text="Активные трансляции" Style="{StaticResource Label}"/>
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <ComboBox x:Name="ActiveMirrors" DisplayMemberPath="Name" AutomationProperties.Name="Активные трансляции"/>
+                  <Button x:Name="ShowActiveMirror" Grid.Column="1" Content="К окну" Margin="8,0,0,0" Padding="10,8"/>
+                </Grid>
+              </StackPanel>
 
             </StackPanel></Border>
 
@@ -424,6 +434,21 @@
             <ContentControl x:Name="SecondScreenSetup" Visibility="Collapsed" HorizontalContentAlignment="Stretch"/>
           </StackPanel>
           <StackPanel x:Name="SettingsPage" Visibility="Collapsed">
+            <Border Style="{StaticResource Card}" Padding="24,16" Margin="0,0,0,12">
+              <StackPanel>
+                <TextBlock Text="Язык интерфейса" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                <WrapPanel>
+                  <ComboBox x:Name="InterfaceLanguage" SelectedValuePath="Tag" Width="140" SelectedIndex="0"
+                            AutomationProperties.Name="Язык интерфейса" Margin="0,0,10,4">
+                    <ComboBoxItem Tag="ru" Content="Русский" Language="ru"/>
+                    <ComboBoxItem Tag="en" Content="English" Language="en"/>
+                  </ComboBox>
+                  <Button x:Name="ApplyLanguage" Content="Применить и перезапустить" IsEnabled="False" Margin="0,0,0,4"/>
+                </WrapPanel>
+                <TextBlock x:Name="LanguageStatus" Visibility="Collapsed" Foreground="{StaticResource Muted}"
+                           AutomationProperties.LiveSetting="Polite" Margin="0,8,0,0"/>
+              </StackPanel>
+            </Border>
             <Border Style="{StaticResource Card}" Padding="24"><StackPanel>
               <TextBlock Text="Качество и управление" FontSize="21" FontWeight="SemiBold"/>
               <TextBlock Text="Изменения сохраняются автоматически. Качество видео применяется при следующем запуске трансляции." Foreground="{StaticResource Muted}" Margin="0,7,0,12"/>
@@ -444,6 +469,9 @@
                 <CheckBox x:Name="AutoTray" Content="Скрывать Karina в трей при старте" IsChecked="True"/>
 
             </StackPanel></Border>
+            <Border Style="{StaticResource Card}" Padding="24,16" Margin="0,12,0,0">
+              <Button x:Name="OpenRecordings" Content="Папка записей" HorizontalAlignment="Left"/>
+            </Border>
           </StackPanel>
           <StackPanel x:Name="LogPage" Visibility="Collapsed"><Border Style="{StaticResource Card}"><StackPanel>
             <TextBlock Text="События подключения" FontSize="21" FontWeight="SemiBold"/>
@@ -463,9 +491,52 @@
           </StackPanel>
         </Border>
       </Grid>
+      <Grid x:Name="HistoryScreen" Grid.Row="2" Visibility="Collapsed" Margin="22,0,22,14">
+        <Border Style="{StaticResource Card}">
+          <Grid>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <WrapPanel Margin="0,0,0,12">
+              <Button x:Name="HistoryBack" Content="Фото и файлы" Margin="0,0,8,0"/>
+              <Button x:Name="HistoryRefresh" Content="Обновить"/>
+            </WrapPanel>
+            <ListBox x:Name="HistoryEntries" Grid.Row="1" Background="#252631" Foreground="#F2EFFA" BorderBrush="#454657"
+                     AutomationProperties.Name="История передач" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+              <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem">
+                <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="8,5"/>
+              </Style></ListBox.ItemContainerStyle>
+              <ListBox.ItemTemplate><DataTemplate>
+                <Grid Margin="5,4">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <StackPanel Margin="0,0,12,0">
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
+                    <TextBlock Text="{Binding DeviceName}" Foreground="#C1B8D0" FontSize="12" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1">
+                    <TextBlock FontSize="12"><Run Text="{Binding Direction, Mode=OneWay}"/><Run Text=" · "/><Run Text="{Binding Status, Mode=OneWay}"/></TextBlock>
+                    <TextBlock Text="{Binding When}" FontSize="12" Foreground="#C1B8D0" HorizontalAlignment="Right"/>
+                  </StackPanel>
+                </Grid>
+              </DataTemplate></ListBox.ItemTemplate>
+            </ListBox>
+            <TextBlock x:Name="HistoryLocation" Grid.Row="2" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
+            <DockPanel Grid.Row="3" Margin="0,8,0,0">
+              <WrapPanel DockPanel.Dock="Right">
+                <Button x:Name="HistoryOpenFolder" Content="Открыть папку" Margin="0,0,8,0" IsEnabled="False"/>
+                <Button x:Name="HistoryRetry" Content="Повторить передачу" IsEnabled="False"/>
+              </WrapPanel>
+              <TextBlock x:Name="HistoryStatus" Foreground="{StaticResource Muted}" VerticalAlignment="Center"
+                         Margin="0,0,8,0" AutomationProperties.LiveSetting="Polite"/>
+            </DockPanel>
+          </Grid>
+        </Border>
+      </Grid>
+      <ContentControl x:Name="RecordingsScreen" Grid.Row="2" Visibility="Collapsed" Margin="22,0,22,14"
+                      HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
       <Border Grid.Row="3" Background="#F1292638" BorderBrush="#52465E" BorderThickness="0,1,0,0" Padding="22,13,22,15">
         <Border.Style><Style TargetType="Border"><Style.Triggers>
           <DataTrigger Binding="{Binding Visibility,ElementName=FilesScreen}" Value="Visible"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+          <DataTrigger Binding="{Binding Visibility,ElementName=HistoryScreen}" Value="Visible"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+          <DataTrigger Binding="{Binding Visibility,ElementName=RecordingsScreen}" Value="Visible"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
           <MultiDataTrigger><MultiDataTrigger.Conditions>
           <Condition Binding="{Binding Visibility,ElementName=StreamActions}" Value="Collapsed"/>
           <Condition Binding="{Binding Visibility,ElementName=IPhoneActions}" Value="Collapsed"/>

@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -28,7 +27,7 @@ namespace Morror
         public QrPairingDialog(Window owner, WirelessPairing pairing)
         {
             this.pairing = pairing;
-            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("QrWindow.xaml")) window = (Window)System.Windows.Markup.XamlReader.Load(stream);
+            window = LocalizedXaml.Load<Window>("QrWindow.xaml");
             window.Resources = owner.Resources;
             window.Owner = owner;
             window.Icon = owner.Icon;
@@ -82,7 +81,7 @@ namespace Morror
             if (worker != null) await worker;
             if (closed) return;
             result = null;
-            Get<Button>("QrClose").Content = "Закрыть";
+            Get<Button>("QrClose").Content = Localization.Text("Закрыть");
             Get<TextBlock>("QrFinished").Text = "↻";
             Get<TextBlock>("QrCountdown").Text = "";
             var source = new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -90,7 +89,7 @@ namespace Morror
             try
             {
                 string address = Get<TextBox>("QrConnectAddress").Text;
-                Get<TextBlock>("QrStatus").Text = pair ? "Выполняем сопряжение…" : "Подключаем телефон по IP и порту…";
+                Get<TextBlock>("QrStatus").Text = pair ? Localization.Text("Выполняем сопряжение…") : Localization.Text("Подключаем телефон по IP и порту…");
                 PairingResult connection;
                 if (pair)
                     connection = await pairing.PairByCode(Get<TextBox>("QrPairAddress").Text, Get<PasswordBox>("QrPairCode").Password, address, source.Token);
@@ -106,10 +105,10 @@ namespace Morror
                     window.Close();
                 }
                 else Get<TextBlock>("QrStatus").Text = pair
-                    ? "Сопряжение выполнено. Укажите IP:порт с главной страницы беспроводной отладки и нажмите «Подключить по IP:порту»."
-                    : "Подключение не подтверждено. Проверьте адрес на главной странице беспроводной отладки и сопряжение с ПК.";
+                    ? Localization.Text("Сопряжение выполнено. Укажите IP:порт с главной страницы беспроводной отладки и нажмите «Подключить по IP:порту».")
+                    : Localization.Text("Подключение не подтверждено. Проверьте адрес на главной странице беспроводной отладки и сопряжение с ПК.");
             }
-            catch (Exception error) { if (!closed) Get<TextBlock>("QrStatus").Text = error is OperationCanceledException ? "Время подключения истекло." : error.Message; }
+            catch (Exception error) { if (!closed) Get<TextBlock>("QrStatus").Text = error is OperationCanceledException ? Localization.Text("Время подключения истекло.") : error.Message; }
             finally
             {
                 cancellation = null;
@@ -132,25 +131,25 @@ namespace Morror
                 Get<Image>("QrImage").Source = Render(session.Payload);
                 Get<Image>("QrImage").Visibility = Visibility.Visible;
                 Get<TextBlock>("QrFinished").Visibility = Visibility.Collapsed;
-                Get<Button>("QrClose").Content = "Отмена";
+                Get<Button>("QrClose").Content = Localization.Text("Отмена");
                 deadline = DateTime.UtcNow.AddMinutes(3); source.CancelAfter(TimeSpan.FromMinutes(3));
                 UpdateCountdown(); timer.Start();
                 var paired = await pairing.Pair(session, status => { if (!closed) Get<TextBlock>("QrStatus").Text = status; }, source.Token);
                 if (closed) return;
                 result = paired;
-                Get<TextBlock>("QrStatus").Text = paired.Connected ? "Телефон подключён. Нажмите «Готово»." : "Сопряжение выполнено. Введите IP:порт с главной страницы беспроводной отладки в разделе ниже.";
+                Get<TextBlock>("QrStatus").Text = paired.Connected ? Localization.Text("Телефон подключён. Нажмите «Готово».") : Localization.Text("Сопряжение выполнено. Введите IP:порт с главной страницы беспроводной отладки в разделе ниже.");
                 if (!paired.Connected) ShowManual();
                 Get<TextBlock>("QrFinished").Text = "✓";
-                Get<TextBlock>("QrCountdown").Text = "Сопряжение сохранено на телефоне.";
-                Get<Button>("QrClose").Content = "Готово";
+                Get<TextBlock>("QrCountdown").Text = Localization.Text("Сопряжение сохранено на телефоне.");
+                Get<Button>("QrClose").Content = Localization.Text("Готово");
             }
             catch (OperationCanceledException)
             {
-                if (!closed && !manualBusy) { Get<TextBlock>("QrStatus").Text = "Время ожидания истекло. Создайте новый QR-код или подключитесь по коду."; Get<TextBlock>("QrFinished").Text = "↻"; Get<TextBlock>("QrCountdown").Text = "Ожидание завершено."; ShowManual(); }
+                if (!closed && !manualBusy) { Get<TextBlock>("QrStatus").Text = Localization.Text("Время ожидания истекло. Создайте новый QR-код или подключитесь по коду."); Get<TextBlock>("QrFinished").Text = "↻"; Get<TextBlock>("QrCountdown").Text = Localization.Text("Ожидание завершено."); ShowManual(); }
             }
             catch (Exception)
             {
-                if (!closed && !manualBusy) { Get<TextBlock>("QrStatus").Text = "Не удалось подключиться. Проверьте общую сеть и сканер беспроводной отладки. Можно подключиться по коду или IP:порту."; Get<TextBlock>("QrFinished").Text = "↻"; Get<TextBlock>("QrCountdown").Text = "Попробуйте создать новый QR-код."; ShowManual(); }
+                if (!closed && !manualBusy) { Get<TextBlock>("QrStatus").Text = Localization.Text("Не удалось подключиться. Проверьте общую сеть и сканер беспроводной отладки. Можно подключиться по коду или IP:порту."); Get<TextBlock>("QrFinished").Text = "↻"; Get<TextBlock>("QrCountdown").Text = Localization.Text("Попробуйте создать новый QR-код."); ShowManual(); }
             }
             finally
             {
@@ -168,6 +167,6 @@ namespace Morror
             manual.BringIntoView();
         }
 
-        void UpdateCountdown() { Get<TextBlock>("QrCountdown").Text = "Код действует ещё " + Math.Max(0, (int)(deadline - DateTime.UtcNow).TotalSeconds) + " с"; }
+        void UpdateCountdown() { Get<TextBlock>("QrCountdown").Text = Localization.Text("Код действует ещё ") + Math.Max(0, (int)(deadline - DateTime.UtcNow).TotalSeconds) + Localization.Text(" с"); }
     }
 }

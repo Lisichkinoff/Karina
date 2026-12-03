@@ -19,7 +19,7 @@ namespace Morror
         {
             if (address.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(address) ||
                 port < 1024 || port > 65535 || !ScreenNetwork.Read().Any(network => network.Address.Equals(address)))
-                throw new ArgumentException("Недопустимый адрес для скачивания APK.");
+                throw new ArgumentException(Localization.Text("Недопустимый адрес для скачивания APK."));
 
             using (var stopped = EventWaitHandle.OpenExisting(StopPrefix + id, EventWaitHandleRights.Synchronize))
             using (var ready = EventWaitHandle.OpenExisting(ReadyPrefix + id, EventWaitHandleRights.Modify))
@@ -50,10 +50,10 @@ namespace Morror
                 if (!process.WaitForExit(8000))
                 {
                     process.Kill();
-                    throw new IOException("Брандмауэр Windows не ответил вовремя.");
+                    throw new IOException(Localization.Text("Брандмауэр Windows не ответил вовремя."));
                 }
                 if (process.ExitCode != 0)
-                    throw new IOException("Брандмауэр Windows отклонил изменение (код " + process.ExitCode + ").");
+                    throw new IOException(Localization.Text("Брандмауэр Windows отклонил изменение (код ") + process.ExitCode + ").");
             }
         }
     }

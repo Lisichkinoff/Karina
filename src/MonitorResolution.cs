@@ -12,14 +12,14 @@ namespace Morror
         public static void Validate(int width,int height,int fps)
         {
             if(width<16 || height<16 || width>8192 || height>8192 || width%2!=0 || height%2!=0 || (fps!=30 && fps!=60))
-                throw new ArgumentException("Недопустимый размер монитора или частота кадров.");
+                throw new ArgumentException(Localization.Text("Недопустимый размер монитора или частота кадров."));
         }
         // The Android receiver is landscape. Use the effective Android size (including wm overrides).
         // HD/FHD are budgets for the LONG edge, never a forced 16:9 aspect ratio.
         public static Size ForDevice(int deviceWidth,int deviceHeight,int quality)
         {
             if(deviceWidth<16 || deviceHeight<16 || deviceWidth>8192 || deviceHeight>8192 || quality<0 || quality>2)
-                throw new ArgumentException("Не удалось определить корректное разрешение экрана телефона.");
+                throw new ArgumentException(Localization.Text("Не удалось определить корректное разрешение экрана телефона."));
             int longEdge=Math.Max(deviceWidth,deviceHeight),shortEdge=Math.Min(deviceWidth,deviceHeight);
             int maximum=quality==0?1280:quality==1?1920:longEdge;
             double scale=Math.Min(1,(double)maximum/longEdge);
@@ -31,7 +31,7 @@ namespace Morror
         public static bool AddMode(XmlDocument xml,int width,int height,int fps)
         {
             Validate(width,height,fps);
-            if(xml.DocumentElement==null || xml.DocumentElement.Name!="vdd_settings")throw new IOException("Неизвестный формат настроек видеодрайвера.");
+            if(xml.DocumentElement==null || xml.DocumentElement.Name!="vdd_settings")throw new IOException(Localization.Text("Неизвестный формат настроек видеодрайвера."));
             var resolutions=xml.DocumentElement.SelectSingleNode("resolutions");
             if(resolutions==null){resolutions=xml.CreateElement("resolutions");xml.DocumentElement.AppendChild(resolutions);}
             XmlNode matching=null;
@@ -54,7 +54,7 @@ namespace Morror
         public static bool UpdateConfiguration(string path,int width,int height,int fps)
         {
             Validate(width,height,fps);
-            if(new FileInfo(path).Length>1024*1024)throw new IOException("Файл настроек видеодрайвера слишком большой.");
+            if(new FileInfo(path).Length>1024*1024)throw new IOException(Localization.Text("Файл настроек видеодрайвера слишком большой."));
             var xml=new XmlDocument{PreserveWhitespace=true,XmlResolver=null};
             using(var reader=XmlReader.Create(path,new XmlReaderSettings{DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null}))xml.Load(reader);
             if(!AddMode(xml,width,height,fps))return false;

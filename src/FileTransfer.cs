@@ -33,7 +33,7 @@ namespace Morror
         System.Windows.Media.Imaging.BitmapSource preview;
         string previewHint;
         public System.Windows.Media.Imaging.BitmapSource Preview { get { return preview; } set { preview = value; Changed("Preview"); } }
-        public string PreviewHint { get { return previewHint ?? (IsDirectory ? "Папка" : FileTransfer.IsImage(Name) ? "Загрузка превью…" : "Файл"); } set { previewHint = value; Changed("PreviewHint"); } }
+        public string PreviewHint { get { return previewHint ?? (IsDirectory ? Localization.Text("Папка") : FileTransfer.IsImage(Name) ? Localization.Text("Загрузка превью…") : Localization.Text("Файл")); } set { previewHint = value; Changed("PreviewHint"); } }
         public string Icon { get { return IsDirectory ? "▣" : FileTransfer.IsImage(Name) ? "▧" : "≡"; } }
         public event PropertyChangedEventHandler PropertyChanged;
         void Changed(string property) { var handler = PropertyChanged; if (handler != null) handler(this, new PropertyChangedEventArgs(property)); }
@@ -47,9 +47,18 @@ namespace Morror
         static readonly Regex AlternateInbox = new Regex(@"^/storage/emulated/[0-9]+" + Regex.Escape(AndroidInboxSuffix) + "(?:/|$)", RegexOptions.CultureInvariant);
         readonly string adb;
         readonly string serial;
+        readonly TransferHistory history;
+        readonly string deviceName;
+        readonly bool wireless;
         string folderKey;
         string preparedInbox;
         public FileTransfer(string adb, string serial) { this.adb = adb; this.serial = serial; }
+        internal FileTransfer(string adb, Device device, TransferHistory history) : this(adb, device.Serial)
+        {
+            this.history = history;
+            deviceName = device.Model;
+            wireless = device.Wireless;
+        }
 
         static bool InKarinaInbox(string path)
         {
@@ -58,16 +67,16 @@ namespace Morror
 
         public static string SharedPath(string path)
         {
-            if (string.IsNullOrEmpty(path) || path.Any(char.IsControl) || path.Contains("\\")) throw new ArgumentException("Недопустимый путь на телефоне.");
+            if (string.IsNullOrEmpty(path) || path.Any(char.IsControl) || path.Contains("\\")) throw new ArgumentException(Localization.Text("Недопустимый путь на телефоне."));
             path = path.TrimEnd('/');
             if (path != "/sdcard" && !path.StartsWith("/sdcard/", StringComparison.Ordinal) && !AlternateInbox.IsMatch(path))
-                throw new ArgumentException("Доступна общая память телефона /sdcard.");
-            if (path.Split('/').Any(part => part == "." || part == "..")) throw new ArgumentException("Недопустимый путь на телефоне.");
+                throw new ArgumentException(Localization.Text("Доступна общая память телефона /sdcard."));
+            if (path.Split('/').Any(part => part == "." || part == "..")) throw new ArgumentException(Localization.Text("Недопустимый путь на телефоне."));
             return path;
         }
         public static string ShellQuote(string value)
         {
-            if (value.Any(char.IsControl)) throw new ArgumentException("Недопустимое имя файла.");
+            if (value.Any(char.IsControl)) throw new ArgumentException(Localization.Text("Недопустимое имя файла."));
             return "'" + value.Replace("'", "'\\''") + "'";
         }
         public static List<RemoteEntry> ParseListing(string directory, string output)
@@ -127,7 +136,7 @@ namespace Morror
             var detailed = await Run(token, "shell", "find " + ShellQuote(directory + "/.") + " -mindepth 1 -maxdepth 1 -exec stat -c '%f|%s|%Y|%n' -- {} +");
             if (detailed.ExitCode == 0) return ParseDetailedListing(directory, detailed.Output);
             var result = await Run(token, "shell", "ls -1pa -- " + ShellQuote(directory));
-            if (result.ExitCode != 0) throw new IOException("Не удалось открыть папку. Проверьте подключение и доступ к общей памяти телефона.");
+            if (result.ExitCode != 0) throw new IOException(Localization.Text("Не удалось открыть папку. Проверьте подключение и доступ к общей памяти телефона."));
             return ParseListing(directory, result.Output);
         }
 
@@ -180,24 +189,38 @@ namespace Morror
             return identity ?? serial;
         }
 
-        public async Task<string> Pull(string remote, string destination, CancellationToken token, bool replaceExisting = false,
+        public Task<string> Pull(string remote, string destination, CancellationToken token, bool replaceExisting = false,
             Action<long, long> progress = null)
+        {
+            return PullWithHistory(remote, destination, token, replaceExisting, progress, null);
+        }
+
+        internal Task<string> PullWithHistory(string remote, string destination, CancellationToken token, bool replaceExisting,
+            Action<long, long> progress, string operationId)
+        {
+            var entry = new TransferHistoryEntry { LocalPath = destination, RemotePath = remote,
+                OperationId = operationId ?? Guid.NewGuid().ToString("N") };
+            return Track(entry, () => PullFile(remote, destination, token, replaceExisting, progress), path => entry.LocalPath = path);
+        }
+
+        async Task<string> PullFile(string remote, string destination, CancellationToken token, bool replaceExisting,
+            Action<long, long> progress)
         {
             token.ThrowIfCancellationRequested();
             remote = SharedPath(remote); destination = System.IO.Path.GetFullPath(destination);
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(destination));
-            if (!replaceExisting && File.Exists(destination)) throw new IOException("Файл на ПК уже существует. Выберите другое имя.");
+            if (!replaceExisting && File.Exists(destination)) throw new IOException(Localization.Text("Файл на ПК уже существует. Выберите другое имя."));
             string partial = destination + ".morror-" + Guid.NewGuid().ToString("N") + ".part";
             try
             {
                 long? expected = await RemoteSize(remote, token, 10000);
-                if (!expected.HasValue) throw new IOException("Не удалось определить размер файла на телефоне: " + System.IO.Path.GetFileName(remote));
+                if (!expected.HasValue) throw new IOException(Localization.Text("Не удалось определить размер файла на телефоне: ") + System.IO.Path.GetFileName(remote));
                 if (progress != null) progress(0, expected.Value);
                 var result = await CopyWithProgress(token, bytes => { if (progress != null) progress(bytes, expected.Value); },
                     ct => Task.FromResult(File.Exists(partial) ? (long?)new FileInfo(partial).Length : null), "pull", remote, partial);
                 token.ThrowIfCancellationRequested();
                 if (result.ExitCode != 0 || !File.Exists(partial) || new FileInfo(partial).Length != expected.Value)
-                    throw new IOException("Файл с телефона не скопирован полностью. Проверьте подключение и повторите передачу.");
+                    throw new IOException(Localization.Text("Файл с телефона не скопирован полностью. Проверьте подключение и повторите передачу."));
                 if (replaceExisting && File.Exists(destination)) File.Replace(partial, destination, null);
                 else File.Move(partial, destination);
                 return destination;
@@ -238,7 +261,7 @@ namespace Morror
                         }
                         report(observed);
                         if (idle.Elapsed >= TimeSpan.FromSeconds(45))
-                            throw new TimeoutException("45 секунд без прогресса. Проверьте подключение и повторите передачу.");
+                            throw new TimeoutException(Localization.Text("45 секунд без прогресса. Проверьте подключение и повторите передачу."));
                     }
                 }
                 catch (Exception error) { sampleFailure = error; }
@@ -274,7 +297,63 @@ namespace Morror
             return Push(new LocalTransferItem(source, ""), "", token, null);
         }
 
-        internal async Task<TransferReceipt> Push(LocalTransferItem item, string destination, CancellationToken token, Action<long, long> progress)
+        internal Task<TransferReceipt> Push(LocalTransferItem item, string destination, CancellationToken token, Action<long, long> progress)
+        {
+            var entry = new TransferHistoryEntry { LocalPath = item.FullName, Destination = destination,
+                ToPhone = true, RelativeFolder = item.RelativeFolder, IsDirectory = item.IsDirectory, OperationId = item.Id };
+            return Track(entry, async () =>
+            {
+                try { return await PushFile(item, destination, token, progress); }
+                finally
+                {
+                    entry.UploadTargetFolder = item.TargetFolder;
+                    entry.UploadTargetPath = item.TargetPath;
+                    entry.UploadCommitAttempted = item.CommitAttempted;
+                }
+            }, receipt => entry.RemotePath = receipt.Path);
+        }
+
+        internal async Task Retry(TransferHistoryEntry entry, CancellationToken token)
+        {
+            if (entry.ToPhone)
+            {
+                var item = new LocalTransferItem(entry.LocalPath, entry.RelativeFolder ?? "", entry.IsDirectory, entry.OperationId);
+                if (entry.UploadCommitAttempted)
+                {
+                    item.TargetDevice = serial;
+                    item.TargetFolder = SharedPath(entry.UploadTargetFolder);
+                    item.TargetPath = SharedPath(entry.UploadTargetPath);
+                    item.CommitAttempted = true;
+                }
+                await Push(item, entry.Destination, token, null);
+            }
+            else
+            {
+                string destination = NewLocalPath(Path.GetDirectoryName(entry.LocalPath), Path.GetFileName(entry.LocalPath));
+                await PullWithHistory(entry.RemotePath, destination, token, false, null, entry.OperationId);
+            }
+        }
+
+        async Task<T> Track<T>(TransferHistoryEntry entry, Func<Task<T>> copy, Action<T> completed)
+        {
+            if (history == null) return await copy();
+            entry.DeviceId = serial;
+            entry.DeviceName = deviceName;
+            entry.DeviceIdentity = folderKey;
+            entry.Wireless = wireless;
+            try
+            {
+                T result = await copy();
+                completed(result);
+                entry.State = "completed";
+                return result;
+            }
+            catch (OperationCanceledException) { entry.State = "canceled"; throw; }
+            catch { entry.State = "failed"; throw; }
+            finally { history.Add(entry); }
+        }
+
+        async Task<TransferReceipt> PushFile(LocalTransferItem item, string destination, CancellationToken token, Action<long, long> progress)
         {
             string source = item.FullName;
             string directory = string.IsNullOrEmpty(destination)
@@ -284,9 +363,9 @@ namespace Morror
                 directory = await PrepareAndroidInbox(token) + directory.Substring(AndroidInbox.Length);
             if (item.RelativeFolder.Length != 0) directory = SharedPath(directory + "/" + item.RelativeFolder);
             var folder = await Run(token, "shell", "mkdir -p -- " + ShellQuote(directory));
-            if (folder.ExitCode != 0) throw new IOException("Не удалось создать папку на телефоне: " + directory);
+            if (folder.ExitCode != 0) throw new IOException(Localization.Text("Не удалось создать папку на телефоне: ") + directory);
             if (item.IsDirectory) return new TransferReceipt { Path = directory };
-            if (!File.Exists(source)) throw new FileNotFoundException("Файл на ПК не найден.");
+            if (!File.Exists(source)) throw new FileNotFoundException(Localization.Text("Файл на ПК не найден."));
             long expected = new FileInfo(source).Length;
             string name = SafeName(System.IO.Path.GetFileName(source));
             if (Encoding.UTF8.GetByteCount(name) > 220) name = item.Id + System.IO.Path.GetExtension(name);
@@ -308,9 +387,9 @@ namespace Morror
                 var pushed = await CopyWithProgress(token, bytes => { if (progress != null) progress(bytes, expected); },
                     ct => RemoteSize(partial, ct, 3000), "push", source, partial);
                 token.ThrowIfCancellationRequested();
-                if (pushed.ExitCode != 0) throw new IOException("Не удалось отправить файл. Проверьте подключение и свободное место на телефоне.");
+                if (pushed.ExitCode != 0) throw new IOException(Localization.Text("Не удалось отправить файл. Проверьте подключение и свободное место на телефоне."));
                 if (await RemoteSize(partial, token, 10000) != expected)
-                    throw new IOException("Телефон не подтвердил полный размер файла. Передача не завершена; повторите попытку.");
+                    throw new IOException(Localization.Text("Телефон не подтвердил полный размер файла. Передача не завершена; повторите попытку."));
                 item.CommitAttempted = true;
                 string sourceArgument = ShellQuote(partial), targetArgument = ShellQuote(remote);
                 string verify = " && test ! -e " + sourceArgument + " && test -f " + targetArgument;
@@ -320,7 +399,7 @@ namespace Morror
                 if (commit.ExitCode != 0)
                 {
                     item.CommitAttempted = false;
-                    throw new IOException("Не удалось сохранить файл под выбранным именем. Повторите передачу.");
+                    throw new IOException(Localization.Text("Не удалось сохранить файл под выбранным именем. Повторите передачу."));
                 }
             }
             catch (Exception error) { transferError = error; }
@@ -347,12 +426,12 @@ namespace Morror
             int user;
             if (current.ExitCode != 0 || !int.TryParse(current.Output.Trim(), System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out user))
-                throw new IOException("Не удалось определить активного пользователя Android.");
+                throw new IOException(Localization.Text("Не удалось определить активного пользователя Android."));
             string userId = user.ToString(System.Globalization.CultureInfo.InvariantCulture);
             var result = await Run(token, "shell", "content", "call", "--user", userId, "--uri", "content://ru.morror.monitor.share", "--method", "prepare-inbox");
             string inbox = "/storage/emulated/" + userId + AndroidInboxSuffix;
             if (result.ExitCode != 0 || result.Output.Trim() != "Result: Bundle[{path=" + inbox + "}]")
-                throw new IOException("Входящие Karina недоступны. Установите или обновите Karina на телефоне и разблокируйте устройство.");
+                throw new IOException(Localization.Text("Входящие Karina недоступны. Установите или обновите Karina на телефоне и разблокируйте устройство."));
             preparedInbox = user == 0 ? AndroidInbox : inbox;
             return preparedInbox;
         }
@@ -393,24 +472,28 @@ namespace Morror
         public async Task OpenOnPhone(TransferReceipt receipt, CancellationToken token)
         {
             if (receipt == null || string.IsNullOrEmpty(receipt.MediaUri) || !Regex.IsMatch(receipt.MediaUri, @"^content://media/external/file/\d+$"))
-                throw new IOException("Откройте приложение «Файлы» на телефоне и папку Pictures/Karina или Download/Karina.");
+                throw new IOException(Localization.Text("Откройте приложение «Файлы» на телефоне и папку Pictures/Karina или Download/Karina."));
             var result = await Run(token, "shell", "am start -a android.intent.action.VIEW -d " + ShellQuote(receipt.MediaUri) + " -t " + ShellQuote(receipt.MimeType) + " -f 1");
             if (result.ExitCode != 0 || result.Combined.Contains("Error:") || result.Combined.Contains("Exception"))
-                throw new IOException("Не удалось открыть файл автоматически. Откройте папку Karina в приложении «Файлы» на телефоне.");
+                throw new IOException(Localization.Text("Не удалось открыть файл автоматически. Откройте папку Karina в приложении «Файлы» на телефоне."));
         }
         public async Task<string> Screenshot(string folder, CancellationToken token)
         {
-            string target = NewLocalPath(folder, "Screen-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".png");
-            string partial = target + ".morror-" + Guid.NewGuid().ToString("N") + ".part";
+            Directory.CreateDirectory(folder);
+            string name = "Screen-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".png";
+            string partial = Path.Combine(folder, ".morror-" + Guid.NewGuid().ToString("N") + ".part");
             try
             {
                 await CapturePng(partial, token);
+                token.ThrowIfCancellationRequested();
                 using (var file = File.OpenRead(partial))
                 {
                     byte[] header = new byte[8]; int read = file.Read(header, 0, header.Length);
-                    if (read != 8 || !header.SequenceEqual(new byte[] { 137,80,78,71,13,10,26,10 })) throw new IOException("Телефон не вернул изображение экрана.");
+                    if (read != 8 || !header.SequenceEqual(new byte[] { 137,80,78,71,13,10,26,10 })) throw new IOException(Localization.Text("Телефон не вернул изображение экрана."));
                 }
-                File.Move(partial, target); return target;
+                string target = NewLocalPath(folder, name);
+                File.Move(partial, target);
+                return target;
             }
             finally { if (File.Exists(partial)) File.Delete(partial); }
         }
@@ -431,19 +514,19 @@ namespace Morror
                             while ((read = await process.StandardOutput.BaseStream.ReadAsync(buffer, 0, buffer.Length, timeout.Token)) > 0)
                             {
                                 total += read;
-                                if (total > 64L * 1024 * 1024) throw new IOException("Снимок слишком большой для передачи в буфер.");
+                                if (total > 64L * 1024 * 1024) throw new IOException(Localization.Text("Снимок слишком большой для передачи в буфер."));
                                 await file.WriteAsync(buffer, 0, read, timeout.Token);
                             }
                         }
                         timeout.Token.ThrowIfCancellationRequested();
                         await Task.Run(() => process.WaitForExit()); await errors;
-                        if (process.ExitCode != 0) throw new IOException("Не удалось получить снимок экрана телефона.");
+                        if (process.ExitCode != 0) throw new IOException(Localization.Text("Не удалось получить снимок экрана телефона."));
                     }
                     catch
                     {
                         try { if (!process.HasExited) process.Kill(); } catch (InvalidOperationException) { }
                         token.ThrowIfCancellationRequested();
-                        if (timeout.IsCancellationRequested) throw new TimeoutException("Телефон не ответил на запрос снимка экрана.");
+                        if (timeout.IsCancellationRequested) throw new TimeoutException(Localization.Text("Телефон не ответил на запрос снимка экрана."));
                         throw;
                     }
                 }

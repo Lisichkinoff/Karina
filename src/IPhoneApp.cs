@@ -12,6 +12,7 @@ namespace Morror
         [STAThread]
         internal static int Main(string[] args)
         {
+            Localization.Language = StreamSettings.LoadLanguage(StreamSettings.UserPath);
             if (args.Length == 1 && args[0] == IPhoneNetwork.ConfigureSwitch)
             {
                 try { IPhoneNetwork.AllowReceiver(AppDomain.CurrentDomain.BaseDirectory); return 0; }

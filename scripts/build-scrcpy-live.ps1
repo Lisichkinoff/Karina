@@ -4,9 +4,13 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path $PSScriptRoot
 $stage = Join-Path $projectRoot 'tools\scrcpy-live'
 $patch = Join-Path $PSScriptRoot 'scrcpy-windows-live-resize.patch'
+$recordingPatch = Join-Path $PSScriptRoot 'scrcpy-recording.patch'
+$privacyPatch = Join-Path $PSScriptRoot 'scrcpy-privacy.patch'
+$recordingSource = Join-Path $PSScriptRoot 'scrcpy-recording.c'
+$recordingHeader = Join-Path $PSScriptRoot 'scrcpy-recording.h'
 $output = Join-Path $stage 'scrcpy.exe'
 $stamp = Join-Path $stage 'build.sha256'
-$fingerprint = (Get-FileHash -LiteralPath $patch).Hash + (Get-FileHash -LiteralPath $PSCommandPath).Hash
+$fingerprint = (Get-FileHash -LiteralPath $patch,$recordingPatch,$privacyPatch,$recordingSource,$recordingHeader,$PSCommandPath).Hash -join ''
 if (!$Test -and (Test-Path -LiteralPath $output) -and (Test-Path -LiteralPath $stamp) -and
     ([IO.File]::ReadAllText($stamp) -eq $fingerprint)) {
     return $output
@@ -54,8 +58,10 @@ $sourceStage = Join-Path $stage 'client-source'
 Expand-Archive -LiteralPath $sourceZip -DestinationPath $sourceStage -Force
 $relativeSource = 'tools/scrcpy-live/client-source/scrcpy-5.0.1'
 $source = Join-Path $projectRoot $relativeSource
-& git.exe -C $projectRoot apply "--directory=$relativeSource" --whitespace=nowarn $patch
+& git.exe -C $projectRoot apply "--directory=$relativeSource" --whitespace=nowarn $patch $recordingPatch
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось применить исправление scrcpy.' }
+& git.exe -C $projectRoot apply "--directory=$relativeSource" --whitespace=nowarn $privacyPatch
+if ($LASTEXITCODE -ne 0) { throw 'Не удалось применить паузу трансляции scrcpy.' }
 
 $include = Join-Path $stage 'include'
 $usbInclude = Join-Path $include 'libusb-1.0'
@@ -85,6 +91,7 @@ $common = [regex]::Match($meson, '(?s)\Asrc = \[(.*?)\]').Groups[1].Value
 $sources = @([regex]::Matches($common, "'(src/[^']+\.c)'") | ForEach-Object { $_.Groups[1].Value })
 if (!$sources) { throw 'Не удалось прочитать список исходников scrcpy.' }
 $sources += @(
+    $recordingSource
     'src/util/command.c','src/sys/win/file.c','src/sys/win/process.c','src/interop/interop_d3d11va.c'
     'src/usb/aoa_hid.c','src/usb/gamepad_aoa.c','src/usb/keyboard_aoa.c','src/usb/mouse_aoa.c','src/usb/scrcpy_otg.c','src/usb/usb.c'
 )
@@ -93,7 +100,7 @@ $resource = Join-Path $stage 'scrcpy-resource.o'
 $temporary = Join-Path $stage 'scrcpy-building.exe'
 $flags = @(
     '-std=c11','-O2','-DNDEBUG','-D_GNU_SOURCE','-D_POSIX_C_SOURCE=200809L','-D_XOPEN_SOURCE=700','-D_WIN32_WINNT=0x0600','-DWINVER=0x0600'
-    '-Isrc','-I',$include,'-I',(Join-Path $stage 'ffmpeg-9.0.2'),'-I',(Join-Path $stage 'SDL-release-3.4.18\include')
+    '-Isrc','-I',$include,'-I',$PSScriptRoot,'-I',(Join-Path $stage 'ffmpeg-9.0.2'),'-I',(Join-Path $stage 'SDL-release-3.4.18\include')
 )
 $libraries = @(
     '-L',$runtime,'-l:avformat-63.dll','-l:avcodec-63.dll','-l:avutil-61.dll','-l:swresample-7.dll','-l:SDL3.dll','-l:libusb-1.0.dll','-lws2_32'
@@ -124,6 +131,79 @@ try {
             Write-Host $process.StandardOutput.ReadToEnd()
             if ($process.ExitCode -ne 0) { throw 'Проверка окна трансляции не прошла.' }
         } finally { $process.Dispose() }
+
+        $recordingTest = Join-Path $stage 'scrcpy-recording-test.exe'
+        $recordingTestSources = @($sources | Where-Object { $_ -ne 'src/main.c' }) + (Join-Path $projectRoot 'tests\ScrcpyRecording.c')
+        & $compiler @flags @recordingTestSources @libraries -o $recordingTest
+        if ($LASTEXITCODE -ne 0) { throw 'Не удалось собрать проверку записи scrcpy.' }
+        $ffmpeg = Get-ChildItem -LiteralPath (Join-Path $projectRoot 'tools\native-monitor\ffmpeg') -Filter ffmpeg.exe -File -Recurse |
+            Select-Object -First 1 -ExpandProperty FullName
+        $sample = Join-Path $stage 'sr-recording-fixture.mp4'
+        & $ffmpeg -v error -y -f lavfi -i testsrc2=size=128x72:rate=10 -f lavfi -i sine=sample_rate=48000 -t 2 -c:v libopenh264 -g 5 -c:a libopus -ac 2 $sample
+        if ($LASTEXITCODE -ne 0) { throw 'Не удалось создать видео для проверки записи scrcpy.' }
+        # scrcpy ships FFmpeg with muxers for recording and no MP4 input demuxer.
+        # Use the full FFprobe to give the fixture the same packet inputs as a device.
+        $ffprobe = Join-Path (Split-Path $ffmpeg) 'ffprobe.exe'
+        $probe = & $ffprobe -v error -show_packets -show_streams -show_data -of json $sample
+        if ($LASTEXITCODE -ne 0) { throw 'Не удалось прочитать пакеты тестового видео.' }
+        $fixture = ($probe -join "`n") | ConvertFrom-Json
+        $packetFile = Join-Path $stage 'sr-recording-fixture.bin'
+        function Write-FixturePacket($writer, [byte]$stream, [byte]$flags, [long]$pts, [string]$dump) {
+            $hex = ($dump -split "`n" | ForEach-Object {
+                if ($_ -match '^\s*[0-9a-f]{8}: (.+?)\s{2,}') { $Matches[1] -replace ' ','' }
+            }) -join ''
+            $bytes = New-Object byte[] ($hex.Length / 2)
+            for ($offset = 0; $offset -lt $bytes.Length; $offset++) {
+                $bytes[$offset] = [Convert]::ToByte($hex.Substring($offset * 2, 2), 16)
+            }
+            $writer.Write($stream)
+            $writer.Write($flags)
+            $writer.Write($pts)
+            $writer.Write([int]$bytes.Length)
+            $writer.Write($bytes)
+        }
+        $writer = [IO.BinaryWriter]::new([IO.File]::Create($packetFile))
+        try {
+            foreach ($stream in $fixture.streams) {
+                Write-FixturePacket $writer $stream.index 0 ([long]::MinValue) $stream.extradata
+            }
+            foreach ($packet in $fixture.packets) {
+                $pts = [double]::Parse($packet.pts_time, [Globalization.CultureInfo]::InvariantCulture)
+                Write-FixturePacket $writer $packet.stream_index ([byte]($packet.flags.StartsWith('K'))) ([long]($pts * 1000000)) $packet.data
+            }
+        } finally { $writer.Dispose() }
+        $prefix = Join-Path $stage ('Запись ' + [Guid]::NewGuid().ToString('N'))
+        $testStart = [Diagnostics.ProcessStartInfo]::new($recordingTest)
+        $testStart.UseShellExecute = $false
+        $testStart.CreateNoWindow = $true
+        $testStart.RedirectStandardOutput = $true
+        $testStart.WorkingDirectory = $stage
+        $testStart.Arguments = 'sr-recording-fixture.bin'
+        $testStart.EnvironmentVariables['PATH'] = $runtime + ';' + $env:PATH
+        $testStart.EnvironmentVariables['KARINA_RECORD_PREFIX'] = $prefix
+        $recordProcess = [Diagnostics.Process]::Start($testStart)
+        try {
+            $recordOutput = $recordProcess.StandardOutput.ReadToEndAsync()
+            if (!$recordProcess.WaitForExit(15000)) {
+                $recordProcess.Kill()
+                throw 'Проверка записи не завершилась.'
+            }
+            Write-Host ($recordOutput.GetAwaiter().GetResult())
+            if ($recordProcess.ExitCode -ne 0) { throw "Проверка записи завершилась с кодом $($recordProcess.ExitCode)." }
+            foreach ($index in 1,2) {
+                $file = "$prefix-$index.mp4"
+                & $ffmpeg -v error -xerror -i $file -map 0:v:0 -map 0:a:0 -f null NUL
+                if ($LASTEXITCODE -ne 0) { throw 'Не удалось декодировать сохранённую MP4-запись.' }
+                if ($index -eq 2) {
+                    $seconds = & $ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 $file
+                    if ($LASTEXITCODE -ne 0 -or [double]::Parse($seconds, [Globalization.CultureInfo]::InvariantCulture) -ge 1.15) {
+                        throw 'MP4 содержит интервал паузы.'
+                    }
+                }
+                Remove-Item -LiteralPath $file
+            }
+            Write-Host 'PASS Two MP4 recordings with decodable video and audio, including pause removal and shutdown finalization.'
+        } finally { $recordProcess.Dispose() }
     }
 } finally { Pop-Location }
 Move-Item -LiteralPath $temporary -Destination $output -Force

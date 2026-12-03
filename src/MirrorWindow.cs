@@ -9,6 +9,23 @@ namespace Morror
     {
         static readonly uint FullscreenMessage = RegisterWindowMessageW("Morror.Scrcpy.ToggleFullscreen");
         static readonly uint TopmostMessage = RegisterWindowMessageW("Morror.Scrcpy.SetAlwaysOnTop");
+        static readonly uint PrivacyMessage = RegisterWindowMessageW("Karina.Scrcpy.SetPrivacy");
+
+        internal static bool SetPrivacy(IntPtr window, bool paused)
+        {
+            return window != IntPtr.Zero && PrivacyMessage != 0
+                && PostMessageW(window, PrivacyMessage, new IntPtr(paused ? 1 : 0), IntPtr.Zero);
+        }
+
+        internal static void Activate(Process process)
+        {
+            if (process.HasExited) return;
+            process.Refresh();
+            IntPtr handle = process.MainWindowHandle;
+            if (handle == IntPtr.Zero) return;
+            if (IsIconic(handle)) ShowWindow(handle, 9);
+            SetForegroundWindow(handle);
+        }
 
         internal static bool ToggleFullscreen(IntPtr window)
         {
@@ -36,5 +53,8 @@ namespace Morror
         static extern uint RegisterWindowMessageW(string name);
         [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
         static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int command);
+        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
     }
 }

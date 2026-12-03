@@ -191,9 +191,28 @@ class FakeDevice
             else if (Array.IndexOf(args, "dumpsys") >= 0) Console.WriteLine("mDisplayInfo=DisplayInfo{displayId 0, renderFrameRate 120.0, modes [{fps=60.0}, {fps=120.0}]}");
             return 0;
         }
+        Console.WriteLine("INFO: KARINA_REC ready");
         Console.WriteLine("INFO: 43 fps (+2 frames skipped)");
         var application = new Application();
-        application.Run(new Window { Title = "Morror test fixture", Width = 180, Height = 90, Left = -5000, Top = -5000, WindowStartupLocation = WindowStartupLocation.Manual });
+        var window = new Window { Title = "Morror test fixture", Width = 180, Height = 90, Left = -5000, Top = -5000, WindowStartupLocation = WindowStartupLocation.Manual };
+        window.SourceInitialized += (s, e) =>
+        {
+            uint privacy = RegisterWindowMessageW("Karina.Scrcpy.SetPrivacy");
+            var source = (System.Windows.Interop.HwndSource)System.Windows.PresentationSource.FromVisual(window);
+            source.AddHook(delegate(IntPtr handle, int message, IntPtr value, IntPtr data, ref bool handled)
+            {
+                if (message == privacy)
+                {
+                    Console.WriteLine(value != IntPtr.Zero ? "INFO: KARINA_REC paused" : "INFO: KARINA_REC resumed");
+                    handled = true;
+                }
+                return IntPtr.Zero;
+            });
+        };
+        application.Run(window);
         return 0;
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true)]
+    static extern uint RegisterWindowMessageW(string name);
 }

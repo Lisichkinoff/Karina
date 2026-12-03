@@ -16,8 +16,8 @@ namespace Morror
         public int Width;
         public int Height;
         public double RefreshRate;
-        public string ResolutionLabel { get { return Width > 0 && Height > 0 ? Width + " × " + Height : "Не определено"; } }
-        public string RefreshLabel { get { return RefreshRate > 0 ? RefreshRate.ToString("0.#", CultureInfo.CurrentCulture) + " Гц" : "Не определена"; } }
+        public string ResolutionLabel { get { return Width > 0 && Height > 0 ? Width + " × " + Height : Localization.Text("Не определено"); } }
+        public string RefreshLabel { get { return RefreshRate > 0 ? RefreshRate.ToString("0.#", CultureInfo.CurrentCulture) + Localization.Text(" Гц") : Localization.Text("Не определена"); } }
 
         static string Property(string properties, string key)
         {

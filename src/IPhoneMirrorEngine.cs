@@ -47,14 +47,14 @@ namespace Morror
         {
             if (initialized) return;
             string path = Path.Combine(directory, Core);
-            if (!File.Exists(path)) throw new IOException("В сборке отсутствует компонент iPhone. Установите полный пакет Karina.");
+            if (!File.Exists(path)) throw new IOException(Localization.Text("В сборке отсутствует компонент iPhone. Установите полный пакет Karina."));
             // Resolve native dependencies from the bundled core directory and System32.
             module = LoadLibraryEx(path, IntPtr.Zero, 0x100 | 0x800);
-            if (module == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "Не удалось загрузить компонент iPhone.");
+            if (module == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), Localization.Text("Не удалось загрузить компонент iPhone."));
             try
             {
-                if (im_api_version() != Api) throw new IOException("Версия компонента iPhone не соответствует этой сборке Karina.");
-                Check(im_initialize(), "Не удалось запустить компонент iPhone");
+                if (im_api_version() != Api) throw new IOException(Localization.Text("Версия компонента iPhone не соответствует этой сборке Karina."));
+                Check(im_initialize(), Localization.Text("Не удалось запустить компонент iPhone"));
                 initialized = true;
             }
             catch
@@ -69,14 +69,14 @@ namespace Morror
         {
             uint count = 0;
             Check(wiFi ? im_refresh_wireless_devices(null, ref count) : im_refresh_devices_ex(null, ref count, refreshMetadata ? 1 : 0),
-                "Не удалось обновить список iPhone", !wiFi);
+                Localization.Text("Не удалось обновить список iPhone"), !wiFi);
             for (int attempt = 0; attempt < 3 && count != 0; attempt++)
             {
-                if (count > 64) throw new IOException("Компонент iPhone вернул слишком много устройств.");
+                if (count > 64) throw new IOException(Localization.Text("Компонент iPhone вернул слишком много устройств."));
                 var devices = new Device[count];
                 int result = wiFi ? im_refresh_wireless_devices(devices, ref count) : im_refresh_devices_ex(devices, ref count, 0);
                 if (result == -3) continue;
-                Check(result, "Не удалось получить список iPhone", !wiFi);
+                Check(result, Localization.Text("Не удалось получить список iPhone"), !wiFi);
                 return devices.Take((int)count).Where(d => !string.IsNullOrEmpty(d.Id) && (wiFi || d.UsbConnected != 0)).ToArray();
             }
             return new Device[0];
@@ -84,16 +84,16 @@ namespace Morror
 
         public void Listen()
         {
-            if (!File.Exists(WirelessHost)) throw new IOException("В сборке отсутствует приёмник AirPlay.");
-            Check(im_wireless_receiver_start_ex(ReceiverName, WirelessHost, 1920, 1080, 60), "Не удалось запустить AirPlay");
+            if (!File.Exists(WirelessHost)) throw new IOException(Localization.Text("В сборке отсутствует приёмник AirPlay."));
+            Check(im_wireless_receiver_start_ex(ReceiverName, WirelessHost, 1920, 1080, 60), Localization.Text("Не удалось запустить AirPlay"));
             listening = true;
         }
 
         public bool ReceiverReady()
         {
             int running, ready;
-            Check(im_wireless_receiver_get_status(out running, out ready), "Не удалось проверить состояние AirPlay");
-            if (running == 0) throw new IOException("Приёмник AirPlay завершился. Проверьте журнал и доступ к частной сети в брандмауэре Windows.");
+            Check(im_wireless_receiver_get_status(out running, out ready), Localization.Text("Не удалось проверить состояние AirPlay"));
+            if (running == 0) throw new IOException(Localization.Text("Приёмник AirPlay завершился. Проверьте журнал и доступ к частной сети в брандмауэре Windows."));
             return ready != 0;
         }
 
@@ -108,29 +108,29 @@ namespace Morror
             // configuration switch. A legacy libusb0 probe can reject other supported
             // backends and enters the USB filter unnecessarily before capture.
             Check(wiFi ? im_wireless_session_create(device.Id, ref options, out session) : im_session_create(device.Id, ref options, out session),
-                "Не удалось начать трансляцию", !wiFi);
+                Localization.Text("Не удалось начать трансляцию"), !wiFi);
         }
 
         public void Attach(IntPtr window)
         {
-            if (window == IntPtr.Zero) throw new IOException("Не удалось создать окно трансляции iPhone.");
+            if (window == IntPtr.Zero) throw new IOException(Localization.Text("Не удалось создать окно трансляции iPhone."));
             // The native D3D renderer waits for new frames in 1 ms intervals.
             // Request that resolution only while a preview is attached.
             if (!preciseTimer) preciseTimer = timeBeginPeriod(1) == 0;
-            Check(im_session_attach_preview(session, window), "Не удалось открыть изображение iPhone");
+            Check(im_session_attach_preview(session, window), Localization.Text("Не удалось открыть изображение iPhone"));
         }
 
         public CaptureStatus Status()
         {
             var status = new CaptureStatus { Size = (uint)Marshal.SizeOf(typeof(CaptureStatus)), ApiVersion = Api };
-            Check(im_session_get_status(session, ref status), "Не удалось проверить трансляцию");
+            Check(im_session_get_status(session, ref status), Localization.Text("Не удалось проверить трансляцию"));
             return status;
         }
 
         public bool HasVideoFrame()
         {
             long timestamp;
-            Check(im_session_get_latest_video_timestamp(session, out timestamp), "Не удалось проверить наличие кадра iPhone");
+            Check(im_session_get_latest_video_timestamp(session, out timestamp), Localization.Text("Не удалось проверить наличие кадра iPhone"));
             return timestamp != 0;
         }
 
@@ -145,16 +145,16 @@ namespace Morror
                 if (result == -3)
                 {
                     // The phone can rotate or change resolution between the size query and the copy.
-                    if (size == 0 || size > 128 * 1024 * 1024) throw new IOException("Некорректный размер кадра iPhone.");
+                    if (size == 0 || size > 128 * 1024 * 1024) throw new IOException(Localization.Text("Некорректный размер кадра iPhone."));
                     buffer = new byte[size];
                     continue;
                 }
-                Check(result, "Не удалось скопировать кадр iPhone");
+                Check(result, Localization.Text("Не удалось скопировать кадр iPhone"));
                 var image = BitmapSource.Create((int)info.Width, (int)info.Height, 96, 96, PixelFormats.Bgr32, null, buffer, (int)info.Stride);
                 image.Freeze();
                 return image;
             }
-            throw new IOException("Размер кадра iPhone изменился. Повторите снимок.");
+            throw new IOException(Localization.Text("Размер кадра iPhone изменился. Повторите снимок."));
         }
 
         public void Stop()
@@ -162,7 +162,7 @@ namespace Morror
             if (session == 0) return;
             ulong handle = session;
             session = 0;
-            try { Check(im_session_stop(handle), "Windows не подтвердила завершение трансляции"); }
+            try { Check(im_session_stop(handle), Localization.Text("Windows не подтвердила завершение трансляции")); }
             finally
             {
                 try { im_session_destroy(handle); }
@@ -207,8 +207,8 @@ namespace Morror
             string detail = Marshal.PtrToStringUni(im_last_error());
             Trace.WriteLine("iPhoneMirror: " + code + " " + detail);
             string guidance = usb && (code == -4 || code == -7 || code == -9 || code == -10)
-                ? " Для USB: разблокируйте iPhone, проверьте доверие и «Настроить USB в Windows»." : "";
-            throw new IOException(message + " (код " + code + ")." + guidance +
+                ? Localization.Text(" Для USB: разблокируйте iPhone, проверьте доверие и «Настроить USB в Windows».") : "";
+            throw new IOException(message + Localization.Text(" (код ") + code + ")." + guidance +
                 (string.IsNullOrWhiteSpace(detail) ? "" : "\n" + detail));
         }
 

@@ -25,29 +25,29 @@ public final class ShareActivity extends Activity {
             files = new LinkedHashSet<>();
         }
         if (files.isEmpty() || files.size() > MAX_FILES) {
-            showResult(files.isEmpty() ? "Выберите фото или файл в другом приложении и нажмите «Поделиться → Karina»."
-                    : "За один раз можно отправить до 100 файлов.");
+            showResult(files.isEmpty() ? getString(R.string.share_instructions)
+                    : getString(R.string.share_limit));
             return;
         }
         final Set<Uri> selection = files;
-        new AlertDialog.Builder(this).setTitle("Отправить на ПК")
-                .setMessage(selection.size() == 1 ? "Файл будет отправлен в Karina при подключении по USB или Wi-Fi."
-                        : "Выбрано файлов: " + selection.size() + ". Они будут отправлены при подключении к Karina по USB или Wi-Fi.")
-                .setNegativeButton("Отмена", (dialog, button) -> finish())
-                .setPositiveButton("Отправить", (dialog, button) -> queue(selection))
+        new AlertDialog.Builder(this).setTitle(getString(R.string.share_title))
+                .setMessage(selection.size() == 1 ? getString(R.string.share_confirm_single)
+                        : getString(R.string.share_confirm_multiple, selection.size()))
+                .setNegativeButton(getString(R.string.cancel), (dialog, button) -> finish())
+                .setPositiveButton(getString(R.string.send), (dialog, button) -> queue(selection))
                 .setOnCancelListener(dialog -> finish()).show();
     }
 
     private void queue(Set<Uri> files) {
-        AlertDialog loading = new AlertDialog.Builder(this).setTitle("Подготовка файлов")
-                .setMessage("Читаем файлы для отправки…").setCancelable(false).show();
+        AlertDialog loading = new AlertDialog.Builder(this).setTitle(getString(R.string.preparing_files))
+                .setMessage(getString(R.string.reading_files)).setCancelable(false).show();
         new Thread(() -> {
             String failure = null;
             try {
                 ShareInbox.enqueue(getApplicationContext(), files);
             } catch (Exception error) {
                 Log.w("Karina", "Could not queue Android share", error);
-                failure = "Не удалось подготовить файлы. Проверьте, что они открываются и на устройстве есть свободное место.";
+                failure = getString(R.string.prepare_failed);
             }
             final String result = failure;
             runOnUiThread(() -> {
@@ -55,7 +55,7 @@ public final class ShareActivity extends Activity {
                 loading.dismiss();
                 if (result != null) showResult(result);
                 else {
-                    Toast.makeText(this, "В очереди на отправку в Karina", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, getString(R.string.queued), Toast.LENGTH_LONG).show();
                     finish();
                 }
             });
@@ -64,7 +64,7 @@ public final class ShareActivity extends Activity {
 
     private void showResult(String message) {
         new AlertDialog.Builder(this).setTitle("Karina").setMessage(message)
-                .setPositiveButton("Закрыть", (dialog, button) -> finish())
+                .setPositiveButton(getString(R.string.close), (dialog, button) -> finish())
                 .setOnCancelListener(dialog -> finish()).show();
     }
 

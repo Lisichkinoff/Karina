@@ -1,12 +1,11 @@
 using System;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
-using System.Windows.Markup;
+using System.Windows.Media.Imaging;
 using System.Windows.Shell;
 
 namespace Morror
@@ -26,10 +25,9 @@ namespace Morror
         WindowState restoreState;
         bool fullscreen, finished, landscape;
 
-        internal IPhoneStreamWindow(Window setup, IPhoneMirrorEngine.CaptureStatus state, Action stop, Action capture, bool owned)
+        internal IPhoneStreamWindow(Window setup, IPhoneMirrorEngine.CaptureStatus state, Action stop, Action capture, Action annotate, bool owned)
         {
-            using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("IPhoneStreamWindow.xaml"))
-                window = (Window)XamlReader.Load(resource);
+            window = LocalizedXaml.Load<Window>("IPhoneStreamWindow.xaml");
             window.Resources.MergedDictionaries.Add(setup.Resources);
             window.Icon = setup.Icon;
             if (owned) window.Owner = setup;
@@ -47,13 +45,14 @@ namespace Morror
             {
                 window.Topmost = !window.Topmost;
                 pin.Content = window.Topmost ? "\uE77A" : "\uE718";
-                string label = window.Topmost ? "Открепить окно" : "Закрепить поверх окон";
+                string label = window.Topmost ? Localization.Text("Открепить окно") : Localization.Text("Закрепить поверх окон");
                 pin.ToolTip = label;
                 AutomationProperties.SetName(pin, label);
             };
             Button("Fullscreen").Click += (s, e) => ToggleFullscreen();
             screenshot = Button("Screenshot");
             screenshot.Click += (s, e) => capture();
+            Button("Annotate").Click += (s, e) => annotate();
             Button("Minimize").Click += (s, e) => SystemCommands.MinimizeWindow(window);
             Button("Maximize").Click += (s, e) =>
             {
@@ -98,7 +97,7 @@ namespace Morror
             string rate = fps.HasValue ? fps.Value + " FPS" : "— FPS";
             string text = "iPhone · " + rate;
             if (status.Text != text) status.Text = text;
-            status.ToolTip = state.Width + " × " + state.Height + " · " + rate + " на входе";
+            status.ToolTip = state.Width + " × " + state.Height + " · " + rate + Localization.Text(" на входе");
             bool rotated = (state.Width > state.Height) != landscape;
             if (window.WindowState != WindowState.Normal || fullscreen || !rotated || state.Width == 0 || state.Height == 0) return;
             landscape = !landscape;
@@ -113,7 +112,9 @@ namespace Morror
             screenshot.Content = message == ScreenshotCopied ? "\uE73E" : "\uE722";
         }
 
-        internal const string ScreenshotCopied = "Кадр скопирован в буфер обмена";
+        internal static string ScreenshotCopied { get { return Localization.Text("Кадр скопирован в буфер обмена"); } }
+
+        internal void EditScreenshot(BitmapSource screenshot) { new ScreenshotEditor(window, screenshot).Show(); }
 
         internal void Close()
         {

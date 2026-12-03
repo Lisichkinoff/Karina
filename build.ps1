@@ -11,12 +11,15 @@ $references = @('System.dll','System.Core.dll','System.Xaml.dll','System.Drawing
 $qrLibrary = Join-Path $projectRoot 'tools\qrcoder-1.8.1\lib\net40\QRCoder.dll'
 if (!(Test-Path -LiteralPath $qrLibrary)) { throw 'Сначала выполните scripts\get-qr-dependencies.ps1.' }
 $references += '/reference:' + $qrLibrary
+$localization = @('Localization.cs','EnglishStrings.cs') | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
+$localizedWindows = @('LocalizedXaml.cs','StreamSettings.cs','ScreenshotEditor.cs','ClipboardData.cs') | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
 $sources = @('Core.cs','App.cs','TrayController.cs','WirelessPairing.cs','QrPairingDialog.cs','MirrorWindow.cs','DeviceCapabilities.cs','FileTransfer.cs','ClipboardTransfer.cs','TransferPage.cs','SecondScreenProtocol.cs','MonitorResolution.cs','ScreenTouchInjection.cs','NativeMonitor.cs','DisplayTopology.cs','VirtualMonitorDriver.cs','WasapiMonitorAudio.cs','AndroidMonitorClient.cs','SecondScreenDialog.cs','AssemblyInfo.cs') | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
-$sources += 'AppUpdate.cs','MonitorCapture.cs','StreamSettings.cs','MonitorApkDownload.cs','MonitorApkFirewall.cs','SendFilesDialog.cs','WindowFrame.cs','MirrorToolbar.cs','TransferQueue.cs','TransferFolderDialog.cs','AndroidShareReceiver.cs' | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
+$sources += 'AppUpdate.cs','MonitorCapture.cs','MonitorApkDownload.cs','MonitorApkFirewall.cs','SendFilesDialog.cs','WindowFrame.cs','MirrorToolbar.cs','MirrorRecording.cs','MirrorSession.cs','RecordingLibrary.cs','TransferQueue.cs','TransferFolderDialog.cs','AndroidShareReceiver.cs','TransferHistory.cs' | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
+$sources += $localization + $localizedWindows
 $iphoneShared = @('IPhoneMirrorDialog.cs','IPhoneStreamWindow.cs','IPhoneMirrorEngine.cs','IPhoneNetwork.cs') | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
 $sources += $iphoneShared
-$iphoneWindows = @('IPhoneWindow.xaml','IPhonePage.xaml','IPhoneStreamWindow.xaml') | ForEach-Object { '/resource:' + (Join-Path $projectRoot ('src\' + $_)) + ',' + $_ }
-$resources = @('MainWindow.xaml','QrWindow.xaml','TransferPage.xaml','SecondScreenWindow.xaml','SecondScreenPage.xaml','SendFilesWindow.xaml','MirrorToolbar.xaml','TransferFolderWindow.xaml','TransferFolderPage.xaml') | ForEach-Object { '/resource:' + (Join-Path $projectRoot ('src\' + $_)) + ',' + $_ }
+$iphoneWindows = @('IPhoneWindow.xaml','IPhonePage.xaml','IPhoneStreamWindow.xaml','ScreenshotEditor.xaml') | ForEach-Object { '/resource:' + (Join-Path $projectRoot ('src\' + $_)) + ',' + $_ }
+$resources = @('MainWindow.xaml','QrWindow.xaml','TransferPage.xaml','SecondScreenWindow.xaml','SecondScreenPage.xaml','SendFilesWindow.xaml','MirrorToolbar.xaml','TransferFolderWindow.xaml','TransferFolderPage.xaml','RecordingLibrary.xaml') | ForEach-Object { '/resource:' + (Join-Path $projectRoot ('src\' + $_)) + ',' + $_ }
 $resources += $iphoneWindows
 $icon = Join-Path $projectRoot 'assets\karina.ico'
 $mirrorIcon = Join-Path $projectRoot 'assets\karina.png'
@@ -37,7 +40,7 @@ $iphoneRuntime = Join-Path $runtime 'iphone'
 New-Item -ItemType Directory -Path $iphoneRuntime -Force | Out-Null
 Copy-Item -Path (Join-Path $iphoneSource '*') -Destination $iphoneRuntime -Recurse -Force
 $iphoneSources = @('IPhoneApp.cs','WindowFrame.cs','AssemblyInfo.cs') | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
-$iphoneSources += $iphoneShared
+$iphoneSources += $iphoneShared + $localization + $localizedWindows
 $iphoneTheme = '/resource:' + (Join-Path $projectRoot 'src\MainWindow.xaml') + ',MainWindow.xaml'
 & $compiler /nologo /target:winexe /platform:x64 /main:Morror.IPhoneApp /optimize+ /utf8output ("/out:" + (Join-Path $iphoneRuntime 'Karina.iPhone.exe')) ("/win32icon:" + $icon) $iphoneTheme $iphoneWindows $iconResource ("/win32manifest:" + (Join-Path $projectRoot 'src\app.manifest')) $references $iphoneSources
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции компонента iPhone.' }
@@ -95,7 +98,9 @@ Copy-Item -LiteralPath (Join-Path $projectRoot 'docs') -Destination $output -Rec
 $licenses = Join-Path $output 'licenses'
 New-Item -ItemType Directory -Force -Path $licenses | Out-Null
 Copy-Item -LiteralPath (Join-Path $projectRoot 'licenses\scrcpy-LICENSE.txt') -Destination $licenses -Force
-Copy-Item -LiteralPath (Join-Path $projectRoot 'scripts\scrcpy-windows-live-resize.patch') -Destination $licenses -Force
+$scrcpyChanges = 'scrcpy-windows-live-resize.patch','scrcpy-recording.patch','scrcpy-privacy.patch','scrcpy-recording.c','scrcpy-recording.h' |
+    ForEach-Object { Join-Path $projectRoot ('scripts\' + $_) }
+Copy-Item -LiteralPath $scrcpyChanges -Destination $licenses -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot 'licenses\VDD-LICENSE.txt'),(Join-Path $projectRoot 'licenses\FFmpeg-LICENSE.txt'),(Join-Path $projectRoot 'licenses\FFmpeg-GPLv3.txt') -Destination $licenses -Force
 Copy-Item -LiteralPath $qrLibrary -Destination $output -Force
 Copy-Item -LiteralPath $icon -Destination $output -Force
@@ -114,17 +119,17 @@ if ($Test) {
     & $iphoneProcessTestExe (Join-Path $iphoneRuntime 'Karina.iPhone.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Проверки процесса iPhone завершились с ошибкой.' }
     $testExe = Join-Path $testOutput 'Morror.Tests.exe'
-    & $compiler /nologo /target:exe /platform:x64 /utf8output ("/out:" + $testExe) /reference:System.dll /reference:System.Core.dll (Join-Path $projectRoot 'src\Core.cs') (Join-Path $projectRoot 'tests\CoreTests.cs')
+    & $compiler /nologo /target:exe /platform:x64 /utf8output ("/out:" + $testExe) /reference:System.dll /reference:System.Core.dll $localization (Join-Path $projectRoot 'src\Core.cs') (Join-Path $projectRoot 'tests\CoreTests.cs')
     if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок.' }
     & $testExe
     if ($LASTEXITCODE -ne 0) { throw 'Проверки завершились с ошибкой.' }
     $deviceTestExe = Join-Path $testOutput 'Morror.DeviceTests.exe'
-    & $compiler /nologo /target:exe /platform:x64 /utf8output ("/out:" + $deviceTestExe) /reference:System.dll /reference:System.Core.dll (Join-Path $projectRoot 'src\Core.cs') (Join-Path $projectRoot 'src\DeviceCapabilities.cs') (Join-Path $projectRoot 'tests\DeviceTests.cs')
+    & $compiler /nologo /target:exe /platform:x64 /utf8output ("/out:" + $deviceTestExe) /reference:System.dll /reference:System.Core.dll $localization (Join-Path $projectRoot 'src\Core.cs') (Join-Path $projectRoot 'src\DeviceCapabilities.cs') (Join-Path $projectRoot 'tests\DeviceTests.cs')
     if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок устройств.' }
     & $deviceTestExe
     if ($LASTEXITCODE -ne 0) { throw 'Проверки устройств завершились с ошибкой.' }
     $trayTestExe = Join-Path $testOutput 'Morror.TrayTests.exe'
-    & $compiler /nologo /target:exe /platform:x64 /utf8output ("/out:" + $trayTestExe) $iconResource /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll (Join-Path $projectRoot 'src\TrayController.cs') (Join-Path $projectRoot 'tests\TrayTests.cs')
+    & $compiler /nologo /target:exe /platform:x64 /utf8output ("/out:" + $trayTestExe) $iconResource /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll $localization (Join-Path $projectRoot 'src\TrayController.cs') (Join-Path $projectRoot 'tests\TrayTests.cs')
     if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок трея.' }
     & $trayTestExe
     if ($LASTEXITCODE -ne 0) { throw 'Проверки трея завершились с ошибкой.' }

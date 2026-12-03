@@ -7,7 +7,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Markup;
 using System.Windows.Media.Imaging;
 
 namespace Morror
@@ -16,6 +15,7 @@ namespace Morror
     {
         internal const string LaunchArgument = "--send-files";
         readonly string adb;
+        readonly TransferHistory history;
         List<LocalTransferItem> pending = new List<LocalTransferItem>();
         int skipped;
         readonly Window window;
@@ -31,19 +31,16 @@ namespace Morror
             public string Label { get { return Device.Label + (Device.Model == Device.Serial ? "" : "  ·  " + Device.Serial); } }
         }
 
-        internal SendFilesDialog(string adb, IEnumerable<string> paths)
+        internal SendFilesDialog(string adb, IEnumerable<string> paths, TransferHistory history = null)
         {
             this.adb = adb;
+            this.history = history;
             var requested = paths.ToArray();
             var assembly = Assembly.GetExecutingAssembly();
-            using (var resource = assembly.GetManifestResourceStream("SendFilesWindow.xaml"))
-                window = (Window)XamlReader.Load(resource);
-            using (var resource = assembly.GetManifestResourceStream("MainWindow.xaml"))
-            {
-                var theme = (Window)XamlReader.Load(resource);
-                window.Resources.MergedDictionaries.Add(theme.Resources);
-                theme.Close();
-            }
+            window = LocalizedXaml.Load<Window>("SendFilesWindow.xaml");
+            var theme = LocalizedXaml.Load<Window>("MainWindow.xaml");
+            window.Resources.MergedDictionaries.Add(theme.Resources);
+            theme.Close();
             using (var resource = assembly.GetManifestResourceStream("Karina.ico"))
                 window.Icon = new IconBitmapDecoder(resource, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad)
                     .Frames.OrderByDescending(frame => frame.PixelWidth).First();
@@ -85,18 +82,19 @@ namespace Morror
                 {
                     if (AppUpdate.IsInstalling())
                     {
-                        MessageBox.Show("Karina обновляется. Повторите отправку после установки.", "Karina");
+                        MessageBox.Show(Localization.Text("Karina обновляется. Повторите отправку после установки."), "Karina");
                         return;
                     }
                     var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                    var dialog = new SendFilesDialog(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runtime", "adb.exe"), paths);
+                    var dialog = new SendFilesDialog(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runtime", "adb.exe"),
+                        paths, TransferHistory.ForCurrentUser());
                     application.MainWindow = dialog.window;
                     dialog.window.Closed += (s, e) => application.Shutdown();
                     application.Run(dialog.window);
                 }
                 catch (Exception error)
                 {
-                    MessageBox.Show("Не удалось открыть отправку файлов.\n" + error.Message, "Karina");
+                    MessageBox.Show(Localization.Text("Не удалось открыть отправку файлов.\n") + error.Message, "Karina");
                     Environment.ExitCode = 1;
                 }
             }
@@ -109,7 +107,7 @@ namespace Morror
         {
             busy = true;
             UpdateButtons();
-            Status("Собираем файлы и папки…");
+            Status(Localization.Text("Собираем файлы и папки…"));
             try
             {
                 int ignored = 0;
@@ -126,7 +124,7 @@ namespace Morror
         void UpdatePending()
         {
             Get<ListBox>("SendList").ItemsSource = pending.ToArray();
-            Get<TextBlock>("SendCount").Text = "К отправке: " + pending.Count + (skipped == 0 ? "" : " · Пропущено недоступных элементов: " + skipped);
+            Get<TextBlock>("SendCount").Text = Localization.Text("К отправке: ") + pending.Count + (skipped == 0 ? "" : Localization.Text(" · Пропущено недоступных элементов: ") + skipped);
         }
 
         void UpdateButtons()
@@ -137,16 +135,16 @@ namespace Morror
             var recipient = selector.SelectedItem as Recipient;
             bool ready = !busy && pending.Count != 0 && recipient != null && recipient.FolderKey != null;
             Get<Button>("SendStart").IsEnabled = Get<Button>("SendChooseFolder").IsEnabled = ready;
-            Get<Button>("SendStart").Content = attempted && pending.Count != 0 ? "Повторить оставшиеся" : "Отправить";
+            Get<Button>("SendStart").Content = attempted && pending.Count != 0 ? Localization.Text("Повторить оставшиеся") : Localization.Text("Отправить");
         }
 
         void ShowRecipientHint()
         {
             var selector = Get<ComboBox>("SendDevice");
             Status(selector.Items.Count == 0
-                ? "Подключите Android к Karina и разрешите отладку. Затем нажмите «Обновить»."
-                : selector.SelectedItem == null ? "Выберите телефон, на который нужно отправить файлы."
-                : "Выберите папку назначения и нажмите «Отправить».");
+                ? Localization.Text("Подключите Android к Karina и разрешите отладку. Затем нажмите «Обновить».")
+                : selector.SelectedItem == null ? Localization.Text("Выберите телефон, на который нужно отправить файлы.")
+                : Localization.Text("Выберите папку назначения и нажмите «Отправить»."));
         }
 
         async Task LoadDestination()
@@ -154,7 +152,7 @@ namespace Morror
             var selector = Get<ComboBox>("SendDevice");
             var recipient = selector.SelectedItem as Recipient;
             var label = Get<TextBlock>("SendDestination");
-            label.Text = recipient == null ? "Папка на телефоне" : "Читаем настройки папки…";
+            label.Text = recipient == null ? Localization.Text("Папка на телефоне") : Localization.Text("Читаем настройки папки…");
             try
             {
                 if (recipient != null && recipient.FolderKey == null)
@@ -185,15 +183,15 @@ namespace Morror
         async Task Refresh()
         {
             if (busy) return;
-            if (pending.Count == 0) { Status("Выберите доступные файлы или папки в Проводнике."); return; }
-            busy = true; UpdateButtons(); Status("Ищем Android-устройства…");
+            if (pending.Count == 0) { Status(Localization.Text("Выберите доступные файлы или папки в Проводнике.")); return; }
+            busy = true; UpdateButtons(); Status(Localization.Text("Ищем Android-устройства…"));
             var selector = Get<ComboBox>("SendDevice");
             var previous = selector.SelectedItem as Recipient;
             try
             {
                 var devices = await Commands.ListDevices(adb, lifetime.Token);
                 var recipients = devices.Where(device => device.Ready).Select(device => previous != null && device.SameConnection(previous.Device)
-                    ? previous : new Recipient { Device = device, Transfer = new FileTransfer(adb, device.Serial) }).ToList();
+                    ? previous : new Recipient { Device = device, Transfer = new FileTransfer(adb, device, history) }).ToList();
                 selector.ItemsSource = recipients;
                 selector.SelectedItem = recipients.FirstOrDefault(item => previous != null && item.Device.SameConnection(previous.Device))
                     ?? (recipients.Count == 1 ? recipients[0] : null);
@@ -230,23 +228,23 @@ namespace Morror
                 progress.Visibility = cancel.Visibility = Visibility.Visible;
                 cancel.IsEnabled = true;
                 close.Visibility = Visibility.Collapsed;
-                Status("Проверяем подключение к " + recipient.Device.Model + "…");
+                Status(Localization.Text("Проверяем подключение к ") + recipient.Device.Model + "…");
                 try
                 {
                     var devices = await Commands.ListDevices(adb, cancellation.Token);
                     if (!devices.Any(device => device.Ready && device.SameConnection(recipient.Device)))
-                        throw new IOException("Получатель недоступен. Переподключите его и нажмите «Обновить».");
+                        throw new IOException(Localization.Text("Получатель недоступен. Переподключите его и нажмите «Обновить»."));
                     await queue.Run(cancellation.Token, progress, Status);
-                    Status("Отправлено " + queue.Summary + " на " + recipient.Device.Model + ". " +
+                    Status(Localization.Text("Отправлено ") + queue.Summary + Localization.Text(" на ") + recipient.Device.Model + ". " +
                         TransferFolderDialog.Describe(recipient.Folder));
                 }
                 catch (OperationCanceledException)
                 {
-                    Status("Отправка отменена. Отправлено " + queue.Summary + ".");
+                    Status(Localization.Text("Отправка отменена. Отправлено ") + queue.Summary + ".");
                 }
                 catch (Exception error)
                 {
-                    Status("Отправлено " + queue.Summary + ". «" + queue.CurrentName + "»\n" + error.Message);
+                    Status(Localization.Text("Отправлено ") + queue.Summary + ". «" + queue.CurrentName + "»\n" + error.Message);
                 }
                 finally
                 {

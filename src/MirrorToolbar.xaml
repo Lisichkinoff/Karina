@@ -1,7 +1,7 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="Управление трансляцией Karina" Width="198" SizeToContent="Height"
+        Title="Управление трансляцией Karina" Width="294" SizeToContent="Height"
         WindowStyle="None" ResizeMode="NoResize"
         Background="#252632" ShowInTaskbar="False" ShowActivated="False"
         UseLayoutRounding="True" FontFamily="Segoe UI" Foreground="#F2EFFA">
@@ -18,10 +18,22 @@
                 ToolTip="Полный экран или обычное окно · Alt+F" AutomationProperties.Name="Переключить полный экран"/>
         <Button x:Name="MirrorScreenshot" Style="{DynamicResource CaptionButton}" Focusable="False" ClickMode="Press" Content="&#xE722;"
                 ToolTip="Снимок экрана в буфер Windows" AutomationProperties.Name="Снимок экрана в буфер Windows"/>
+        <Button x:Name="MirrorAnnotate" Style="{DynamicResource CaptionButton}" Focusable="False" ClickMode="Press" Content="&#xE70F;"
+                ToolTip="Снимок области с пометками" AutomationProperties.Name="Снимок области с пометками"/>
+        <Button x:Name="MirrorRecord" Style="{DynamicResource CaptionButton}" Focusable="False" ClickMode="Press" Content="&#xE7C8;"
+                ToolTip="Начать запись MP4" AutomationProperties.Name="Начать запись MP4" IsEnabled="False"/>
+        <Button x:Name="MirrorPause" Style="{DynamicResource CaptionButton}" Focusable="False" ClickMode="Press" Content="&#xE769;"
+                ToolTip="Приостановить показ и запись" AutomationProperties.Name="Приостановить показ и запись" IsEnabled="False"/>
         <Button x:Name="MirrorStop" Style="{DynamicResource CaptionButton}" Focusable="False" ClickMode="Press" Content="&#xE71A;"
                 ToolTip="Остановить трансляцию" AutomationProperties.Name="Остановить трансляцию"/>
         <TextBlock x:Name="MirrorFps" Text="— FPS" FontSize="11" Foreground="{DynamicResource Muted}"
                    HorizontalAlignment="Center" VerticalAlignment="Center" Margin="2,0,0,0"/>
+      </DockPanel>
+      <DockPanel Margin="6,3,6,3" x:Name="RecordingRow" Visibility="Collapsed">
+        <Button x:Name="MirrorRecordings" DockPanel.Dock="Right" Focusable="False" ClickMode="Press" Padding="6,3"
+                Content="Библиотека записей" Visibility="Collapsed"/>
+        <TextBlock x:Name="MirrorRecordStatus" FontSize="11" Foreground="#F6BBC7" VerticalAlignment="Center"
+                   Margin="0,0,4,0" AutomationProperties.LiveSetting="Polite"/>
       </DockPanel>
       <TextBlock x:Name="MirrorFeedback" Foreground="#D0BFFF" FontSize="11" TextWrapping="Wrap"
                  Visibility="Collapsed" Margin="6,3,6,4" AutomationProperties.LiveSetting="Polite"/>

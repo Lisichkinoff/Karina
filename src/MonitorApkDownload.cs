@@ -22,10 +22,10 @@ namespace Morror
             using (var file = File.OpenRead(path))
             {
                 if (file.Length == 0 || file.Length > 8 * 1024 * 1024)
-                    throw new IOException("Файл Karina.apk имеет недопустимый размер.");
+                    throw new IOException(Localization.Text("Файл Karina.apk имеет недопустимый размер."));
                 apk = new byte[(int)file.Length];
                 using (var reader = new BinaryReader(file))
-                    if (reader.Read(apk, 0, apk.Length) != apk.Length) throw new EndOfStreamException("Файл APK изменился во время чтения.");
+                    if (reader.Read(apk, 0, apk.Length) != apk.Length) throw new EndOfStreamException(Localization.Text("Файл APK изменился во время чтения."));
             }
             listener = new TcpListener(address, 0);
             listener.Start(4);

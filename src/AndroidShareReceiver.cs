@@ -27,15 +27,17 @@ namespace Morror
         readonly Action<string> log;
         readonly Action<List<Device>> setupRequired;
         readonly long bundledVersion;
+        readonly TransferHistory history;
         readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         readonly Dictionary<string, DateTime> retryAfter = new Dictionary<string, DateTime>();
         readonly HashSet<string> missingInbox = new HashSet<string>();
         readonly Dictionary<string, long> versions = new Dictionary<string, long>();
         readonly HashSet<string> saved = new HashSet<string>();
         Task poll;
+        internal bool IsReceiving { get; private set; }
 
         internal AndroidShareReceiver(string adb, Func<string> receiveFolder, Action<List<string>> received, Action<string> log,
-            Action<List<Device>> setupRequired = null, long bundledVersion = 0)
+            Action<List<Device>> setupRequired = null, long bundledVersion = 0, TransferHistory history = null)
         {
             this.adb = adb;
             this.receiveFolder = receiveFolder;
@@ -43,6 +45,7 @@ namespace Morror
             this.log = log;
             this.setupRequired = setupRequired;
             this.bundledVersion = bundledVersion;
+            this.history = history;
         }
 
         internal Task Poll()
@@ -85,20 +88,21 @@ namespace Morror
                     if (retryAfter.TryGetValue(device.Serial, out retry) && DateTime.UtcNow < retry) continue;
                     try
                     {
-                        if (!await Receive(device.Serial, files, token)) retryAfter[device.Serial] = DateTime.UtcNow.AddSeconds(30);
+                        if (!await Receive(device, files, token)) retryAfter[device.Serial] = DateTime.UtcNow.AddSeconds(30);
                     }
                     catch (OperationCanceledException) { throw; }
                     catch (Exception error)
                     {
                         retryAfter[device.Serial] = DateTime.UtcNow.AddSeconds(15);
-                        log("Приём из Android (" + device.Model + "): " + error.Message);
+                        log(Localization.Text("Приём из Android (") + device.Model + "): " + error.Message);
                     }
+                    finally { IsReceiving = false; }
                 }
                 if (!token.IsCancellationRequested && setupRequired != null)
                     setupRequired(ready.Where(device => NeedsSetup(device.Serial)).ToList());
             }
             catch (OperationCanceledException) { }
-            catch (Exception error) { log("Приём из Android: " + error.Message); }
+            catch (Exception error) { log(Localization.Text("Приём из Android: ") + error.Message); }
             finally { if (!token.IsCancellationRequested && files.Count != 0) received(files); }
         }
 
@@ -108,8 +112,9 @@ namespace Morror
             return missingInbox.Contains(serial) || versions.TryGetValue(serial, out version) && version > 0 && version < bundledVersion;
         }
 
-        async Task<bool> Receive(string serial, List<string> files, CancellationToken token)
+        async Task<bool> Receive(Device device, List<string> files, CancellationToken token)
         {
+            string serial = device.Serial;
             var userResult = await Commands.RunCancellable(adb, 8000, token, "-s", serial, "shell", "am", "get-current-user");
             int userId;
             if (userResult.ExitCode != 0 || !int.TryParse(userResult.Output.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out userId)) return false;
@@ -126,20 +131,23 @@ namespace Morror
                 if (response == Empty) { missingInbox.Remove(serial); return true; }
                 var entry = Entry.Match(response);
                 if (!entry.Success) return false;
+                IsReceiving = true;
                 missingInbox.Remove(serial);
                 string id = entry.Groups[1].Value;
                 if (!saved.Contains(id))
                 {
                     long bytes;
                     if (!long.TryParse(entry.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out bytes))
-                        throw new IOException("Некорректный размер файла в очереди.");
+                        throw new IOException(Localization.Text("Некорректный размер файла в очереди."));
                     string name = StrictUtf8.GetString(Convert.FromBase64String(entry.Groups[3].Value));
                     string path = await Copy(serial, user, id, name, bytes, Convert.FromBase64String(entry.Groups[4].Value), token);
                     saved.Add(id);
                     files.Add(path);
+                    if (history != null) history.Add(new TransferHistoryEntry { DeviceId = serial, DeviceName = device.Model,
+                        LocalPath = path, State = "completed" });
                 }
                 var ack = await InboxCall(serial, user, "ack", token, id);
-                if (ack.ExitCode != 0 || ack.Output.Trim() != Acknowledged) throw new IOException("Телефон не подтвердил получение файла. Повторяем подтверждение при следующем подключении.");
+                if (ack.ExitCode != 0 || ack.Output.Trim() != Acknowledged) throw new IOException(Localization.Text("Телефон не подтвердил получение файла. Повторяем подтверждение при следующем подключении."));
                 saved.Remove(id);
             }
             return true;
@@ -197,7 +205,7 @@ namespace Morror
                             {
                                 idle.CancelAfter(IdleTimeout);
                                 total += count;
-                                if (total > length) throw new IOException("Размер полученных данных не совпадает с размером файла.");
+                                if (total > length) throw new IOException(Localization.Text("Размер полученных данных не совпадает с размером файла."));
                                 hash.TransformBlock(buffer, 0, count, buffer, 0);
                                 await output.WriteAsync(buffer, 0, count, idle.Token);
                             }
@@ -207,13 +215,13 @@ namespace Morror
                         idle.Token.ThrowIfCancellationRequested();
                         hash.TransformFinalBlock(new byte[0], 0, 0);
                         if (process.ExitCode != 0 || !string.IsNullOrWhiteSpace(error) || total != length || !hash.Hash.SequenceEqual(digest))
-                            throw new IOException("Файл с телефона получен не полностью. Передача будет повторена.");
+                            throw new IOException(Localization.Text("Файл с телефона получен не полностью. Передача будет повторена."));
                     }
                     catch
                     {
                         StopProcess(process);
                         token.ThrowIfCancellationRequested();
-                        if (idle.IsCancellationRequested) throw new TimeoutException("Телефон не передаёт данные 45 секунд. Передача будет повторена.");
+                        if (idle.IsCancellationRequested) throw new TimeoutException(Localization.Text("Телефон не передаёт данные 45 секунд. Передача будет повторена."));
                         throw;
                     }
                 }

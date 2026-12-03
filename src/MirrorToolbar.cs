@@ -1,6 +1,5 @@
 using System;
 using System.ComponentModel;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -8,7 +7,6 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Interop;
-using System.Windows.Markup;
 using System.Windows.Threading;
 
 namespace Morror
@@ -27,18 +25,22 @@ namespace Morror
         const int WindowObject = 0;
         const int ChildSelf = 0;
         const uint KeepSizeOrderAndFocus = 0x0001 | 0x0004 | 0x0010;
-        const int FullWidth = 198;
-        const int CompactWidth = 146;
+        const int FullWidth = 294;
+        const int CompactWidth = 248;
         readonly Window window;
         readonly IntPtr mirror;
         readonly IntPtr handle;
         readonly DispatcherTimer feedbackTimer;
+        readonly DispatcherTimer recordingTimer;
+        readonly MirrorRecording recording;
         readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         readonly Func<CancellationToken, Task<string>> capture;
+        readonly Func<CancellationToken, Task<string>> annotate;
         readonly Action<string> logError;
         IntPtr mirrorEvents, foregroundEvents;
         GCHandle eventCallback;
         DispatcherOperation pendingPlacement;
+        CancellationTokenSource captureRequest;
         string feedback;
         bool pinned, capturing, disposed;
 
@@ -46,16 +48,18 @@ namespace Morror
         TextBlock Text(string name) { return (TextBlock)window.FindName(name); }
 
         internal MirrorToolbar(Window settings, IntPtr mirror, Action<bool> pin, Action stop,
-            Func<CancellationToken, Task<string>> capture, Action<string> logError)
+            Func<CancellationToken, Task<string>> capture, Func<CancellationToken, Task<string>> annotate,
+            Action openRecordings, Action<string> logError, MirrorRecording recording)
         {
             this.mirror = mirror;
             this.capture = capture;
+            this.annotate = annotate;
             this.logError = logError;
+            this.recording = recording;
             uint processId;
             uint threadId = GetWindowThreadProcessId(mirror, out processId);
             if (threadId == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
-            using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("MirrorToolbar.xaml"))
-                window = (Window)XamlReader.Load(resource);
+            window = LocalizedXaml.Load<Window>("MirrorToolbar.xaml");
             window.Resources.MergedDictionaries.Add(settings.Resources);
             var interop = new WindowInteropHelper(window) { Owner = mirror };
             handle = interop.EnsureHandle();
@@ -64,10 +68,25 @@ namespace Morror
             Button("MirrorPin").Click += (sender, args) => pin(!pinned);
             Button("MirrorFullscreen").Click += (sender, args) =>
             {
-                if (!MirrorWindow.ToggleFullscreen(mirror)) ShowFeedback("Не удалось переключить полный экран.");
+                if (!MirrorWindow.ToggleFullscreen(mirror)) ShowFeedback(Localization.Text("Не удалось переключить полный экран."));
             };
-            Button("MirrorScreenshot").Click += async (sender, args) => await TakeScreenshot();
+            Button("MirrorScreenshot").Click += async (sender, args) => await TakeScreenshot(this.capture);
+            Button("MirrorAnnotate").Click += async (sender, args) => await TakeScreenshot(this.annotate);
+            Button("MirrorRecord").Click += (sender, args) => { if (recording != null) RunRecordingAction(recording.Toggle); };
+            Button("MirrorRecordings").Click += (sender, args) => RunRecordingAction(openRecordings);
+            Button("MirrorPause").Click += (sender, args) =>
+            {
+                if (recording == null) return;
+                RunRecordingAction(() =>
+                {
+                    if (captureRequest != null) captureRequest.Cancel();
+                    recording.TogglePrivacy(mirror);
+                });
+            };
             Button("MirrorStop").Click += (sender, args) => stop();
+            recordingTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
+            recordingTimer.Tick += (sender, args) => RenderRecordingTime();
+            SetRecordingState(null);
             feedbackTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(5) };
             feedbackTimer.Tick += (sender, args) =>
             {
@@ -85,7 +104,7 @@ namespace Morror
             if (mirrorEvents == IntPtr.Zero || foregroundEvents == IntPtr.Zero)
             {
                 Dispose();
-                throw new InvalidOperationException("Не удалось подписаться на события окна трансляции.");
+                throw new InvalidOperationException(Localization.Text("Не удалось подписаться на события окна трансляции."));
             }
             QueuePlacement();
         }
@@ -94,7 +113,7 @@ namespace Morror
         {
             pinned = value;
             var button = Button("MirrorPin");
-            string label = pinned ? "Открепить окно" : "Закрепить поверх остальных окон";
+            string label = pinned ? Localization.Text("Открепить окно") : Localization.Text("Закрепить поверх остальных окон");
             button.Content = pinned ? "\uE77A" : "\uE718";
             button.ToolTip = label;
             AutomationProperties.SetName(button, label);
@@ -105,17 +124,78 @@ namespace Morror
             Text("MirrorFps").Text = framesPerSecond.HasValue ? framesPerSecond.Value + " FPS" : "— FPS";
         }
 
-        async Task TakeScreenshot()
+        void RunRecordingAction(Action action)
         {
-            if (capturing || disposed) return;
+            try { action(); }
+            catch (Exception error) { logError(error.Message); ShowFeedback(error.Message); }
+            SetRecordingState(null);
+        }
+
+        internal void SetRecordingState(string feedback)
+        {
+            if (recording == null || disposed) return;
+            var status = recording.Status;
+            var button = Button("MirrorRecord");
+            bool active = status == MirrorRecording.State.Waiting || status == MirrorRecording.State.Recording;
+            button.IsEnabled = status == MirrorRecording.State.Idle && !recording.PrivacyActive || active;
+            button.Content = active ? "\uE71A" : "\uE7C8";
+            string label = active ? Localization.Text("Остановить запись MP4") : Localization.Text("Начать запись MP4");
+            button.ToolTip = label;
+            AutomationProperties.SetName(button, label);
+            var pause = Button("MirrorPause");
+            pause.IsEnabled = recording.CanTogglePrivacy;
+            pause.Content = recording.PrivacyActive ? "\uE768" : "\uE769";
+            string pauseLabel = Localization.Text(recording.PrivacyActive ? "Продолжить показ и запись" : "Приостановить показ и запись");
+            pause.ToolTip = pauseLabel;
+            AutomationProperties.SetName(pause, pauseLabel);
+            UpdateCaptureButtons();
+            bool hasRecording = recording.LastPath != null;
+            Button("MirrorRecordings").Visibility = hasRecording ? Visibility.Visible : Visibility.Collapsed;
+            ((DockPanel)window.FindName("RecordingRow")).Visibility = recording.IsBusy || recording.PrivacyActive || hasRecording ? Visibility.Visible : Visibility.Collapsed;
+            recordingTimer.IsEnabled = status == MirrorRecording.State.Recording && !recording.PrivacyActive;
+            RenderRecordingTime();
+            if (feedback != null) ShowFeedback(feedback);
+        }
+
+        void RenderRecordingTime()
+        {
+            string label = "";
+            switch (recording.Status)
+            {
+                case MirrorRecording.State.Starting:
+                case MirrorRecording.State.Waiting:
+                    label = Localization.Text("Подготовка записи…");
+                    break;
+                case MirrorRecording.State.Recording:
+                    label = "● " + recording.Elapsed.ToString(@"hh\:mm\:ss");
+                    break;
+                case MirrorRecording.State.Finishing:
+                    label = Localization.Text("Сохраняем…");
+                    break;
+            }
+            if (recording.PrivacyActive)
+                label = Localization.Text("Пауза показа") + (label.Length == 0 ? "" : " · " + label);
+            var status = Text("MirrorRecordStatus");
+            if (status.Text != label) status.Text = label;
+        }
+
+        void UpdateCaptureButtons()
+        {
+            bool enabled = !capturing && (recording == null || !recording.PrivacyActive);
+            Button("MirrorScreenshot").IsEnabled = Button("MirrorAnnotate").IsEnabled = enabled;
+        }
+
+        async Task TakeScreenshot(Func<CancellationToken, Task<string>> screenshot)
+        {
+            if (capturing || disposed || recording != null && recording.PrivacyActive) return;
             capturing = true;
-            var button = Button("MirrorScreenshot");
-            button.IsEnabled = false;
-            ShowFeedback("Получаем снимок…");
+            UpdateCaptureButtons();
+            ShowFeedback(Localization.Text("Получаем снимок…"));
+            captureRequest = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             try
             {
-                string result = await capture(lifetime.Token);
-                if (!disposed) ShowFeedback(result);
+                string result = await screenshot(captureRequest.Token);
+                if (!disposed && !captureRequest.IsCancellationRequested) ShowFeedback(result);
             }
             catch (OperationCanceledException) { }
             catch (Exception error)
@@ -123,14 +203,16 @@ namespace Morror
                 if (!disposed)
                 {
                     logError(error.Message);
-                    ShowFeedback("Не удалось получить снимок. Подробности в журнале.");
+                    ShowFeedback(Localization.Text("Не удалось получить снимок. Подробности в журнале."));
                 }
             }
             finally
             {
                 capturing = false;
+                captureRequest.Dispose();
+                captureRequest = null;
                 if (disposed) lifetime.Dispose();
-                else button.IsEnabled = true;
+                else { UpdateCaptureButtons(); if (recording != null && recording.PrivacyActive) ShowFeedback(null); }
             }
         }
 
@@ -214,6 +296,7 @@ namespace Morror
             if (foregroundEvents != IntPtr.Zero) UnhookWinEvent(foregroundEvents);
             if (eventCallback.IsAllocated) eventCallback.Free();
             feedbackTimer.Stop();
+            recordingTimer.Stop();
             lifetime.Cancel();
             if (!capturing) lifetime.Dispose();
             window.Close();

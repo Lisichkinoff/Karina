@@ -65,16 +65,16 @@ namespace Morror
                 foreach(var entry in saved)
                 {
                     Mode? current=read(entry.Key);
-                    if(!current.HasValue)throw new IOException("Windows отключила физический монитор "+entry.Key+" при настройке виртуального экрана.");
+                    if(!current.HasValue)throw new IOException(Localization.Text("Windows отключила физический монитор ")+entry.Key+Localization.Text(" при настройке виртуального экрана."));
                     if(Same(entry.Value,current.Value))continue;
                     apply(entry.Key,entry.Value);
                     current=read(entry.Key);
-                    if(!current.HasValue||!Same(entry.Value,current.Value))throw new IOException("Не удалось сохранить исходный режим физического монитора "+entry.Key+": "+entry.Value.frequency+" Гц. Проверьте дополнительные параметры дисплея Windows.");
+                    if(!current.HasValue||!Same(entry.Value,current.Value))throw new IOException(Localization.Text("Не удалось сохранить исходный режим физического монитора ")+entry.Key+": "+entry.Value.frequency+Localization.Text(" Гц. Проверьте дополнительные параметры дисплея Windows."));
                 }
                 foreach(var entry in saved)
                 {
                     Mode? current=read(entry.Key);
-                    if(!current.HasValue||!Same(entry.Value,current.Value))throw new IOException("Windows повторно изменила режим физического монитора. Проверьте его частоту обновления перед повторным запуском Karina.");
+                    if(!current.HasValue||!Same(entry.Value,current.Value))throw new IOException(Localization.Text("Windows повторно изменила режим физического монитора. Проверьте его частоту обновления перед повторным запуском Karina."));
                 }
             }
         }
@@ -92,7 +92,7 @@ namespace Morror
             {
                 mode.fields=0x20|0x80|0x40000|0x80000|0x100000|0x400000;
                 int result=ChangeDisplaySettingsEx(device,ref mode,IntPtr.Zero,0,IntPtr.Zero);
-                if(result!=0)throw new IOException("Windows изменила режим физического монитора и не восстановила "+mode.frequency+" Гц (код "+result+").");
+                if(result!=0)throw new IOException(Localization.Text("Windows изменила режим физического монитора и не восстановила ")+mode.frequency+Localization.Text(" Гц (код ")+result+").");
             });
         }
         public static bool Installed { get { return DriverNodes().Length > 0; } }
@@ -107,7 +107,7 @@ namespace Morror
                 if((adapter.flags&1)==0)continue; // DISPLAY_DEVICE_ATTACHED_TO_DESKTOP
                 var mode=new Mode{size=(ushort)Marshal.SizeOf(typeof(Mode))};
                 if(!EnumDisplaySettings(adapter.name,-1,ref mode)||mode.width==0||mode.height==0)continue;
-                screens.Add(new ScreenChoice{Name="Экран "+(screens.Count+1),DeviceName=adapter.name,
+                screens.Add(new ScreenChoice{Name=Localization.Text("Экран ")+(screens.Count+1),DeviceName=adapter.name,
                     Bounds=new System.Drawing.Rectangle(mode.x,mode.y,(int)mode.width,(int)mode.height),Primary=(adapter.flags&4)!=0});
             }
             return screens.ToArray();
@@ -131,18 +131,18 @@ namespace Morror
             using(var preserve=PreservePhysicalModes())
             {
                 var adapter=Adapters().FirstOrDefault(IsDriver);
-                if(adapter.name==null)throw new IOException("Не найден драйвер виртуального дисплея.");
+                if(adapter.name==null)throw new IOException(Localization.Text("Не найден драйвер виртуального дисплея."));
                 var edge=ScreenChoice.Read().OrderByDescending(s=>s.Bounds.Right).First();
                 int result=DisplayTopology.Attach(adapter.name,width,height,fps,edge.Bounds.Right,edge.Bounds.Top);
-                if(result!=0)throw DisplayError("включила",adapter.name,width,height,fps,result);
+                if(result!=0)throw DisplayError(Localization.Text("включила"),adapter.name,width,height,fps,result);
                 return true;
             }
         }
         static IOException DisplayError(string action,string device,int width,int height,int fps,int result)
         {
-            return new IOException("Windows не "+action+" виртуальный монитор "+device+" в режиме "+width+" × "+height+" · "+fps+" Гц. Код Windows: "+result+" ("+new Win32Exception(result).Message+").");
+            return new IOException(Localization.Text("Windows не ")+action+Localization.Text(" виртуальный монитор ")+device+Localization.Text(" в режиме ")+width+" × "+height+" · "+fps+Localization.Text(" Гц. Код Windows: ")+result+" ("+new Win32Exception(result).Message+").");
         }
-        static string AdapterName(){var adapter=Adapters().FirstOrDefault(IsDriver);if(adapter.name==null)throw new IOException("Не найден драйвер виртуального дисплея.");return adapter.name;}
+        static string AdapterName(){var adapter=Adapters().FirstOrDefault(IsDriver);if(adapter.name==null)throw new IOException(Localization.Text("Не найден драйвер виртуального дисплея."));return adapter.name;}
         public static bool SupportsMode(int width,int height,int fps)
         {
             MonitorResolution.Validate(width,height,fps);string adapter=AdapterName();
@@ -156,15 +156,15 @@ namespace Morror
         public static void SetMode(string deviceName,int width,int height,int fps)
         {
             MonitorResolution.Validate(width,height,fps);
-            if(!Screens().Any(s=>s.DeviceName==deviceName))throw new IOException("Виртуальный экран не подключён.");
+            if(!Screens().Any(s=>s.DeviceName==deviceName))throw new IOException(Localization.Text("Виртуальный экран не подключён."));
             using(var preserve=PreservePhysicalModes())
             {
                 var current=CurrentMode(deviceName);
-                if(!current.HasValue)throw new IOException("Не удалось прочитать режим виртуального экрана.");
+                if(!current.HasValue)throw new IOException(Localization.Text("Не удалось прочитать режим виртуального экрана."));
                 var mode=current.Value;
                 if(mode.width==width&&mode.height==height&&mode.frequency==fps)return;
                 int result=DisplayTopology.Attach(deviceName,width,height,fps,mode.x,mode.y);
-                if(result!=0)throw DisplayError("настроила",deviceName,width,height,fps,result);
+                if(result!=0)throw DisplayError(Localization.Text("настроила"),deviceName,width,height,fps,result);
             }
         }
         public static string ConfigurationPath
@@ -195,7 +195,7 @@ namespace Morror
                 if(!SetupDiSetClassInstallParams(set,ref device,ref change,Marshal.SizeOf(typeof(PropertyChange)))||!SetupDiCallClassInstaller(0x12,set,ref device))throw new Win32Exception();
                 restarted++;
             });
-            if(restarted==0)throw new IOException("Не найдено устройство MttVDD для обновления списка разрешений.");
+            if(restarted==0)throw new IOException(Localization.Text("Не найдено устройство MttVDD для обновления списка разрешений."));
         }
 
         static uint[] DriverNodes()
@@ -228,7 +228,7 @@ namespace Morror
         {
             var nodes = DriverNodes();
             if (nodes.Length != 1)
-                throw new IOException("Для переключения монитора Windows должно быть найдено одно устройство MttVDD.");
+                throw new IOException(Localization.Text("Для переключения монитора Windows должно быть найдено одно устройство MttVDD."));
             uint node = nodes[0], status, problem;
             CheckConfiguration(CM_Get_DevNode_Status(out status, out problem, node, 0));
             if (enabled ? (status & DeviceStarted) != 0 && Enabled : problem == ProblemDisabled && !Enabled) return;
@@ -240,7 +240,7 @@ namespace Morror
                     // Detach before removing the target so Windows can keep the other display paths.
                     var displays = Adapters().Where(d => (d.flags & 1) != 0).ToArray();
                     if (!displays.Any(d => !IsDriver(d)) || displays.Any(d => IsDriver(d) && (d.flags & 4) != 0))
-                        throw new IOException("Сначала назначьте физический экран основным дисплеем Windows.");
+                        throw new IOException(Localization.Text("Сначала назначьте физический экран основным дисплеем Windows."));
                     DetachIdleScreens();
                 }
                 CheckConfiguration(enabled ? CM_Enable_DevNode(node, 0) : CM_Disable_DevNode(node, DisableWithoutUi | DisablePersistently));
@@ -251,7 +251,7 @@ namespace Morror
                         return;
                     Thread.Sleep(100);
                 }
-                throw new IOException("Windows не подтвердила переключение устройства MttVDD.");
+                throw new IOException(Localization.Text("Windows не подтвердила переключение устройства MttVDD."));
             }
         }
 
@@ -265,7 +265,7 @@ namespace Morror
             using (var parent = System.Diagnostics.Process.GetProcessById(parentId))
             {
                 if (parent.StartTime.ToUniversalTime().Ticks != parentStarted)
-                    throw new IOException("Сеанс Karina уже завершён.");
+                    throw new IOException(Localization.Text("Сеанс Karina уже завершён."));
                 // Open a handle now so PID reuse cannot keep the driver enabled.
                 using (var parentExited = new EventWaitHandle(false, EventResetMode.ManualReset))
                 using (var ended = EventWaitHandle.OpenExisting(@"Local\Morror.MonitorStopped." + signalId, EventWaitHandleRights.Synchronize))
@@ -303,7 +303,7 @@ namespace Morror
             using (PreservePhysicalModes())
             {
                 int result = DisplayTopology.Detach(virtualDisplays);
-                if (result != 0) throw new IOException("Windows не отключила виртуальный монитор (код " + result + ").");
+                if (result != 0) throw new IOException(Localization.Text("Windows не отключила виртуальный монитор (код ") + result + ").");
             }
         }
         public static void InstallBundled()
@@ -342,7 +342,7 @@ namespace Morror
             finally { if(registered) SetupDiCallClassInstaller(5,set,ref device); SetupDiDestroyDeviceInfoList(set); }
         }
         static void VerifyFile(string path,string expected)
-        { using(var sha=SHA256.Create()) using(var stream=File.OpenRead(path)) if(BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","")!=expected) throw new IOException("Компонент драйвера повреждён: "+Path.GetFileName(path)); }
+        { using(var sha=SHA256.Create()) using(var stream=File.OpenRead(path)) if(BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","")!=expected) throw new IOException(Localization.Text("Компонент драйвера повреждён: ")+Path.GetFileName(path)); }
         static void VerifySignature(string path)
         {
             IntPtr filePointer=IntPtr.Zero;
@@ -352,7 +352,7 @@ namespace Morror
                 filePointer=Marshal.AllocHGlobal(Marshal.SizeOf(typeof(TrustFile)));Marshal.StructureToPtr(file,filePointer,false);
                 var data=new TrustData { size=(uint)Marshal.SizeOf(typeof(TrustData)),ui=2,choice=1,file=filePointer,providerFlags=0x1000 };
                 Guid action=new Guid("00aac56b-cd44-11d0-8cc2-00c04fc295ee");
-                if(WinVerifyTrust(IntPtr.Zero,ref action,ref data)!=0) throw new IOException("Windows не подтвердила подпись каталога драйвера. Установка отменена.");
+                if(WinVerifyTrust(IntPtr.Zero,ref action,ref data)!=0) throw new IOException(Localization.Text("Windows не подтвердила подпись каталога драйвера. Установка отменена."));
             }
             finally { if(filePointer!=IntPtr.Zero) { Marshal.DestroyStructure(filePointer,typeof(TrustFile));Marshal.FreeHGlobal(filePointer); } }
         }

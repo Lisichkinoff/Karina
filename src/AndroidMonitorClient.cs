@@ -15,7 +15,7 @@ namespace Morror
             int phonePort;
             if (result.ExitCode != 0 || !int.TryParse(result.Output.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out phonePort) ||
                 phonePort < 1 || phonePort > 65535)
-                throw new IOException("Не удалось открыть канал скачивания. Переподключите телефон и разрешите отладку.");
+                throw new IOException(Localization.Text("Не удалось открыть канал скачивания. Переподключите телефон и разрешите отладку."));
             return phonePort;
         }
 
@@ -45,7 +45,7 @@ namespace Morror
                 long installedVersion = await InstalledVersion(adb, serial);
                 if (installedVersion == bundledVersion) return;
                 if (installedVersion > bundledVersion)
-                    throw new IOException("На Android установлена более новая версия Karina. Обновите Karina на ПК.");
+                    throw new IOException(Localization.Text("На Android установлена более новая версия Karina. Обновите Karina на ПК."));
             }
             installing();
             await Install(adb, serial, apk);
@@ -78,7 +78,7 @@ namespace Morror
         {
             CommandResult result;
             try{result=await Commands.Run(adb,120000,"-s",serial,"install","-r",apk);}
-            catch(TimeoutException){throw new IOException("Время установки Karina истекло. Разблокируйте Android, подтвердите запрос установки на устройстве и повторите запуск.");}
+            catch(TimeoutException){throw new IOException(Localization.Text("Время установки Karina истекло. Разблокируйте Android, подтвердите запрос установки на устройстве и повторите запуск."));}
             if(result.ExitCode!=0||!result.Output.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries).Any(line=>line.Trim()=="Success"))
                 throw new IOException(InstallationError(result.Combined));
         }
@@ -87,18 +87,18 @@ namespace Morror
         {
             string hint;
             if(output.Contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE")||output.Contains("INSTALL_PARSE_FAILED_INCONSISTENT_CERTIFICATES"))
-                hint="На Android уже есть Karina с другой подписью. Удалите старое приложение Karina на устройстве и повторите запуск.";
+                hint=Localization.Text("На Android уже есть Karina с другой подписью. Удалите старое приложение Karina на устройстве и повторите запуск.");
             else if(output.Contains("INSTALL_FAILED_VERSION_DOWNGRADE"))
-                hint="На Android установлена более новая версия Karina. Обновите Karina на ПК до той же или более новой версии.";
+                hint=Localization.Text("На Android установлена более новая версия Karina. Обновите Karina на ПК до той же или более новой версии.");
             else if(output.Contains("INSTALL_FAILED_USER_RESTRICTED")||output.Contains("INSTALL_CANCELED_BY_USER")||output.Contains("INSTALL_FAILED_ABORTED"))
-                hint="Android запретил установку. Разблокируйте устройство и подтвердите запрос. На Xiaomi проверьте «Для разработчиков → Установка через USB», если этот пункт доступен. Политика администратора устройства также может запрещать установку.";
+                hint=Localization.Text("Android запретил установку. Разблокируйте устройство и подтвердите запрос. На Xiaomi проверьте «Для разработчиков → Установка через USB», если этот пункт доступен. Политика администратора устройства также может запрещать установку.");
             else if(output.Contains("INSTALL_FAILED_INSUFFICIENT_STORAGE"))
-                hint="На Android недостаточно свободного места. Освободите место и повторите запуск.";
+                hint=Localization.Text("На Android недостаточно свободного места. Освободите место и повторите запуск.");
             else if(output.Contains("INSTALL_FAILED_OLDER_SDK"))
-                hint="Karina требует Android 8.0 или новее.";
+                hint=Localization.Text("Karina требует Android 8.0 или новее.");
             else
-                hint="Проверьте подключение Android, разблокируйте устройство и подтвердите запрос установки, если он появился.";
-            return "Не удалось установить Karina. "+hint+"\nОтвет Android: "+output.Trim();
+                hint=Localization.Text("Проверьте подключение Android, разблокируйте устройство и подтвердите запрос установки, если он появился.");
+            return Localization.Text("Не удалось установить Karina. ")+hint+Localization.Text("\nОтвет Android: ")+output.Trim();
         }
     }
 }

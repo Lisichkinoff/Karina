@@ -12,7 +12,7 @@ namespace Morror
 {
     internal sealed class LocalTransferItem
     {
-        internal readonly string Id = Guid.NewGuid().ToString("N");
+        internal readonly string Id;
         public string FullName { get; private set; }
         public string Name { get { return IsDirectory ? RelativeFolder + "/" :
             (RelativeFolder.Length == 0 ? "" : RelativeFolder + "/") + Path.GetFileName(FullName); } }
@@ -22,8 +22,10 @@ namespace Morror
         internal string TargetDevice, TargetFolder, TargetPath;
         internal bool CommitAttempted;
 
-        internal LocalTransferItem(string path, string relativeFolder, bool isDirectory = false)
+        internal LocalTransferItem(string path, string relativeFolder, bool isDirectory = false, string operationId = null)
         {
+            Guid id;
+            Id = Guid.TryParseExact(operationId, "N", out id) ? id.ToString("N") : Guid.NewGuid().ToString("N");
             FullName = Path.GetFullPath(path);
             RelativeFolder = relativeFolder;
             IsDirectory = isDirectory;
@@ -86,7 +88,7 @@ namespace Morror
             Name = name;
             Bytes = bytes;
             Copy = copy;
-            State = "Ожидает";
+            State = Localization.Text("Ожидает");
         }
 
         internal void SetState(string value)
@@ -106,7 +108,7 @@ namespace Morror
         internal int Count { get { return jobs.Count; } }
         internal bool HasRemaining { get { return Completed < Count; } }
         internal string CurrentName { get { return HasRemaining ? jobs[Completed].Name : ""; } }
-        internal string Summary { get { return Completed + " из " + Count; } }
+        internal string Summary { get { return Completed + Localization.Text(" из ") + Count; } }
         internal IEnumerable<TransferJob> Items { get { return jobs; } }
 
         internal TransferQueue(IEnumerable<TransferJob> jobs)
@@ -122,7 +124,7 @@ namespace Morror
                 token.ThrowIfCancellationRequested();
                 var job = jobs[Completed];
                 var time = Stopwatch.StartNew();
-                job.SetState("Передаётся");
+                job.SetState(Localization.Text("Передаётся"));
                 Report(bar, status, job.Name, 0, 0);
                 try
                 {
@@ -132,9 +134,9 @@ namespace Morror
                         Report(bar, status, job.Name, Math.Min(bytes, total), bytes / Math.Max(0.25, time.Elapsed.TotalSeconds));
                     });
                 }
-                catch (OperationCanceledException) { job.SetState("Отменено"); throw; }
-                catch (Exception) { job.SetState("Ошибка"); throw; }
-                job.SetState("Готово");
+                catch (OperationCanceledException) { job.SetState(Localization.Text("Отменено")); throw; }
+                catch (Exception) { job.SetState(Localization.Text("Ошибка")); throw; }
+                job.SetState(Localization.Text("Готово"));
                 completedBytes += sizes[Completed].GetValueOrDefault();
                 Completed++;
             }
@@ -153,17 +155,17 @@ namespace Morror
                 bar.Maximum = total.Value;
                 bar.Value = overall;
             }
-            string text = "Готово " + Summary + " · " + name + "\n" + FormatBytes(overall);
+            string text = Localization.Text("Готово ") + Summary + " · " + name + "\n" + FormatBytes(overall);
             if (countAvailable) text += " / " + FormatBytes(total.Value);
             if (speed > 0)
             {
-                text += " · " + FormatBytes((long)speed) + "/с";
+                text += " · " + FormatBytes((long)speed) + Localization.Text("/с");
                 if (countAvailable && total.Value > overall)
                 {
                     double seconds = Math.Min(TimeSpan.MaxValue.TotalSeconds / 2, (total.Value - overall) / speed);
                     var eta = TimeSpan.FromSeconds(seconds);
-                    text += " · ≈ " + (eta.TotalHours >= 1 ? (int)eta.TotalHours + " ч " + eta.Minutes + " мин" :
-                        eta.TotalMinutes >= 1 ? (int)eta.TotalMinutes + " мин " + eta.Seconds + " с" : Math.Max(1, eta.Seconds) + " с");
+                    text += " · ≈ " + (eta.TotalHours >= 1 ? (int)eta.TotalHours + Localization.Text(" ч ") + eta.Minutes + Localization.Text(" мин") :
+                        eta.TotalMinutes >= 1 ? (int)eta.TotalMinutes + Localization.Text(" мин ") + eta.Seconds + Localization.Text(" с") : Math.Max(1, eta.Seconds) + Localization.Text(" с"));
                 }
             }
             status(text);
@@ -171,10 +173,10 @@ namespace Morror
 
         internal static string FormatBytes(long bytes)
         {
-            if (bytes < 1024) return bytes + " Б";
-            if (bytes < 1024L * 1024) return (bytes / 1024.0).ToString("0.#") + " КБ";
-            if (bytes < 1024L * 1024 * 1024) return (bytes / (1024.0 * 1024)).ToString("0.##") + " МБ";
-            return (bytes / (1024.0 * 1024 * 1024)).ToString("0.##") + " ГБ";
+            if (bytes < 1024) return bytes + Localization.Text(" Б");
+            if (bytes < 1024L * 1024) return (bytes / 1024.0).ToString("0.#") + Localization.Text(" КБ");
+            if (bytes < 1024L * 1024 * 1024) return (bytes / (1024.0 * 1024)).ToString("0.##") + Localization.Text(" МБ");
+            return (bytes / (1024.0 * 1024 * 1024)).ToString("0.##") + Localization.Text(" ГБ");
         }
     }
 }

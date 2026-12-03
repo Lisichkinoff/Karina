@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="connect_hint">Connect your phone to Karina on your PC over USB or Wi-Fi.</string>
+    <string name="send_files_to_pc">Send files to PC</string>
+    <string name="pc_inbox">Received from PC</string>
+    <string name="refresh">Refresh</string>
+    <string name="parent_folder">Parent folder</string>
+    <string name="file">File</string>
+    <string name="storage_unavailable">Storage is unavailable. Unlock your device and try again.</string>
+    <string name="inbox_empty">On your PC, select Karina Inbox as the destination folder.</string>
+    <string name="inbox_instructions">Tap a file to save it.</string>
+    <string name="file_saved">File saved</string>
+    <string name="file_save_failed">Couldn’t save the file. Try again.</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="monitor_instructions">Karina · Extra monitor\nConnect your phone to Karina on your PC over USB or with a QR code, then enable the second screen.</string>
+    <string name="monitor_connecting">Connecting the extra monitor…</string>
+    <string name="invalid_packet_size">Invalid packet size</string>
+    <string name="invalid_resolution">Invalid resolution</string>
+    <string name="stream_stopped">Stream stopped\n%1$s</string>
+    <string name="monitor_retry">Check the connection and enable the screen in Karina on your PC.</string>
+    <string name="decoder_buffer">The decoder buffer is too small</string>
+    <string name="decoder_slow">The decoder can’t keep up. Lower the resolution or frame rate on your PC.</string>
+    <string name="control_channel_overload">The control channel is overloaded</string>
+    <string name="control_interrupted">Control was interrupted. Restart the session on your PC.</string>
+    <string name="share_instructions">Select a photo or file in another app and tap Share → Karina.</string>
+    <string name="share_limit">You can send up to 100 files at a time.</string>
+    <string name="share_title">Send to PC</string>
+    <string name="share_confirm_single">The file will be sent to Karina when you connect over USB or Wi-Fi.</string>
+    <string name="cancel">Cancel</string>
+    <string name="send">Send</string>
+    <string name="preparing_files">Preparing files</string>
+    <string name="reading_files">Reading files to send…</string>
+    <string name="prepare_failed">Couldn’t prepare the files. Check that you can open them and that your device has enough free space.</string>
+    <string name="queued">Queued for Karina</string>
+    <string name="close">Close</string>
+    <string name="share_confirm_multiple">%1$d files selected. They’ll be sent when you connect to Karina over USB or Wi-Fi.</string>
+</resources>

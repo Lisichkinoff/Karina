@@ -51,7 +51,7 @@ namespace Morror
             internal void Restore()
             {
                 int result=SetDisplayConfig((uint)paths.Length,paths,(uint)modes.Length,modes,0x80|0x20);
-                if(result!=0)throw new Win32Exception(result,"Не удалось восстановить исходную конфигурацию дисплеев Windows.");
+                if(result!=0)throw new Win32Exception(result,Localization.Text("Не удалось восстановить исходную конфигурацию дисплеев Windows."));
             }
         }
         internal static Snapshot Read(bool all=false)
@@ -60,16 +60,16 @@ namespace Morror
             for(int attempt=0;attempt<5;attempt++)
             {
                 uint paths,modes;int result=GetDisplayConfigBufferSizes(flags,out paths,out modes);
-                if(result!=0)throw new Win32Exception(result,"Не удалось прочитать конфигурацию дисплеев Windows.");
-                if(paths>1024||modes>4096)throw new IOException("Windows вернула слишком большую конфигурацию дисплеев.");
+                if(result!=0)throw new Win32Exception(result,Localization.Text("Не удалось прочитать конфигурацию дисплеев Windows."));
+                if(paths>1024||modes>4096)throw new IOException(Localization.Text("Windows вернула слишком большую конфигурацию дисплеев."));
                 var p=new DisplayPath[paths];var m=new DisplayMode[modes];
                 result=QueryDisplayConfig(flags,ref paths,p,ref modes,m,IntPtr.Zero);
                 if(result==122)continue;
-                if(result!=0)throw new Win32Exception(result,"Не удалось прочитать пути дисплеев Windows.");
+                if(result!=0)throw new Win32Exception(result,Localization.Text("Не удалось прочитать пути дисплеев Windows."));
                 Array.Resize(ref p,(int)paths);Array.Resize(ref m,(int)modes);
                 return new Snapshot{paths=p,modes=m};
             }
-            throw new IOException("Конфигурация дисплеев меняется. Повторите подключение Morror.");
+            throw new IOException(Localization.Text("Конфигурация дисплеев меняется. Повторите подключение Morror."));
         }
         internal static string Name(DisplayPath path)
         {
@@ -123,7 +123,7 @@ namespace Morror
         {
             var remaining = active.paths.Where(path => !detach(path)).ToArray();
             if (remaining.Length == active.paths.Length) return null;
-            if (remaining.Length == 0) throw new IOException("Нельзя отключить единственный активный дисплей Windows.");
+            if (remaining.Length == 0) throw new IOException(Localization.Text("Нельзя отключить единственный активный дисплей Windows."));
             return new Snapshot { paths = remaining, modes = active.modes };
         }
         [DllImport("user32.dll")]static extern int GetDisplayConfigBufferSizes(uint flags,out uint paths,out uint modes);

@@ -2,7 +2,7 @@
 
 Karina mirrors your Android or iPhone screen on Windows, turns an Android device into a second monitor, and transfers files between Android and your PC over USB or Wi-Fi. Karina was previously called Morror.
 
-[Windows installer](https://github.com/Lisichkinoff/Karina/releases/download/v0.9.8/Karina-0.9.8-Setup-win64.exe) · [Portable version](https://github.com/Lisichkinoff/Karina/releases/download/v0.9.8/Karina-0.9.8-win64.zip) · [Android APK](https://github.com/Lisichkinoff/Karina/releases/download/v0.9.8/Karina-0.9.8.apk) · [All releases](https://github.com/Lisichkinoff/Karina/releases) · [SHA-256](https://github.com/Lisichkinoff/Karina/releases/download/v0.9.8/SHA256SUMS.txt)
+[Windows installer](https://github.com/Lisichkinoff/Karina/releases/download/v0.10.0/Karina-0.10.0-Setup-win64.exe) · [Portable version](https://github.com/Lisichkinoff/Karina/releases/download/v0.10.0/Karina-0.10.0-win64.zip) · [Android APK](https://github.com/Lisichkinoff/Karina/releases/download/v0.10.0/Karina-0.10.0.apk) · [All releases](https://github.com/Lisichkinoff/Karina/releases) · [SHA-256](https://github.com/Lisichkinoff/Karina/releases/download/v0.10.0/SHA256SUMS.txt)
 
 ![Karina 0.9.8 home screen and setup for sending files from Android](docs/images/overview.png)
 
@@ -10,10 +10,10 @@ Karina mirrors your Android or iPhone screen on Windows, turns an Android device
 
 | Use case | Features |
 | --- | --- |
-| **Android → Windows** | Video and audio, mouse and keyboard control, a shared text clipboard, fullscreen mode, and screenshots. |
-| **iPhone → Windows** | Video and audio over AirPlay or USB, a separate resizable window, and screenshots copied to the clipboard. |
+| **Android → Windows** | Independent windows for multiple phones, video and audio, mouse and keyboard control, a shared text clipboard, MP4 recording, and annotated screenshots. |
+| **iPhone → Windows** | Video and audio over AirPlay or USB, a separate resizable window, and annotated screenshots. |
 | **Windows → Android** | Extended desktop, the device's native resolution, touch input, and system audio streaming. |
-| **File transfer in both directions** | Gallery, search, sorting, drag and drop, and a transfer queue in the main window. On Android, use **Send files to PC**, **Share → Karina**, or **Inbox from PC**. |
+| **File transfer in both directions** | Gallery, search, sorting, drag and drop, a transfer queue, and persistent transfer history. On Android, use **Send files to PC**, **Share → Karina**, or **Inbox from PC**. |
 
 ## Installation
 
@@ -25,12 +25,13 @@ Karina checks GitHub for new releases and shows a short list of changes in the m
 
 ## Connecting devices
 
-The instructions use English translations of the app's Russian labels.
+To switch between English and Russian, open **Settings → Interface language**, select a language, and choose **Apply and restart**.
 
 ### Android
 
 - **USB.** Connect your phone with a USB data cable, enable **USB debugging** in Developer options, and authorize the connection on your phone. In Karina, select **Show Android on PC** and start mirroring.
 - **Wi-Fi.** Connect both devices to the same network. In Karina, select **Connect with a QR code**. On your phone, open **Developer options → Wireless debugging → Pair device with QR code** and scan the code. You can also enter a pairing code manually.
+- **Record and pause.** Use the mirroring toolbar to record MP4 clips and pause both the display and recording. The **Recordings** tab in the main window lists saved clips and lets you rename them or open them in your video player.
 
 ### iPhone
 

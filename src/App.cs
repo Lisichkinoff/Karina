@@ -9,7 +9,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Markup;
 using System.Windows.Threading;
 
 namespace Morror
@@ -18,9 +17,9 @@ namespace Morror
     {
         Window window;
         string runtime = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runtime");
-        bool wifi, refreshing, networkBusy, starting, closing, stopRequested, exitRequested, hiddenToTray, trayHintShown, applyingPreset;
-        Process mirror;
-        MirrorToolbar mirrorToolbar;
+        bool wifi, refreshing, networkBusy, starting, closing, exitRequested, hiddenToTray, trayHintShown, applyingPreset;
+        readonly Dictionary<string, MirrorSession> mirrors = new Dictionary<string, MirrorSession>(StringComparer.Ordinal);
+        RecordingLibrary recordingLibrary;
         IPhoneMirrorDialog iPhone;
         SecondScreenDialog secondScreen;
         TransferPage transferPage;
@@ -28,12 +27,9 @@ namespace Morror
         SetupTask setupTask;
         bool closingFeatures, featuresClosed;
         enum SetupTask { None, Android, IPhone, SecondScreen }
-        Device activeDevice, interruptedDevice;
-        bool streamStarted;
-        Dictionary<string, object> interruptedSettings;
+        readonly List<MirrorSession> interruptedMirrors = new List<MirrorSession>();
         string preferredUsbSerial;
         Device usbMigrationDevice;
-        int? actualFps;
         static readonly Regex ScrcpyFps = new Regex(@"^(?:INFO:\s*)?([0-9]+) fps(?: \(\+[0-9]+ frames skipped\))?$", RegexOptions.CultureInvariant);
         DispatcherTimer timer;
         TrayController tray;
@@ -49,6 +45,11 @@ namespace Morror
         readonly CancellationTokenSource updateLifetime = new CancellationTokenSource();
         readonly bool checkForUpdates;
         readonly string settingsPath;
+        readonly TransferHistory transferHistory;
+        bool retryingHistory;
+        const string LanguageSettingsArgument = "--language-settings";
+        bool restartForLanguage;
+        string preferredLanguage;
         static readonly string[] SelectionSettings = { "Quality", "FrameRate", "KeyboardMode" };
         const int CustomPreset = 3;
         static readonly int[] PresetQuality = { 1, 0, 2, -1, 0 };
@@ -61,19 +62,40 @@ namespace Morror
             this.restoreSignalName = restoreSignalName;
             this.checkForUpdates = checkForUpdates;
             this.settingsPath = settingsPath;
+            if (settingsPath != null)
+                transferHistory = new TransferHistory(Path.Combine(Path.GetDirectoryName(settingsPath), "transfer-history.jsonl"));
         }
         T Get<T>(string name) where T : class { return window.FindName(name) as T; }
         string Adb { get { return Path.Combine(runtime, "adb.exe"); } }
-        bool Running { get { return mirror != null; } }
+        bool Running { get { return mirrors.Count != 0; } }
+        MirrorSession SelectedMirror
+        {
+            get
+            {
+                var device = Get<ComboBox>("Devices").SelectedItem as Device;
+                MirrorSession session;
+                return device != null && mirrors.TryGetValue(device.Serial, out session) ? session : null;
+            }
+        }
+        MirrorSession InterruptedMirror
+        {
+            get
+            {
+                var device = Get<ComboBox>("Devices").SelectedItem as Device;
+                return interruptedMirrors.LastOrDefault(session => session.Device.SameConnection(device))
+                    ?? interruptedMirrors.LastOrDefault();
+            }
+        }
         bool FeatureActive
         {
-            get { return iPhone != null && iPhone.Active || secondScreen != null && secondScreen.Active || transferPage != null && transferPage.IsTransferring; }
+            get { return retryingHistory || iPhone != null && iPhone.Active || secondScreen != null && secondScreen.Active || transferPage != null && transferPage.IsTransferring; }
         }
 
         [STAThread]
         public static void Main()
         {
             string[] args = Environment.GetCommandLineArgs().Skip(1).ToArray();
+            Localization.Language = StreamSettings.LoadLanguage(StreamSettings.UserPath);
             if (args.Length > 0 && args[0] == AppUpdate.ApplyArgument)
             {
                 AppUpdate.Apply(args);
@@ -88,7 +110,7 @@ namespace Morror
                     int port;
                     if (!Guid.TryParseExact(args[1], "N", out id) || !System.Net.IPAddress.TryParse(args[2], out address) ||
                         !int.TryParse(args[3], out port))
-                        throw new ArgumentException("Недопустимые параметры скачивания APK.");
+                        throw new ArgumentException(Localization.Text("Недопустимые параметры скачивания APK."));
                     MonitorApkFirewall.Allow(id.ToString("N"), address, port);
                 }
                 catch (Exception error) { Trace.WriteLine(error); Environment.ExitCode = 1; }
@@ -102,7 +124,7 @@ namespace Morror
                     long started;
                     Guid signal;
                     if (!int.TryParse(args[1], out parent) || !long.TryParse(args[2], out started) || !Guid.TryParseExact(args[3], "N", out signal))
-                        throw new ArgumentException("Недопустимые параметры сеанса монитора.");
+                        throw new ArgumentException(Localization.Text("Недопустимые параметры сеанса монитора."));
                     VirtualMonitorDriver.RunSessionWorker(parent, started, signal.ToString("N"));
                 }
                 catch (Exception error) { Trace.WriteLine(error); Environment.ExitCode = 1; }
@@ -119,21 +141,21 @@ namespace Morror
                 try
                 {
                     int width,height,fps;
-                    if(args.Length!=4||!int.TryParse(args[1],out width)||!int.TryParse(args[2],out height)||!int.TryParse(args[3],out fps))throw new ArgumentException("Недопустимые параметры разрешения.");
+                    if(args.Length!=4||!int.TryParse(args[1],out width)||!int.TryParse(args[2],out height)||!int.TryParse(args[3],out fps))throw new ArgumentException(Localization.Text("Недопустимые параметры разрешения."));
                     VirtualMonitorDriver.ConfigureMode(width,height,fps);
                 }
-                catch(Exception error){MessageBox.Show("Не удалось добавить разрешение монитора.\n"+error.Message,"Karina");Environment.ExitCode=1;}
+                catch(Exception error){MessageBox.Show(Localization.Text("Не удалось добавить разрешение монитора.\n")+error.Message,"Karina");Environment.ExitCode=1;}
                 return;
             }
             if (args.SequenceEqual(new[] { "--install-monitor-driver" }))
             {
                 try { VirtualMonitorDriver.InstallBundled(); }
-                catch (Exception error) { MessageBox.Show("Не удалось установить компонент монитора.\n" + error.Message, "Karina"); Environment.ExitCode = 1; }
+                catch (Exception error) { MessageBox.Show(Localization.Text("Не удалось установить компонент монитора.\n") + error.Message, "Karina"); Environment.ExitCode = 1; }
                 return;
             }
             if (AppUpdate.IsInstalling())
             {
-                MessageBox.Show("Karina обновляется и откроется снова после установки.", "Обновление Karina");
+                MessageBox.Show(Localization.Text("Karina обновляется и откроется снова после установки."), Localization.Text("Обновление Karina"));
                 return;
             }
             if (args.Length > 0 && args[0] == SendFilesDialog.LaunchArgument)
@@ -141,43 +163,63 @@ namespace Morror
                 SendFilesDialog.Run(args.Skip(1));
                 return;
             }
+            bool restartForLanguage = false;
             using (var mutex = new Mutex(false, "Local\\Morror.Desktop"))
             {
                 if (!mutex.WaitOne(0))
                 {
                     try { using (var signal = EventWaitHandle.OpenExisting("Local\\Morror.ShowSettings")) signal.Set(); }
-                    catch (WaitHandleCannotBeOpenedException) { MessageBox.Show("Karina уже запущен. Откройте его через значок рядом с часами или на панели задач.", "Karina"); }
+                    catch (WaitHandleCannotBeOpenedException) { MessageBox.Show(Localization.Text("Karina уже запущен. Откройте его через значок рядом с часами или на панели задач."), "Karina"); }
                     return;
                 }
                 try
                 {
                     if (AppUpdate.IsInstalling()) return;
-                    var application = new Application();
+                    var application = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
                     application.DispatcherUnhandledException += (s, e) => { MessageBox.Show(e.Exception.Message, "Karina"); e.Handled = true; };
                     var app = new App("Local\\Morror.ShowSettings", !args.Contains(AppUpdate.SkipCheckArgument), StreamSettings.UserPath);
                     application.SessionEnding += (s, e) => { app.exitRequested = true; };
                     app.Initialize();
+                    if (args.Contains(LanguageSettingsArgument)) app.ShowPage("Settings");
                     try { VirtualMonitorDriver.DetachIdleScreens(); }
                     catch (Exception error)
                     {
-                        app.Notice("Не удалось отключить оставшийся виртуальный монитор. Подробности в журнале.");
+                        app.Notice(Localization.Text("Не удалось отключить оставшийся виртуальный монитор. Подробности в журнале."));
                         app.AddLog(error.Message);
                     }
-                    try { application.Run(app.window); }
+                    try
+                    {
+                        application.Run(app.window);
+                        restartForLanguage = app.restartForLanguage;
+                    }
                     finally
                     {
                         try { VirtualMonitorDriver.DetachIdleScreens(); }
                         catch (Exception error) { Trace.WriteLine(error); }
                     }
                 }
-                catch (Exception e) { MessageBox.Show("Не удалось открыть Karina.\n" + e.Message, "Karina"); }
+                catch (Exception e) { MessageBox.Show(Localization.Text("Не удалось открыть Karina.\n") + e.Message, "Karina"); }
                 finally { mutex.ReleaseMutex(); }
+            }
+            if (restartForLanguage)
+            {
+                try
+                {
+                    using (Process.Start(Assembly.GetExecutingAssembly().Location, LanguageSettingsArgument)) { }
+                }
+                catch (Exception error)
+                {
+                    Localization.Language = StreamSettings.LoadLanguage(StreamSettings.UserPath);
+                    MessageBox.Show(Localization.Text("Не удалось снова открыть Karina.\n\n") + error.Message, "Karina");
+                }
             }
         }
 
         void Initialize()
         {
-            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("MainWindow.xaml")) window = (Window)XamlReader.Load(stream);
+            if (settingsPath != null) Localization.Language = StreamSettings.LoadLanguage(settingsPath);
+            preferredLanguage = Localization.Normalize(Localization.Language);
+            window = LocalizedXaml.Load<Window>("MainWindow.xaml");
             var area = SystemParameters.WorkArea;
             window.MinWidth = Math.Min(window.MinWidth, area.Width);
             window.MinHeight = Math.Min(window.MinHeight, area.Height);
@@ -209,6 +251,15 @@ namespace Morror
             Get<Button>("LaterUpdate").Click += (s, e) => Get<Border>("UpdateNotice").Visibility = Visibility.Collapsed;
             Get<TextBlock>("SidebarVersion").Text = "Karina " + AppVersion.Number;
             LoadStreamSettings();
+            var language = Get<ComboBox>("InterfaceLanguage");
+            language.SelectedValue = Localization.Normalize(Localization.Language);
+            language.SelectionChanged += (s, e) =>
+            {
+                Get<Button>("ApplyLanguage").IsEnabled = settingsPath != null &&
+                    !Equals(language.SelectedValue, Localization.Normalize(Localization.Language));
+                Get<TextBlock>("LanguageStatus").Visibility = Visibility.Collapsed;
+            };
+            Get<Button>("ApplyLanguage").Click += (s, e) => ApplyLanguage();
             Get<ComboBox>("FrameRate").SelectionChanged += (s, e) => UpdateFrameRateSummary();
             Get<ComboBox>("Quality").SelectionChanged += (s, e) => VideoSettingChanged();
             Get<ComboBox>("FrameRate").SelectionChanged += (s, e) => VideoSettingChanged();
@@ -228,11 +279,12 @@ namespace Morror
             Get<Button>("UsbWifiButton").Click += async (s, e) => await UsbToWifi();
             Get<Button>("KeyboardSettings").Click += async (s, e) =>
             {
-                if (!Running || activeDevice == null) return;
+                var session = SelectedMirror;
+                if (session == null) return;
                 try
                 {
-                    var result = await Commands.Run(Adb, 8000, "-s", activeDevice.Serial, "shell", "am", "start", "-a", "android.settings.HARD_KEYBOARD_SETTINGS");
-                    Notice(result.ExitCode == 0 && !result.Combined.Contains("Error") ? "Выберите клавиатуру scrcpy и добавьте русский и английский. Переключение обычно Ctrl+Пробел." : "Откройте на телефоне: Настройки → Язык и ввод → Физическая клавиатура.");
+                    var result = await Commands.Run(Adb, 8000, "-s", session.Device.Serial, "shell", "am", "start", "-a", "android.settings.HARD_KEYBOARD_SETTINGS");
+                    Notice(result.ExitCode == 0 && !result.Combined.Contains("Error") ? Localization.Text("Выберите клавиатуру scrcpy и добавьте русский и английский. Переключение обычно Ctrl+Пробел.") : Localization.Text("Откройте на телефоне: Настройки → Язык и ввод → Физическая клавиатура."));
                 }
                 catch (Exception error) { Notice(error.Message); }
             };
@@ -248,7 +300,7 @@ namespace Morror
                 applyingPreset = false;
                 SaveStreamSettings();
                 UpdateFrameRateSummary();
-                Notice("Исходное качество без ограничения FPS: нагрузка и нагрев могут вырасти.");
+                Notice(Localization.Text("Исходное качество без ограничения FPS: нагрузка и нагрев могут вырасти."));
             };
             UpdateFrameRateSummary();
             Get<Button>("UsbButton").Click += async (s, e) => { SetMode(false); await Refresh(); };
@@ -259,8 +311,25 @@ namespace Morror
             Get<Button>("QrButton").Click += async (s, e) => await ConnectWithQr();
             Get<Button>("StartButton").Click += async (s, e) => await Start();
             Get<Button>("ResumeButton").Click += async (s, e) => await Resume();
-            Get<Button>("StopButton").Click += (s, e) => Stop();
+            Get<Button>("StopButton").Click += (s, e) => StopMirror(SelectedMirror);
+            Get<Button>("ShowRecordings").Click += (s, e) => ShowRecordings();
+            Get<Button>("ShowActiveMirror").Click += (s, e) =>
+            {
+                var session = Get<ComboBox>("ActiveMirrors").SelectedItem as MirrorSession;
+                if (session != null) MirrorWindow.Activate(session.Process);
+            };
+            Get<Button>("OpenRecordings").Click += (s, e) =>
+            {
+                try { MirrorRecording.OpenFolder(); }
+                catch (Exception error) { Notice(error.Message); AddLog(error.Message); }
+            };
             Get<Button>("TransferButton").Click += async (s, e) => await OpenTransfer();
+            Get<Button>("ShowTransferHistory").Click += (s, e) => { ShowPage("History"); LoadTransferHistory(); };
+            Get<Button>("HistoryBack").Click += async (s, e) => await OpenTransfer();
+            Get<Button>("HistoryRefresh").Click += (s, e) => LoadTransferHistory();
+            Get<ListBox>("HistoryEntries").SelectionChanged += (s, e) => UpdateHistoryActions();
+            Get<Button>("HistoryOpenFolder").Click += (s, e) => OpenHistoryFolder();
+            Get<Button>("HistoryRetry").Click += async (s, e) => await RetryHistoryTransfer();
             Get<Button>("FilesConnect").Click += async (s, e) => { SelectSetup(SetupTask.Android); await Refresh(); };
             Get<Button>("EnableAndroidShare").Click += async (s, e) => await EnableAndroidSharing();
             Get<ComboBox>("AndroidShareDevices").SelectionChanged += (s, e) => UpdateAndroidShareButton();
@@ -289,6 +358,7 @@ namespace Morror
                     {
                         if (secondScreen != null && !await secondScreen.Shutdown())
                         {
+                            restartForLanguage = false;
                             exitRequested = false;
                             RestoreFromTray();
                             SelectSetup(SetupTask.SecondScreen);
@@ -305,11 +375,13 @@ namespace Morror
                         featuresClosed = true;
                         await window.Dispatcher.InvokeAsync(new Action(window.Close));
                     }
-                    catch (Exception error) { Notice(error.Message); AddLog(error.Message); }
+                    catch (Exception error) { restartForLanguage = false; Notice(error.Message); AddLog(error.Message); }
                     finally { closingFeatures = false; }
                     return;
                 }
-                closing = true; updateLifetime.Cancel(); profileLifetime.Cancel(); if (timer != null) timer.Stop(); Stop();
+                closing = true; updateLifetime.Cancel(); profileLifetime.Cancel(); if (timer != null) timer.Stop();
+                if (recordingLibrary != null) recordingLibrary.Dispose();
+                StopAllMirrors();
                 if (transferPage != null) transferPage.Close();
             };
             window.Closed += (s, e) =>
@@ -331,17 +403,17 @@ namespace Morror
             window.Loaded += async (s, e) =>
             {
                 if (!File.Exists(Adb) || !File.Exists(Path.Combine(runtime, "scrcpy.exe")) || !File.Exists(Path.Combine(runtime, "scrcpy-server")))
-                { Notice("Не найдены компоненты трансляции. Распакуйте всю папку Karina из архива рядом с Karina.exe."); return; }
+                { Notice(Localization.Text("Не найдены компоненты трансляции. Распакуйте всю папку Karina из архива рядом с Karina.exe.")); return; }
                 await Refresh();
                 if (closing) return;
                 timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
                 string apk = Path.Combine(runtime, "Karina.apk");
                 if (File.Exists(apk))
                     androidShares = new AndroidShareReceiver(Adb, FileTransfer.ReceiveFolder, AndroidFilesReceived, AddLog,
-                        RenderAndroidShareSetup, AndroidMonitorClient.BundledVersion(apk));
+                        RenderAndroidShareSetup, AndroidMonitorClient.BundledVersion(apk), transferHistory);
                 timer.Tick += async (ts, te) =>
                 {
-                    if (!Running) await Refresh();
+                    if (!hiddenToTray) await Refresh();
                     if (androidShares != null) await androidShares.Poll();
                 };
                 timer.Start();
@@ -377,7 +449,7 @@ namespace Morror
         {
             if (settingsPath == null) return;
             try { ApplyStreamSettings(StreamSettings.Load(settingsPath)); }
-            catch (Exception error) { AddLog("Чтение настроек: " + error.Message); }
+            catch (Exception error) { AddLog(Localization.Text("Чтение настроек: ") + error.Message); }
         }
 
         void ApplyStreamSettings(Dictionary<string, object> values)
@@ -414,6 +486,7 @@ namespace Morror
             var values = new Dictionary<string, object>();
             foreach (string name in SelectionSettings) values[name] = Get<ComboBox>(name).SelectedIndex;
             values["StreamPreset"] = SelectedPreset();
+            values[Localization.SettingsKey] = preferredLanguage;
             foreach (string name in ToggleSettings) values[name] = Get<CheckBox>(name).IsChecked == true;
             return values;
         }
@@ -421,17 +494,49 @@ namespace Morror
         void SaveStreamSettings()
         {
             if (settingsPath == null || applyingPreset || closing) return;
+            TrySaveStreamSettings(CaptureStreamSettings());
+        }
+
+        bool TrySaveStreamSettings(Dictionary<string, object> values)
+        {
             var status = Get<TextBlock>("SettingsSaveStatus");
             try
             {
-                StreamSettings.Save(settingsPath, CaptureStreamSettings());
+                StreamSettings.Save(settingsPath, values);
                 status.Visibility = Visibility.Collapsed;
+                return true;
             }
             catch (Exception error)
             {
                 status.Visibility = Visibility.Visible;
-                AddLog("Сохранение настроек: " + error.Message);
+                AddLog(Localization.Text("Сохранение настроек: ") + error.Message);
+                return false;
             }
+        }
+
+        void ApplyLanguage()
+        {
+            if (closing || closingFeatures || settingsPath == null) return;
+            string language = Localization.Normalize(Get<ComboBox>("InterfaceLanguage").SelectedValue as string);
+            if (language == Localization.Normalize(Localization.Language)) return;
+            if (Running || FeatureActive || starting || networkBusy || enablingAndroidShare ||
+                (androidShares != null && androidShares.IsReceiving) ||
+                window.OwnedWindows.Cast<Window>().Any(owned => owned.IsVisible) ||
+                !Get<Button>("DownloadUpdate").IsEnabled || AppUpdate.IsInstalling())
+            {
+                var status = Get<TextBlock>("LanguageStatus");
+                status.Text = Localization.Text("Завершите текущую операцию, чтобы перезапустить Karina.");
+                status.Visibility = Visibility.Visible;
+                return;
+            }
+
+            var values = CaptureStreamSettings();
+            values[Localization.SettingsKey] = language;
+            if (!TrySaveStreamSettings(values)) return;
+            preferredLanguage = language;
+            restartForLanguage = true;
+            exitRequested = true;
+            window.Close();
         }
 
         async Task CheckForUpdatesAsync()
@@ -444,17 +549,17 @@ namespace Morror
             }
             catch (Exception error)
             {
-                AddLog("Проверка обновлений Karina: " + error.Message);
+                AddLog(Localization.Text("Проверка обновлений Karina: ") + error.Message);
             }
         }
 
         void ShowUpdate(AppUpdate update)
         {
             availableUpdate = update;
-            Get<TextBlock>("UpdateTitle").Text = "Доступна новая версия Karina " + update.Version;
+            Get<TextBlock>("UpdateTitle").Text = Localization.Text("Доступна новая версия Karina ") + update.Version;
             Get<TextBlock>("UpdateSummary").Text = update.ReleaseSummary;
             Get<StackPanel>("UpdateChanges").Visibility = update.ReleaseSummary.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-            Get<TextBlock>("UpdateStatus").Text = "После установки Karina перезапустится.";
+            Get<TextBlock>("UpdateStatus").Text = Localization.Text("После установки Karina перезапустится.");
             Get<Border>("UpdateNotice").Visibility = Visibility.Visible;
         }
 
@@ -465,22 +570,22 @@ namespace Morror
             var later = Get<Button>("LaterUpdate");
             var status = Get<TextBlock>("UpdateStatus");
             download.IsEnabled = later.IsEnabled = false;
-            status.Text = "Подключение к GitHub…";
+            status.Text = Localization.Text("Подключение к GitHub…");
             string folder = null;
             try
             {
                 var progress = new Progress<int>(percent =>
                 {
-                    status.Text = percent == 100 ? "Проверка установщика…" : "Скачивание… " + percent + "%";
+                    status.Text = percent == 100 ? Localization.Text("Проверка установщика…") : Localization.Text("Скачивание… ") + percent + "%";
                 });
                 folder = await availableUpdate.DownloadAsync(progress, updateLifetime.Token);
-                status.Text = "Установщик проверен.";
-                if (window.OwnedWindows.Cast<Window>().Any(owned => owned.IsVisible) || FeatureActive || starting || networkBusy)
-                    status.Text = "Обновление начнётся после завершения текущей операции.";
-                while (!closing && (window.OwnedWindows.Cast<Window>().Any(owned => owned.IsVisible) || FeatureActive || starting || networkBusy))
+                status.Text = Localization.Text("Установщик проверен.");
+                if (Running || window.OwnedWindows.Cast<Window>().Any(owned => owned.IsVisible) || FeatureActive || starting || networkBusy)
+                    status.Text = Localization.Text("Обновление начнётся после завершения текущей операции.");
+                while (!closing && (Running || window.OwnedWindows.Cast<Window>().Any(owned => owned.IsVisible) || FeatureActive || starting || networkBusy))
                     await Task.Delay(300, updateLifetime.Token);
                 if (closing) return;
-                status.Text = "Установка обновления. Karina откроется снова.";
+                status.Text = Localization.Text("Установка обновления. Karina откроется снова.");
                 window.IsEnabled = false;
                 try
                 {
@@ -499,8 +604,8 @@ namespace Morror
             {
                 if (!closing)
                 {
-                    status.Text = "Не удалось скачать или запустить обновление. Повторите попытку.";
-                    AddLog("Обновление Karina: " + error.Message);
+                    status.Text = Localization.Text("Не удалось скачать или запустить обновление. Повторите попытку.");
+                    AddLog(Localization.Text("Обновление Karina: ") + error.Message);
                 }
             }
             finally
@@ -530,7 +635,7 @@ namespace Morror
         {
             bool compact = window.ActualWidth <= 800;
             Get<ColumnDefinition>("SidebarColumn").Width = new GridLength(compact ? 66 : 166);
-            foreach (string name in new[] { "BrandLabel", "OverviewLabel", "TransferLabel", "SecondScreenLabel", "IPhoneLabel", "SettingsLabel", "LogLabel", "SidebarVersion" })
+            foreach (string name in new[] { "BrandLabel", "OverviewLabel", "TransferLabel", "RecordingsLabel", "SecondScreenLabel", "IPhoneLabel", "SettingsLabel", "LogLabel", "SidebarVersion" })
                 Get<FrameworkElement>(name).Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
             bool singleColumn = window.ActualWidth < 900;
             Get<StackPanel>("ProfilePanel").Visibility = singleColumn ? Visibility.Collapsed : Visibility.Visible;
@@ -542,19 +647,25 @@ namespace Morror
         {
             if (page != "Dashboard" && setupTask == SetupTask.SecondScreen && secondScreen != null) secondScreen.Deactivate();
             bool files = page == "Files";
+            bool history = page == "History";
+            bool recordings = page == "Recordings";
+            bool fullPage = files || history || recordings;
+            Get<Grid>("HistoryScreen").Visibility = history ? Visibility.Visible : Visibility.Collapsed;
+            Get<Button>("ShowTransferHistory").Visibility = files ? Visibility.Visible : Visibility.Collapsed;
             Get<Grid>("FilesScreen").Visibility = files ? Visibility.Visible : Visibility.Collapsed;
-            Get<ScrollViewer>("MainScroll").Visibility = files ? Visibility.Collapsed : Visibility.Visible;
+            Get<ContentControl>("RecordingsScreen").Visibility = recordings ? Visibility.Visible : Visibility.Collapsed;
+            Get<ScrollViewer>("MainScroll").Visibility = fullPage ? Visibility.Collapsed : Visibility.Visible;
             foreach (string name in new[] { "Dashboard", "Settings", "Log" })
                 Get<StackPanel>(name + "Page").Visibility = name == page ? Visibility.Visible : Visibility.Collapsed;
-            Get<TextBlock>("PageTitle").Text = files ? "Фото и файлы" : page == "Settings" ? "Настройки трансляции" : page == "Log" ? "Журнал подключения" : "Что хотите сделать?";
-            Get<Border>("StatusPill").Visibility = page == "Dashboard" && (setupTask == SetupTask.IPhone || setupTask == SetupTask.SecondScreen)
+            Get<TextBlock>("PageTitle").Text = recordings ? Localization.Text("Библиотека записей") : history ? Localization.Text("История передач") : files ? Localization.Text("Фото и файлы") : page == "Settings" ? Localization.Text("Настройки") : page == "Log" ? Localization.Text("Журнал подключения") : Localization.Text("Что хотите сделать?");
+            Get<Border>("StatusPill").Visibility = fullPage || page == "Dashboard" && (setupTask == SetupTask.IPhone || setupTask == SetupTask.SecondScreen)
                 ? Visibility.Collapsed : Visibility.Visible;
             Get<ContentControl>("IPhoneActions").Visibility = page == "Dashboard" && setupTask == SetupTask.IPhone ? Visibility.Visible : Visibility.Collapsed;
             Get<ContentControl>("SecondScreenActions").Visibility = page == "Dashboard" && setupTask == SetupTask.SecondScreen ? Visibility.Visible : Visibility.Collapsed;
-            string selectedNav = files ? "TransferButton" : page != "Dashboard" ? page + "Nav" :
+            string selectedNav = recordings ? "ShowRecordings" : files || history ? "TransferButton" : page != "Dashboard" ? page + "Nav" :
                 setupTask == SetupTask.IPhone ? "IPhoneButton" :
                 setupTask == SetupTask.SecondScreen ? "SecondScreenButton" : "OverviewNav";
-            foreach (string name in new[] { "OverviewNav", "SettingsNav", "LogNav", "IPhoneButton", "SecondScreenButton", "TransferButton" })
+            foreach (string name in new[] { "OverviewNav", "SettingsNav", "LogNav", "IPhoneButton", "SecondScreenButton", "TransferButton", "ShowRecordings" })
                 Get<Button>(name).Tag = name == selectedNav ? "Selected" : null;
             Get<ScrollViewer>("MainScroll").ScrollToTop();
         }
@@ -600,13 +711,14 @@ namespace Morror
         {
             try
             {
-                tray = new TrayController(RestoreFromTray, () => { Stop(); RestoreFromTray(); }, () => { exitRequested = true; window.Close(); }, pinned => { Get<CheckBox>("AlwaysOnTop").IsChecked = pinned; }, async () => { RestoreFromTray(); await OpenTransfer(); });
+                tray = new TrayController(RestoreFromTray, () => { StopAllMirrors(); RestoreFromTray(); }, () => { exitRequested = true; window.Close(); },
+                    pinned => { Get<CheckBox>("AlwaysOnTop").IsChecked = pinned; }, async () => { RestoreFromTray(); await OpenTransfer(); });
                 tray.SetTransferAvailable(true);
             }
             catch (Exception e)
             {
                 Get<CheckBox>("AutoTray").IsEnabled = false;
-                Notice("Не удалось создать значок трея. Окно настроек останется доступным на панели задач.");
+                Notice(Localization.Text("Не удалось создать значок трея. Окно настроек останется доступным на панели задач."));
                 AddLog(e.Message);
             }
             restoreEvent = new EventWaitHandle(false, EventResetMode.AutoReset, restoreSignalName);
@@ -620,7 +732,7 @@ namespace Morror
         void HideToTray()
         {
             if (closing || tray == null) return;
-            tray.SetRunning(Running);
+            tray.SetRunning(mirrors.Count);
             hiddenToTray = true;
             window.Hide();
             if (!trayHintShown) { trayHintShown = true; tray.ExplainHidden(); }
@@ -639,14 +751,23 @@ namespace Morror
         {
             if (closing) return;
             bool pinned = Get<CheckBox>("AlwaysOnTop").IsChecked == true;
+            ApplyPin(SelectedMirror ?? (mirrors.Count == 1 ? mirrors.Values.First() : null), pinned);
+        }
+
+        void ApplyPin(MirrorSession session, bool pinned)
+        {
             try
             {
-                if (Running && !MirrorWindow.SetPinned(mirror, pinned)) return;
-                if (tray != null) tray.SetPinned(pinned);
-                if (mirrorToolbar != null) mirrorToolbar.SetPinned(pinned);
+                if (session != null)
+                {
+                    if (!MirrorWindow.SetPinned(session.Process, pinned)) return;
+                    session.Pinned = pinned;
+                    if (session.Toolbar != null) session.Toolbar.SetPinned(pinned);
+                }
+                if (tray != null && (session == SelectedMirror || mirrors.Count <= 1)) tray.SetPinned(pinned);
             }
             catch (InvalidOperationException) { }
-            catch (System.ComponentModel.Win32Exception e) { Notice("Не удалось изменить закрепление окна. Повторите переключение."); AddLog(e.Message); }
+            catch (System.ComponentModel.Win32Exception e) { Notice(Localization.Text("Не удалось изменить закрепление окна. Повторите переключение.")); AddLog(e.Message); }
         }
 
         async Task OpenTransfer()
@@ -657,10 +778,88 @@ namespace Morror
             await Refresh();
         }
 
+        void LoadTransferHistory()
+        {
+            if (retryingHistory) return;
+            var list = Get<ListBox>("HistoryEntries");
+            try
+            {
+                var entries = transferHistory == null ? new TransferHistoryEntry[0] : transferHistory.Load();
+                list.ItemsSource = entries;
+                list.SelectedIndex = entries.Length == 0 ? -1 : 0;
+                Get<TextBlock>("HistoryStatus").Text = entries.Length == 0 ? Localization.Text("История пока пуста.") : "";
+            }
+            catch (Exception error)
+            {
+                Get<TextBlock>("HistoryStatus").Text = Localization.Text("Не удалось прочитать историю передач.");
+                AddLog(error.Message);
+            }
+        }
+
+        TransferHistoryEntry SelectedHistoryEntry { get { return Get<ListBox>("HistoryEntries").SelectedItem as TransferHistoryEntry; } }
+
+        void UpdateHistoryActions()
+        {
+            var entry = SelectedHistoryEntry;
+            Get<TextBlock>("HistoryLocation").Text = entry == null ? "" : entry.Location;
+            Get<Button>("HistoryOpenFolder").IsEnabled = entry != null && !entry.ToPhone && entry.State == "completed";
+            Get<Button>("HistoryRetry").IsEnabled = !retryingHistory && entry != null && entry.CanRetry;
+        }
+
+        void OpenHistoryFolder()
+        {
+            var entry = SelectedHistoryEntry;
+            if (entry == null || entry.ToPhone || entry.State != "completed") return;
+            try
+            {
+                string folder = Path.GetDirectoryName(entry.LocalPath);
+                if (!Directory.Exists(folder)) throw new IOException(Localization.Text("Папка больше недоступна."));
+                using (Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true })) { }
+            }
+            catch (Exception error) { Get<TextBlock>("HistoryStatus").Text = error.Message; }
+        }
+
+        async Task RetryHistoryTransfer()
+        {
+            var entry = SelectedHistoryEntry;
+            if (closing || retryingHistory || entry == null || !entry.CanRetry) return;
+            retryingHistory = true;
+            UpdateHistoryActions();
+            var status = Get<TextBlock>("HistoryStatus");
+            status.Text = Localization.Text("Повторяем передачу…");
+            string message;
+            try
+            {
+                var token = profileLifetime.Token;
+                var devices = await Commands.ListDevices(Adb, token);
+                FileTransfer transfer = null;
+                foreach (var device in devices.Where(item => item.Ready && item.Model == entry.DeviceName)
+                    .OrderByDescending(item => item.Serial == entry.DeviceId))
+                {
+                    if (entry.DeviceIdentity == null && device.Serial != entry.DeviceId) continue;
+                    var candidate = new FileTransfer(Adb, device, transferHistory);
+                    if (entry.DeviceIdentity != null && await candidate.FolderKey(token) != entry.DeviceIdentity) continue;
+                    transfer = candidate;
+                    break;
+                }
+                if (transfer == null)
+                    throw new IOException(Localization.Text("Подключите исходное устройство, чтобы повторить передачу."));
+                await transfer.Retry(entry, token);
+                message = Localization.Text("Передача завершена.");
+            }
+            catch (OperationCanceledException) { message = Localization.Text("Передача отменена."); }
+            catch (Exception error) { message = error.Message; }
+            finally { retryingHistory = false; }
+            if (closing) return;
+            LoadTransferHistory();
+            UpdateHistoryActions();
+            status.Text = message;
+        }
+
         void UpdateFilesPage()
         {
             if (closing || refreshing || Get<Grid>("FilesScreen").Visibility != Visibility.Visible) return;
-            var device = Running ? activeDevice : Get<ComboBox>("Devices").SelectedItem as Device;
+            var device = Get<ComboBox>("Devices").SelectedItem as Device;
             var host = Get<ContentControl>("FilesHost");
             bool ready = device != null && device.Ready;
             bool transferring = transferPage != null && transferPage.IsTransferring;
@@ -668,7 +867,7 @@ namespace Morror
             {
                 if (transferPage != null) transferPage.Close();
                 transferDevice = device;
-                transferPage = new TransferPage(window, new FileTransfer(Adb, device.Serial), device.Label);
+                transferPage = new TransferPage(window, new FileTransfer(Adb, device, transferHistory), device.Label);
                 host.Content = transferPage.Content;
             }
             bool showFiles = ready || transferring;
@@ -686,7 +885,7 @@ namespace Morror
             selector.ItemsSource = devices;
             selector.SelectedItem = devices.Count == 1 ? devices[0] : devices.FirstOrDefault(device => device.SameConnection(selected));
             selector.Visibility = devices.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-            Get<TextBlock>("AndroidShareDevice").Text = devices.Count == 1 ? devices[0].Label : "Выберите устройство.";
+            Get<TextBlock>("AndroidShareDevice").Text = devices.Count == 1 ? devices[0].Label : Localization.Text("Выберите устройство.");
             Get<TextBlock>("AndroidShareStatus").Visibility = Visibility.Collapsed;
             Get<Border>("AndroidShareSetup").Visibility = devices.Count != 0 ? Visibility.Visible : Visibility.Collapsed;
             UpdateAndroidShareButton();
@@ -704,7 +903,7 @@ namespace Morror
             var device = selector.SelectedItem as Device;
             if (closing || enablingAndroidShare || receiver == null || device == null) return;
             var status = Get<TextBlock>("AndroidShareStatus");
-            status.Text = "Проверяем компонент на Android…";
+            status.Text = Localization.Text("Проверяем компонент на Android…");
             status.Visibility = Visibility.Visible;
             enablingAndroidShare = true;
             selector.IsEnabled = false;
@@ -712,12 +911,12 @@ namespace Morror
             try
             {
                 await AndroidMonitorClient.EnsureInstalled(Adb, device.Serial, Path.Combine(runtime, "Karina.apk"), () =>
-                    status.Text = "Устанавливаем Karina. Если Android запросит подтверждение, примите его на телефоне.");
+                    status.Text = Localization.Text("Устанавливаем Karina. Если Android запросит подтверждение, примите его на телефоне."));
             }
             catch (Exception error)
             {
                 status.Text = error.Message;
-                AddLog("Настройка отправки с Android: " + error.Message);
+                AddLog(Localization.Text("Настройка отправки с Android: ") + error.Message);
                 return;
             }
             finally
@@ -730,16 +929,17 @@ namespace Morror
             receiver.SetupCompleted(device.Serial);
             var remaining = ((List<Device>)selector.ItemsSource).Where(other => !other.SameConnection(device)).ToList();
             RenderAndroidShareSetup(remaining);
-            Notice("Готово. На «" + device.Model + "» выберите файл и нажмите «Поделиться → Karina».");
+            Notice(Localization.Text("Готово. На «") + device.Model + Localization.Text("» выберите файл и нажмите «Поделиться → Karina»."));
         }
 
         void AndroidFilesReceived(List<string> paths)
         {
+            if (Get<Grid>("HistoryScreen").Visibility == Visibility.Visible) LoadTransferHistory();
             string folder = Path.GetDirectoryName(paths[0]);
-            string message = paths.Count == 1 ? "Сохранено: " + Path.GetFileName(paths[0]) : "Сохранено файлов: " + paths.Count;
-            AddLog("Получено из Android. " + message + " · " + folder);
+            string message = paths.Count == 1 ? Localization.Text("Сохранено: ") + Path.GetFileName(paths[0]) : Localization.Text("Сохранено файлов: ") + paths.Count;
+            AddLog(Localization.Text("Получено из Android. ") + message + " · " + folder);
             if (tray == null) { Notice(message + " · " + folder); return; }
-            tray.ReceivedFilesNotice(message + "\nНажмите, чтобы открыть папку.", () =>
+            tray.ReceivedFilesNotice(message + Localization.Text("\nНажмите, чтобы открыть папку."), () =>
             {
                 try { Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true }); }
                 catch (Exception error) { RestoreFromTray(); Notice(error.Message); }
@@ -755,8 +955,8 @@ namespace Morror
             Get<Button>("UsbButton").Tag = wifi ? null : "Selected";
             Get<Button>("WifiButton").Tag = wifi ? "Selected" : null;
             Get<TextBlock>("ConnectionHint").Text = wifi
-                ? "Подключите телефон и ПК к одной сети. На Android 11+ включите беспроводную отладку и выберите QR-код или код сопряжения."
-                : "Включите USB-отладку и подключите телефон кабелем с передачей данных.";
+                ? Localization.Text("Подключите телефон и ПК к одной сети. На Android 11+ включите беспроводную отладку и выберите QR-код или код сопряжения.")
+                : Localization.Text("Включите USB-отладку и подключите телефон кабелем с передачей данных.");
             UpdateDeviceSelection();
             UpdateButtons();
         }
@@ -770,45 +970,50 @@ namespace Morror
             Get<TextBlock>("ConnectionHint").Visibility = device == null ? Visibility.Visible : Visibility.Collapsed;
             Get<TextBlock>("DeviceHint").Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
             Get<TextBlock>("DeviceHint").Text = device == null
-                ? (wifi ? "Выберите способ подключения по Wi-Fi." : "Ожидаем телефон по USB.")
-                : device.State == "unauthorized" ? "Разблокируйте телефон и подтвердите «Разрешить отладку»."
-                : !device.Ready ? "Устройство недоступно. Переподключите его и проверьте разрешение отладки."
-                : "Готов к трансляции";
+                ? (wifi ? Localization.Text("Выберите способ подключения по Wi-Fi.") : Localization.Text("Ожидаем телефон по USB."))
+                : device.State == "unauthorized" ? Localization.Text("Разблокируйте телефон и подтвердите «Разрешить отладку».")
+                : !device.Ready ? Localization.Text("Устройство недоступно. Переподключите его и проверьте разрешение отладки.")
+                : Localization.Text("Готов к трансляции");
             selector.ToolTip = device == null ? null : device.Serial;
-            if (!Running && !starting) Badge(ready ? "●  Устройство готово" : "●  Ожидание", ready);
+            if (!Running && !starting) Badge(ready ? Localization.Text("●  Устройство готово") : Localization.Text("●  Ожидание"), ready);
+            RenderStreamFps();
         }
 
         int SelectedFrameRate()
         {
             var item = Get<ComboBox>("FrameRate").SelectedItem as ComboBoxItem;
-            if (item == null) throw new InvalidOperationException("Выберите частоту кадров.");
+            if (item == null) throw new InvalidOperationException(Localization.Text("Выберите частоту кадров."));
             return Convert.ToInt32(item.Tag, System.Globalization.CultureInfo.InvariantCulture);
         }
 
         void UpdateFrameRateSummary()
         {
             int fps = SelectedFrameRate();
-            Get<TextBlock>("ProfileFps").Text = fps == 0 ? "Без лимита" : fps + " FPS";
-            Get<TextBlock>("FpsHint").Text = fps == 0 ? "Реальная частота зависит от контента и захвата телефона." : "До " + fps + " FPS, если экран и захват телефона поддерживают эту частоту.";
+            Get<TextBlock>("ProfileFps").Text = fps == 0 ? Localization.Text("Без лимита") : fps + " FPS";
+            Get<TextBlock>("FpsHint").Text = fps == 0 ? Localization.Text("Реальная частота зависит от контента и захвата телефона.") : Localization.Text("До ") + fps + Localization.Text(" FPS, если экран и захват телефона поддерживают эту частоту.");
         }
 
         void RenderStreamFps()
         {
-            Get<Grid>("ProfileActualRow").Visibility = Running ? Visibility.Visible : Visibility.Collapsed;
-            string measured = actualFps.HasValue ? actualFps.Value + " FPS" : "—";
+            var session = SelectedMirror;
+            Get<Grid>("ProfileActualRow").Visibility = session != null ? Visibility.Visible : Visibility.Collapsed;
+            string measured = session != null && session.ActualFps.HasValue ? session.ActualFps.Value + " FPS" : "—";
             Get<TextBlock>("ProfileActualFps").Text = measured;
-            if (mirrorToolbar != null) mirrorToolbar.SetFps(actualFps);
-            if (!Running) return;
-            var limit = Get<TextBlock>("ProfileFps").Text;
-            Get<TextBlock>("SessionHint").Text = activeDevice.Model + " · " + (SelectedFrameRate() == 0 ? limit : "Лимит " + limit)
-                + " · Фактически " + measured + " · Alt+F — полный экран · Alt+K — языки клавиатуры";
+            if (session == null)
+            {
+                if (Running) Get<TextBlock>("SessionHint").Text = Localization.Text("Выберите другой телефон, чтобы запустить ещё одну трансляцию.");
+                return;
+            }
+            var limit = session.FpsLimit == 0 ? Localization.Text("Без лимита") : session.FpsLimit + " FPS";
+            Get<TextBlock>("SessionHint").Text = session.Device.Model + " · " + (session.FpsLimit == 0 ? limit : Localization.Text("Лимит ") + limit)
+                + Localization.Text(" · Фактически ") + measured + Localization.Text(" · Alt+F — полный экран · Alt+K — языки клавиатуры");
         }
 
         void RenderDeviceProfile(Device device, DeviceCapabilities info)
         {
             bool ready = device != null && device.Ready;
-            Get<TextBlock>("DeviceModel").Text = ready ? (info != null && !string.IsNullOrEmpty(info.Model) ? info.Model : device.Model) : "Телефон не выбран";
-            Get<TextBlock>("DeviceDetails").Text = ready ? (info != null && !string.IsNullOrEmpty(info.Manufacturer) ? info.Manufacturer + " · " : "") + (device.Wireless ? "Wi-Fi" : "USB") : "Подключите совместимое Android-устройство";
+            Get<TextBlock>("DeviceModel").Text = ready ? (info != null && !string.IsNullOrEmpty(info.Model) ? info.Model : device.Model) : Localization.Text("Телефон не выбран");
+            Get<TextBlock>("DeviceDetails").Text = ready ? (info != null && !string.IsNullOrEmpty(info.Manufacturer) ? info.Manufacturer + " · " : "") + (device.Wireless ? "Wi-Fi" : "USB") : Localization.Text("Подключите совместимое Android-устройство");
             Get<TextBlock>("DeviceResolution").Text = ready && info != null ? info.ResolutionLabel : "—";
             Get<TextBlock>("DeviceRefresh").Text = ready && info != null ? info.RefreshLabel : "—";
             Get<TextBlock>("DeviceAndroid").Text = ready && info != null && !string.IsNullOrEmpty(info.AndroidVersion) ? "Android " + info.AndroidVersion : "—";
@@ -850,7 +1055,7 @@ namespace Morror
             {
                 usbMigrationDevice = null;
                 Get<ComboBox>("Devices").ItemsSource = null;
-                Get<TextBlock>("DeviceHint").Text = "Не удалось получить список устройств. Нажмите «Обновить».";
+                Get<TextBlock>("DeviceHint").Text = Localization.Text("Не удалось получить список устройств. Нажмите «Обновить».");
                 AddLog(e.Message);
             }
             finally { refreshing = false; Get<Button>("RefreshButton").IsEnabled = true; UpdateButtons(); }
@@ -876,22 +1081,22 @@ namespace Morror
 
         async Task Network(bool pairing)
         {
-            if (networkBusy || Running) return;
+            if (networkBusy || starting) return;
             try
             {
                 string address = Get<TextBox>(pairing ? "PairAddress" : "ConnectAddress").Text;
-                if (string.IsNullOrWhiteSpace(address)) throw new ArgumentException(pairing ? "На телефоне откройте «Беспроводная отладка → Подключить устройство с помощью кода сопряжения». Введите IP:порт из открывшегося окна." : "Введите IP:порт с главной страницы «Беспроводная отладка» на телефоне. Код для этого шага не нужен.");
+                if (string.IsNullOrWhiteSpace(address)) throw new ArgumentException(pairing ? Localization.Text("На телефоне откройте «Беспроводная отладка → Подключить устройство с помощью кода сопряжения». Введите IP:порт из открывшегося окна.") : Localization.Text("Введите IP:порт с главной страницы «Беспроводная отладка» на телефоне. Код для этого шага не нужен."));
                 string endpoint = Protocol.Endpoint(address);
-                if (pairing && string.IsNullOrWhiteSpace(Get<PasswordBox>("PairCode").Password)) throw new ArgumentException("Шестизначный код появится на телефоне: «Беспроводная отладка → Подключить устройство с помощью кода сопряжения». Оставьте это окно открытым и введите код в Karina.");
+                if (pairing && string.IsNullOrWhiteSpace(Get<PasswordBox>("PairCode").Password)) throw new ArgumentException(Localization.Text("Шестизначный код появится на телефоне: «Беспроводная отладка → Подключить устройство с помощью кода сопряжения». Оставьте это окно открытым и введите код в Karina."));
                 string code = pairing ? Protocol.PairingCode(Get<PasswordBox>("PairCode").Password) : null;
-                networkBusy = true; UpdateButtons(); Notice(pairing ? "Ожидаем сопряжение с телефоном…" : "Подключаемся к телефону по Wi-Fi…");
+                networkBusy = true; UpdateButtons(); Notice(pairing ? Localization.Text("Ожидаем сопряжение с телефоном…") : Localization.Text("Подключаемся к телефону по Wi-Fi…"));
                 var result = pairing ? await Commands.Run(Adb, 25000, "pair", endpoint, code) : await Commands.Run(Adb, 20000, "connect", endpoint);
                 if (closing) return;
                 AddLog(result.Combined);
                 bool success = result.ExitCode == 0 && (pairing ? result.Combined.IndexOf("Successfully paired", StringComparison.OrdinalIgnoreCase) >= 0 : result.Combined.IndexOf("connected to", StringComparison.OrdinalIgnoreCase) >= 0);
                 if (success && pairing)
                 {
-                    Notice("Сопряжение выполнено. Ищем порт подключения…");
+                    Notice(Localization.Text("Сопряжение выполнено. Ищем порт подключения…"));
                     PairingResult connection = null;
                     try
                     {
@@ -903,14 +1108,14 @@ namespace Morror
                     catch (OperationCanceledException) { if (closing) return; }
                     if (connection != null && connection.Connected) Get<TextBox>("ConnectAddress").Text = connection.Address;
                     else Get<Expander>("ManualWifi").IsExpanded = true;
-                    Notice(connection != null && connection.Connected ? "Телефон подключён. Можно начать трансляцию." : "Сопряжение сохранено. Введите IP:порт с главной страницы беспроводной отладки — порт отличается от окна с кодом.");
+                    Notice(connection != null && connection.Connected ? Localization.Text("Телефон подключён. Можно начать трансляцию.") : Localization.Text("Сопряжение сохранено. Введите IP:порт с главной страницы беспроводной отладки — порт отличается от окна с кодом."));
                 }
                 else if (success)
                 {
                     var state = await Commands.Run(Adb, 8000, "-s", endpoint, "get-state");
-                    Notice(state.ExitCode == 0 && state.Output.Trim() == "device" ? "Телефон подключён. Можно начать трансляцию." : "Телефон ещё не готов. Разблокируйте его и проверьте разрешение отладки.");
+                    Notice(state.ExitCode == 0 && state.Output.Trim() == "device" ? Localization.Text("Телефон подключён. Можно начать трансляцию.") : Localization.Text("Телефон ещё не готов. Разблокируйте его и проверьте разрешение отладки."));
                 }
-                else Notice("Не удалось подключиться. Проверьте общую сеть, IP и порт. Обычной USB-отладки для беспроводного сопряжения недостаточно.");
+                else Notice(Localization.Text("Не удалось подключиться. Проверьте общую сеть, IP и порт. Обычной USB-отладки для беспроводного сопряжения недостаточно."));
             }
             catch (Exception e) { Notice(e.Message); }
             finally { Get<PasswordBox>("PairCode").Clear(); networkBusy = false; UpdateButtons(); }
@@ -919,7 +1124,7 @@ namespace Morror
 
         async Task ConnectWithQr()
         {
-            if (networkBusy || Running || starting || closing) return;
+            if (networkBusy || starting || closing) return;
             networkBusy = true; UpdateButtons();
             try
             {
@@ -929,16 +1134,16 @@ namespace Morror
                 if (paired.Connected)
                 {
                     Get<TextBox>("ConnectAddress").Text = paired.Address;
-                    Notice("Телефон подключён по QR-коду. Выберите его в списке и начните трансляцию.");
-                    AddLog("Сопряжение и подключение по QR-коду выполнены.");
+                    Notice(Localization.Text("Телефон подключён по QR-коду. Выберите его в списке и начните трансляцию."));
+                    AddLog(Localization.Text("Сопряжение и подключение по QR-коду выполнены."));
                 }
                 else
                 {
                     Get<Expander>("ManualWifi").IsExpanded = true;
-                    Notice("Сопряжение по QR-коду выполнено. Введите IP:порт с главной страницы беспроводной отладки в поле подключения. Повторный код не нужен.");
+                    Notice(Localization.Text("Сопряжение по QR-коду выполнено. Введите IP:порт с главной страницы беспроводной отладки в поле подключения. Повторный код не нужен."));
                 }
             }
-            catch (Exception e) { Notice("Не удалось открыть подключение по QR-коду. Используйте ручное сопряжение."); AddLog(e.GetType().Name); }
+            catch (Exception e) { Notice(Localization.Text("Не удалось открыть подключение по QR-коду. Используйте ручное сопряжение.")); AddLog(e.GetType().Name); }
             finally { networkBusy = false; UpdateButtons(); }
             await Refresh();
         }
@@ -947,17 +1152,17 @@ namespace Morror
         {
             if (networkBusy || Running || starting || closing) return;
             var device = usbMigrationDevice;
-            if (device == null) { Notice("На вкладке USB выберите нужный телефон, разрешите отладку и вернитесь на вкладку Wi-Fi."); return; }
+            if (device == null) { Notice(Localization.Text("На вкладке USB выберите нужный телефон, разрешите отладку и вернитесь на вкладку Wi-Fi.")); return; }
             string connectedSerial = null;
             networkBusy = true; UpdateButtons();
             try
             {
-                Notice("Определяем Wi-Fi-адрес телефона…");
+                Notice(Localization.Text("Определяем Wi-Fi-адрес телефона…"));
                 var address = await Commands.Run(Adb, 8000, "-s", device.Serial, "shell", "ip -o -4 addr show");
-                if (address.ExitCode != 0) throw new InvalidOperationException("Не удалось прочитать адрес Wi-Fi. Используйте QR-код или код сопряжения.");
+                if (address.ExitCode != 0) throw new InvalidOperationException(Localization.Text("Не удалось прочитать адрес Wi-Fi. Используйте QR-код или код сопряжения."));
                 string endpoint = WirelessPairing.WifiAddress(address.Output);
                 var enabled = await Commands.Run(Adb, 10000, "-s", device.Serial, "tcpip", "5555");
-                if (enabled.ExitCode != 0) throw new InvalidOperationException("Телефон не разрешил ADB по Wi-Fi. Используйте беспроводную отладку в настройках Android.");
+                if (enabled.ExitCode != 0) throw new InvalidOperationException(Localization.Text("Телефон не разрешил ADB по Wi-Fi. Используйте беспроводную отладку в настройках Android."));
                 bool connected = false;
                 for (int i = 0; i < 5 && !connected; i++)
                 {
@@ -965,12 +1170,12 @@ namespace Morror
                     try { connected = await new WirelessPairing(Adb).Connect(endpoint, profileLifetime.Token); }
                     catch (TimeoutException) { }
                 }
-                if (!connected) throw new InvalidOperationException("Телефон включил порт 5555, но не отвечает. Проверьте общую сеть и изоляцию Wi-Fi. USB пока оставьте подключённым.");
+                if (!connected) throw new InvalidOperationException(Localization.Text("Телефон включил порт 5555, но не отвечает. Проверьте общую сеть и изоляцию Wi-Fi. USB пока оставьте подключённым."));
                 connectedSerial = endpoint;
                 Get<TextBox>("ConnectAddress").Text = endpoint;
                 Get<ComboBox>("Devices").SelectedItem = null;
                 SetMode(true);
-                Notice("Wi-Fi подключён. USB можно отключить. ADB на порту 5555 включён до перезагрузки телефона; используйте доверенную сеть.");
+                Notice(Localization.Text("Wi-Fi подключён. USB можно отключить. ADB на порту 5555 включён до перезагрузки телефона; используйте доверенную сеть."));
             }
             catch (OperationCanceledException) { }
             catch (Exception error) { Notice(error.Message); }
@@ -981,27 +1186,55 @@ namespace Morror
         Task Start() { return StartMirror(false); }
         Task Resume() { return StartMirror(true); }
 
-        void AttachMirrorToolbar(IntPtr handle, Device device)
+        void ShowRecordings()
         {
-            var pin = Get<CheckBox>("AlwaysOnTop");
+            if (closing) return;
+            if (recordingLibrary == null)
+                recordingLibrary = new RecordingLibrary(Path.Combine(runtime, "ffmpeg.exe"), MirrorRecording.Folder);
+            Get<ContentControl>("RecordingsScreen").Content = recordingLibrary.Content;
+            ShowPage("Recordings");
+            if (!window.IsVisible || window.WindowState == WindowState.Minimized) RestoreFromTray();
+            else window.Activate();
+        }
+
+        void AttachMirrorToolbar(IntPtr handle, MirrorSession session)
+        {
             try
             {
-                mirrorToolbar = new MirrorToolbar(window, handle, pinned => pin.IsChecked = pinned,
-                    Stop, token => CaptureMirrorScreen(device, token), AddLog);
-                mirrorToolbar.SetPinned(pin.IsChecked == true);
+                session.Toolbar = new MirrorToolbar(window, handle, pinned =>
+                {
+                    if (session == SelectedMirror) Get<CheckBox>("AlwaysOnTop").IsChecked = pinned;
+                    ApplyPin(session, pinned);
+                }, () => StopMirror(session), token => CaptureMirrorScreen(session.Device, token),
+                    token => EditMirrorScreenshot(session, token), ShowRecordings, AddLog, session.Recording);
+                ApplyPin(session, session.Pinned);
+                session.Toolbar.SetFps(session.ActualFps);
             }
             catch (Exception error)
             {
-                CloseMirrorToolbar();
-                AddLog("Не удалось открыть панель трансляции. " + error.Message);
+                AddLog(Localization.Text("Не удалось открыть панель трансляции. ") + error.Message);
+                if (session.Toolbar != null) { session.Toolbar.Dispose(); session.Toolbar = null; }
             }
         }
 
-        void CloseMirrorToolbar()
+        async Task<string> EditMirrorScreenshot(MirrorSession session, CancellationToken token)
         {
-            if (mirrorToolbar == null) return;
-            mirrorToolbar.Dispose();
-            mirrorToolbar = null;
+            var transfer = new FileTransfer(Adb, session.Device.Serial);
+            string path = await transfer.Screenshot(Path.GetTempPath(), token);
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                if (session.Recording != null && session.Recording.PrivacyActive) return "";
+                using (var file = File.OpenRead(path))
+                {
+                    var image = System.Windows.Media.Imaging.BitmapDecoder.Create(file,
+                        System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat,
+                        System.Windows.Media.Imaging.BitmapCacheOption.OnLoad).Frames[0];
+                    new ScreenshotEditor(window, image, session.Process.MainWindowHandle).Show();
+                }
+                return "";
+            }
+            finally { try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
         }
 
         async Task<string> CaptureMirrorScreen(Device device, CancellationToken token)
@@ -1011,23 +1244,25 @@ namespace Morror
             try
             {
                 await ClipboardTransfer.CopyFile(path, token);
-                return "Снимок сохранён и скопирован в буфер.";
+                return Localization.Text("Снимок сохранён и скопирован в буфер.");
             }
             catch (IOException error)
             {
                 AddLog(error.Message);
-                return "Снимок сохранён. Буфер Windows занят.";
+                return Localization.Text("Снимок сохранён. Буфер Windows занят.");
             }
         }
 
         async Task StartMirror(bool resume)
         {
-            if (closing || Running || starting || networkBusy || refreshing) return;
-            var device = resume ? interruptedDevice : Get<ComboBox>("Devices").SelectedItem as Device;
-            if (device == null || !device.Ready || !resume && device.Wireless != wifi) return;
+            if (closing || starting || networkBusy || refreshing) return;
+            var interrupted = resume ? InterruptedMirror : null;
+            var device = resume ? (interrupted == null ? null : interrupted.Device) : Get<ComboBox>("Devices").SelectedItem as Device;
+            if (device == null || !device.Ready || mirrors.ContainsKey(device.Serial) || !resume && device.Wireless != wifi) return;
             SelectSetup(SetupTask.Android);
-            starting = true; stopRequested = false; streamStarted = false; UpdateButtons(); Badge("●  Запуск…");
-            Process launched = null;
+            starting = true; UpdateButtons(); Badge(Localization.Text("●  Запуск…"));
+            MirrorSession session = null;
+            bool launched = false;
             try
             {
                 if (resume)
@@ -1037,158 +1272,273 @@ namespace Morror
                     var available = devices.FirstOrDefault(d => d.Ready && d.SameConnection(device));
                     if (available == null)
                     {
-                        Badge("●  Ожидание");
-                        Notice("Подключите " + device.Model + " снова по " + (device.Wireless ? "Wi-Fi" : "USB") + " и нажмите «Возобновить».");
+                        Badge(Localization.Text("●  Ожидание"));
+                        Notice(Localization.Text("Подключите ") + device.Model + Localization.Text(" снова по ") + (device.Wireless ? "Wi-Fi" : "USB") + Localization.Text(" и нажмите «Возобновить»."));
                         return;
                     }
                     device = available;
                     SetMode(device.Wireless);
                     SelectDevices(devices, device.Serial);
-                    ApplyStreamSettings(interruptedSettings);
+                    ApplyStreamSettings(interrupted.Settings);
                     SaveStreamSettings();
                     Get<TextBlock>("Notice").Visibility = Visibility.Collapsed;
+                }
+                string identity = await new FileTransfer(Adb, device.Serial).FolderKey(profileLifetime.Token);
+                if (mirrors.Values.Any(current => current.Identity == identity))
+                {
+                    Notice(Localization.Text("Этот телефон уже транслируется через другое подключение."));
+                    return;
                 }
                 bool audio = Get<CheckBox>("Audio").IsChecked == true;
                 if (audio)
                 {
                     var sdk = await Commands.Run(Adb, 8000, "-s", device.Serial, "shell", "getprop", "ro.build.version.sdk");
                     int level;
-                    if (sdk.ExitCode != 0 || !int.TryParse(sdk.Output.Trim(), out level)) throw new Exception("Не удалось определить версию Android. Проверьте разрешение отладки и повторите подключение.");
-                    if (level < 30) { audio = false; Notice("На этом телефоне Android ниже 11: будет передаваться экран без звука."); }
-                    else if (level == 30) Notice("Android 11: оставьте телефон разблокированным при запуске, чтобы включилась передача звука.");
+                    if (sdk.ExitCode != 0 || !int.TryParse(sdk.Output.Trim(), out level)) throw new Exception(Localization.Text("Не удалось определить версию Android. Проверьте разрешение отладки и повторите подключение."));
+                    if (level < 30) { audio = false; Notice(Localization.Text("На этом телефоне Android ниже 11: будет передаваться экран без звука.")); }
+                    else if (level == 30) Notice(Localization.Text("Android 11: оставьте телефон разблокированным при запуске, чтобы включилась передача звука."));
                 }
                 if (closing) return;
                 int fps = SelectedFrameRate();
                 int quality = Get<ComboBox>("Quality").SelectedIndex;
                 var args = Protocol.MirrorArguments(device.Serial, quality, fps, audio, Get<CheckBox>("Control").IsChecked == true, Get<CheckBox>("AlwaysOnTop").IsChecked == true, Get<CheckBox>("ClipboardSync").IsChecked == true, Get<ComboBox>("KeyboardMode").SelectedIndex == 0, Get<CheckBox>("ScreenOff").IsChecked == true, device.Wireless);
-                launched = new Process { StartInfo = Commands.StartInfo(Path.Combine(runtime, "scrcpy.exe"), args), EnableRaisingEvents = true };
-                launched.StartInfo.EnvironmentVariables["ADB"] = Adb;
-                launched.StartInfo.EnvironmentVariables["SCRCPY_ICON_DIR"] = runtime;
-                launched.OutputDataReceived += OnOutput; launched.ErrorDataReceived += OnOutput;
-                var owned = launched;
-                launched.Exited += (s, e) => { if (!closing && !window.Dispatcher.HasShutdownStarted) window.Dispatcher.BeginInvoke(new Action(() => Ended(owned))); };
-                AddLog("Запуск трансляции: " + device.Label + (fps == 0 ? ", FPS устройства без ограничения Karina." : ", до " + fps + " FPS."));
-                launched.Start(); mirror = launched; activeDevice = device;
-                actualFps = null;
-                launched.BeginOutputReadLine(); launched.BeginErrorReadLine();
+                for (int i = 0; i < args.Length; i++)
+                    if (args[i].StartsWith("--window-title=", StringComparison.Ordinal))
+                        args[i] = "--window-title=Karina — " + device.Model + " · " + device.Serial;
+                var process = new Process { StartInfo = Commands.StartInfo(Path.Combine(runtime, "scrcpy.exe"), args), EnableRaisingEvents = true };
+                session = new MirrorSession(device, identity, process, CaptureStreamSettings(), fps);
+                process.StartInfo.EnvironmentVariables["ADB"] = Adb;
+                process.StartInfo.EnvironmentVariables["SCRCPY_ICON_DIR"] = runtime;
+                if (Running)
+                {
+                    var area = SystemParameters.WorkArea;
+                    int offset = 45 + mirrors.Count % 6 * 35;
+                    process.StartInfo.Arguments += string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        " --window-x={0} --window-y={1}", (int)area.Left + offset, (int)area.Top + offset);
+                }
+                try
+                {
+                    session.Recording = new MirrorRecording(process.StartInfo);
+                    process.StartInfo.Arguments += " --video-codec-options=i-frame-interval:int=2";
+                }
+                catch (Exception error) { AddLog(error.Message); }
+                var owned = session;
+                process.OutputDataReceived += (s, e) => OnOutput(owned, e);
+                process.ErrorDataReceived += (s, e) => OnOutput(owned, e);
+                process.Exited += (s, e) =>
+                {
+                    if (!closing && !window.Dispatcher.HasShutdownStarted)
+                        window.Dispatcher.BeginInvoke(new Action(() => Ended(owned)));
+                };
+                AddLog(Localization.Text("Запуск трансляции: ") + device.Label + (fps == 0 ? Localization.Text(", FPS устройства без ограничения Karina.") : Localization.Text(", до ") + fps + " FPS."));
+                process.Start();
+                launched = true;
+                mirrors.Add(device.Serial, session);
+                UpdateActiveMirrors(session);
+                process.BeginOutputReadLine(); process.BeginErrorReadLine();
                 UpdateButtons();
                 for (int i = 0; i < 60; i++)
                 {
-                    if (closing || mirror != launched || launched.HasExited) return;
-                    launched.Refresh();
-                    IntPtr handle = launched.MainWindowHandle;
+                    if (closing || !Owns(session) || process.HasExited) return;
+                    process.Refresh();
+                    IntPtr handle = process.MainWindowHandle;
                     if (handle != IntPtr.Zero)
                     {
-                        ApplyPin();
-                        AttachMirrorToolbar(handle, device);
-                        streamStarted = true;
-                        interruptedDevice = null;
-                        interruptedSettings = null;
-                        Badge("●  Трансляция", true); RenderStreamFps();
+                        AttachMirrorToolbar(handle, session);
+                        session.Started = true;
+                        interruptedMirrors.RemoveAll(item => item.Identity == session.Identity);
+                        UpdateStreamBadge();
+                        RenderStreamFps();
                         if (Get<CheckBox>("AutoTray").IsChecked == true) HideToTray();
                         return;
                     }
                     await Task.Delay(250);
                 }
-                throw new TimeoutException("Окно трансляции не появилось. Проверьте телефон и журнал подключения.");
+                throw new TimeoutException(Localization.Text("Окно трансляции не появилось. Проверьте телефон и журнал подключения."));
             }
             catch (OperationCanceledException) { }
             catch (Exception e)
             {
-                AddLog(e.Message); Notice(e.Message); Stop(); Badge("●  Ошибка запуска");
-                if (launched != null && mirror != launched) launched.Dispose();
+                AddLog(e.Message); Notice(e.Message);
+                if (session != null && Owns(session)) StopMirror(session);
+                else if (session != null && !launched) session.Dispose();
+                if (!Running) Badge(Localization.Text("●  Ошибка запуска"));
             }
-            finally { starting = false; UpdateButtons(); }
+            finally
+            {
+                starting = false;
+                if (Running) UpdateStreamBadge();
+                UpdateButtons();
+            }
         }
 
-        void OnOutput(object sender, DataReceivedEventArgs e)
+        bool Owns(MirrorSession session)
+        {
+            MirrorSession owned;
+            return mirrors.TryGetValue(session.Device.Serial, out owned) && owned == session;
+        }
+
+        void OnOutput(MirrorSession session, DataReceivedEventArgs e)
         {
             if (string.IsNullOrEmpty(e.Data) || closing) return;
             window.Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (closing || sender != mirror) return;
-                AddLog(e.Data);
+                if (closing || !Owns(session)) return;
+                AddLog(mirrors.Count > 1 ? session.Device.Model + " · " + e.Data : e.Data);
+                string recordingFeedback;
+                string previousRecording = session.Recording == null ? null : session.Recording.LastPath;
+                if (session.Recording != null && session.Recording.HandleOutput(e.Data.Trim(), out recordingFeedback))
+                {
+                    if (session.Toolbar != null) session.Toolbar.SetRecordingState(recordingFeedback);
+                    if (recordingLibrary != null && previousRecording != session.Recording.LastPath) recordingLibrary.Reload();
+                    return;
+                }
                 var fps = ScrcpyFps.Match(e.Data.Trim());
                 int measured;
                 if (fps.Success && int.TryParse(fps.Groups[1].Value, out measured))
                 {
-                    actualFps = measured;
+                    session.ActualFps = measured;
+                    if (session.Toolbar != null) session.Toolbar.SetFps(session.ActualFps);
                     RenderStreamFps();
                 }
                 else if (e.Data.Trim() == "INFO: FPS counter stopped")
                 {
-                    actualFps = null;
+                    session.ActualFps = null;
+                    if (session.Toolbar != null) session.Toolbar.SetFps(null);
                     RenderStreamFps();
                 }
                 if (e.Data.IndexOf("uhid", StringComparison.OrdinalIgnoreCase) >= 0 && e.Data.IndexOf("ERROR", StringComparison.OrdinalIgnoreCase) >= 0)
-                    Notice("Телефон не поддерживает UHID. Остановите трансляцию и выберите Настройки → Клавиатура → Совместимость. Для русского текста используйте вставку из буфера.");
+                    Notice(Localization.Text("Телефон не поддерживает UHID. Остановите трансляцию и выберите Настройки → Клавиатура → Совместимость. Для русского текста используйте вставку из буфера."));
                 string pushed = Protocol.FilePushNotice(e.Data);
                 if (pushed != null)
                 {
+                    TrackMirrorPush(session.Device, e.Data);
                     Notice(pushed);
                     if (!window.IsVisible && tray != null) tray.FileTransferNotice(pushed, e.Data.Contains("Failed to push "));
                 }
                 if (e.Data.IndexOf("audio", StringComparison.OrdinalIgnoreCase) >= 0 && (e.Data.IndexOf("ERROR", StringComparison.OrdinalIgnoreCase) >= 0 || e.Data.IndexOf("disabled", StringComparison.OrdinalIgnoreCase) >= 0))
-                    Notice("Передача звука недоступна. Проверьте версию Android и сообщения в журнале; экран может продолжать работать.");
+                    Notice(Localization.Text("Передача звука недоступна. Проверьте версию Android и сообщения в журнале; экран может продолжать работать."));
             }));
         }
 
-        void Ended(Process owned)
+        void TrackMirrorPush(Device device, string line)
         {
-            if (mirror != owned) return;
-            int exitCode = owned.ExitCode;
-            var device = activeDevice;
-            CloseMirrorToolbar();
-            mirror = null; activeDevice = null; owned.Dispose();
-            if (closing) return;
-            actualFps = null;
-            RenderStreamFps();
-            Badge("●  Ожидание");
-            Get<TextBlock>("SessionHint").Text = "Трансляция завершена. Можно снова подключить телефон.";
-            if (!stopRequested && exitCode != 0)
+            if (transferHistory == null) return;
+            bool failed = line.StartsWith("ERROR: Failed to push ", StringComparison.Ordinal);
+            string separator = failed ? " to " : " successfully pushed to ";
+            string prefix = failed ? "ERROR: Failed to push " : "INFO: ";
+            int split = line.LastIndexOf(separator, StringComparison.Ordinal);
+            if (!line.StartsWith(prefix, StringComparison.Ordinal) || split <= prefix.Length) return;
+            string source = line.Substring(prefix.Length, split - prefix.Length);
+            string destination = line.Substring(split + separator.Length).TrimEnd('/');
+            if (!Path.IsPathRooted(source) || !destination.StartsWith("/sdcard/", StringComparison.Ordinal)) return;
+            transferHistory.Add(new TransferHistoryEntry
             {
-                if (streamStarted)
-                {
-                    interruptedDevice = device;
-                    interruptedSettings = CaptureStreamSettings();
-                }
-                Notice(interruptedDevice == null
-                    ? "Не удалось запустить трансляцию. Причина указана в журнале."
-                    : "Трансляция прервана. Подключите телефон снова и нажмите «Возобновить».");
-            }
-            AddLog("Трансляция завершена, код " + exitCode + "."); UpdateButtons();
-            if (hiddenToTray) RestoreFromTray();
+                OperationId = Guid.NewGuid().ToString("N"),
+                DeviceId = device.Serial,
+                DeviceName = device.Model,
+                Wireless = device.Wireless,
+                LocalPath = source,
+                RemotePath = failed ? null : destination,
+                Destination = destination,
+                ToPhone = true,
+                State = failed ? "failed" : "completed"
+            });
         }
 
-        void Stop()
+        void UpdateStreamBadge()
         {
-            stopRequested = true;
-            if (closing) CloseMirrorToolbar();
-            if (mirror == null) return;
-            try { if (!mirror.HasExited && !mirror.CloseMainWindow()) mirror.Kill(); }
+            if (mirrors.Count > 1) Badge("●  " + string.Format(Localization.Text("Трансляции: {0}"), mirrors.Count), true);
+            else Badge(Running ? Localization.Text("●  Трансляция") : Localization.Text("●  Ожидание"), Running);
+        }
+
+        void UpdateActiveMirrors(MirrorSession preferred = null)
+        {
+            var list = Get<ComboBox>("ActiveMirrors");
+            preferred = preferred ?? list.SelectedItem as MirrorSession;
+            list.ItemsSource = mirrors.Values.ToArray();
+            list.SelectedItem = preferred;
+            if (list.SelectedIndex < 0 && Running) list.SelectedIndex = 0;
+            Get<FrameworkElement>("ActiveMirrorsRow").Visibility = Running ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        void Ended(MirrorSession session)
+        {
+            if (!Owns(session)) return;
+            int exitCode = session.Process.ExitCode;
+            var capture = session.Recording;
+            string recording = capture == null ? null : capture.FindLastSaved();
+            bool unfinished = capture != null && capture.IsBusy && recording == capture.LastPath;
+            mirrors.Remove(session.Device.Serial);
+            session.Dispose();
+            if (closing) return;
+            if (recording != null && recordingLibrary != null) recordingLibrary.Reload();
+            UpdateActiveMirrors();
+            RenderStreamFps();
+            UpdateStreamBadge();
+            if (!Running) Get<TextBlock>("SessionHint").Text = Localization.Text("Трансляция завершена. Можно снова подключить телефон.");
+            if (!session.StopRequested && exitCode != 0)
+            {
+                if (session.Started)
+                {
+                    interruptedMirrors.RemoveAll(item => item.Identity == session.Identity);
+                    interruptedMirrors.Add(session);
+                }
+                Notice(!session.Started
+                    ? Localization.Text("Не удалось запустить трансляцию. Причина указана в журнале.")
+                    : Localization.Text("Трансляция прервана. Подключите телефон снова и нажмите «Возобновить»."));
+            }
+            else if (unfinished) Notice(Localization.Text("Трансляция завершилась до сохранения записи MP4."));
+            else if (recording != null) Notice(Localization.Text("Запись MP4 сохранена.") + " " + recording);
+            AddLog(Localization.Text("Трансляция завершена, код ") + exitCode + "."); UpdateButtons();
+            if (hiddenToTray && !Running) RestoreFromTray();
+        }
+
+        void StopMirror(MirrorSession session)
+        {
+            if (session == null) return;
+            session.StopRequested = true;
+            var process = session.Process;
+            try { if (!process.HasExited && !process.CloseMainWindow()) process.Kill(); }
             catch (InvalidOperationException) { }
             catch (System.ComponentModel.Win32Exception e) { if (!closing) AddLog(e.Message); }
-            if (closing) { try { if (!mirror.WaitForExit(1200)) mirror.Kill(); } catch (InvalidOperationException) { } }
+        }
+
+        void StopAllMirrors()
+        {
+            var all = mirrors.Values.ToArray();
+            foreach (var session in all) StopMirror(session);
+            if (!closing) return;
+            foreach (var session in all)
+            {
+                int timeout = session.Recording != null && session.Recording.IsBusy ? 6000 : 1200;
+                try { if (!session.Process.WaitForExit(timeout)) session.Process.Kill(); }
+                catch (InvalidOperationException) { }
+                catch (System.ComponentModel.Win32Exception error) { Trace.WriteLine(error); }
+                session.Dispose();
+            }
+            mirrors.Clear();
         }
 
         void UpdateButtons()
         {
             if (closing) return;
             var device = Get<ComboBox>("Devices").SelectedItem as Device;
-            bool idle = !Running && !starting;
-            if (tray != null) tray.SetRunning(Running);
+            bool idle = SelectedMirror == null && !starting;
+            if (tray != null) tray.SetRunning(mirrors.Count);
             UpdateFilesPage();
             Get<CheckBox>("ClipboardSync").IsEnabled = idle && !networkBusy && Get<CheckBox>("Control").IsChecked == true;
             Get<Button>("StartButton").IsEnabled = idle && !networkBusy && !refreshing && device != null && device.Ready && device.Wireless == wifi;
             var resume = Get<Button>("ResumeButton");
-            resume.Visibility = interruptedDevice != null && !Running ? Visibility.Visible : Visibility.Collapsed;
+            resume.Visibility = InterruptedMirror != null ? Visibility.Visible : Visibility.Collapsed;
             resume.IsEnabled = idle && !networkBusy && !refreshing;
-            Get<Button>("StopButton").IsEnabled = Running;
-            foreach (string name in new[] { "PairButton", "ConnectButton", "QrButton", "UsbWifiButton" }) Get<Button>(name).IsEnabled = idle && !networkBusy;
-            foreach (string name in new[] { "Devices", "Quality", "FrameRate", "StreamPreset", "KeyboardMode", "Audio", "Control", "UsbButton", "WifiButton" }) Get<Control>(name).IsEnabled = idle && !networkBusy;
+            Get<Button>("StopButton").IsEnabled = SelectedMirror != null;
+            foreach (string name in new[] { "PairButton", "ConnectButton", "QrButton", "Devices", "UsbButton", "WifiButton" }) Get<Control>(name).IsEnabled = !starting && !networkBusy;
+            Get<Button>("UsbWifiButton").IsEnabled = !Running && !starting && !networkBusy;
+            foreach (string name in SelectionSettings.Concat(new[] { "StreamPreset", "Audio", "Control" })) Get<Control>(name).IsEnabled = idle && !networkBusy;
             Get<ComboBox>("KeyboardMode").IsEnabled = idle && !networkBusy && Get<CheckBox>("Control").IsChecked == true;
             Get<CheckBox>("ScreenOff").IsEnabled = idle && !networkBusy && Get<CheckBox>("Control").IsChecked == true;
-            Get<Button>("KeyboardSettings").IsEnabled = Running && Get<CheckBox>("Control").IsChecked == true && Get<ComboBox>("KeyboardMode").SelectedIndex == 0;
+            Get<Button>("KeyboardSettings").IsEnabled = SelectedMirror != null && (bool)SelectedMirror.Settings["Control"] && (int)SelectedMirror.Settings["KeyboardMode"] == 0;
             Get<Button>("DevicePresetButton").IsEnabled = idle && !networkBusy && device != null && device.Ready;
         }
         void Notice(string value) { if (!closing) { Get<TextBlock>("Notice").Text = value; Get<TextBlock>("Notice").Visibility = Visibility.Visible; } }

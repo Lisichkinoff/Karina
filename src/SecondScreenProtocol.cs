@@ -53,7 +53,7 @@ namespace Morror
         public string DeviceName { get; set; }
         public Rectangle Bounds { get; set; }
         public bool Primary { get; set; }
-        public override string ToString() { return Name + " · " + Bounds.Width + " × " + Bounds.Height + (Primary ? " · основной" : " · дополнительный"); }
+        public override string ToString() { return Name + " · " + Bounds.Width + " × " + Bounds.Height + (Primary ? Localization.Text(" · основной") : Localization.Text(" · дополнительный")); }
         public static ScreenChoice[] Read()
         {
             return VirtualMonitorDriver.ReadScreens();
@@ -93,7 +93,7 @@ namespace Morror
         {
             Uri uri;
             if (!Uri.TryCreate(text, UriKind.Absolute, out uri) || (uri.Scheme != "https" && uri.Scheme != "http") || !string.IsNullOrEmpty(uri.UserInfo))
-                throw new ArgumentException("Введите адрес сайта с https:// или http://.");
+                throw new ArgumentException(Localization.Text("Введите адрес сайта с https:// или http://."));
             return uri;
         }
         public static Point MapToScreen(ScreenContact contact, Rectangle bounds)

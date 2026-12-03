@@ -1,0 +1,38 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+
+namespace Morror
+{
+    internal sealed class MirrorSession : IDisposable
+    {
+        internal readonly Device Device;
+        internal readonly string Identity;
+        internal readonly Process Process;
+        internal readonly Dictionary<string, object> Settings;
+        internal readonly int FpsLimit;
+        internal MirrorToolbar Toolbar;
+        internal MirrorRecording Recording;
+        internal int? ActualFps;
+        internal bool Started, StopRequested, Pinned;
+
+        public string Name { get { return Device.Label + " · " + Device.Serial; } }
+
+        internal MirrorSession(Device device, string identity, Process process, Dictionary<string, object> settings, int fpsLimit)
+        {
+            Device = device;
+            Identity = identity;
+            Process = process;
+            Settings = settings;
+            FpsLimit = fpsLimit;
+            Pinned = (bool)settings["AlwaysOnTop"];
+        }
+
+        public void Dispose()
+        {
+            if (Toolbar != null) { Toolbar.Dispose(); Toolbar = null; }
+            if (Recording != null) { Recording.Dispose(); Recording = null; }
+            Process.Dispose();
+        }
+    }
+}

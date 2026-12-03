@@ -25,11 +25,11 @@ namespace Morror
                     try { connected = true; privateNetwork |= (int)network.GetCategory() == 1; }
                     finally { Marshal.ReleaseComObject(network); }
                 }
-                if (!connected) return "Нет подключённой сети. Подключите ПК и iPhone к одному роутеру.";
-                if (!privateNetwork) return "Нет частной сети. Для домашней сети выберите в параметрах Windows профиль «Частная сеть», затем настройте сеть AirPlay.";
-                return "Частная сеть доступна. Если Karina не виден на iPhone, нажмите «Настроить сеть AirPlay».";
+                if (!connected) return Localization.Text("Нет подключённой сети. Подключите ПК и iPhone к одному роутеру.");
+                if (!privateNetwork) return Localization.Text("Нет частной сети. Для домашней сети выберите в параметрах Windows профиль «Частная сеть», затем настройте сеть AirPlay.");
+                return Localization.Text("Частная сеть доступна. Если Karina не виден на iPhone, нажмите «Настроить сеть AirPlay».");
             }
-            catch (Exception error) { Trace.WriteLine(error); return "Проверьте: сеть Windows должна быть частной, ПК и iPhone — в одной сети."; }
+            catch (Exception error) { Trace.WriteLine(error); return Localization.Text("Проверьте: сеть Windows должна быть частной, ПК и iPhone — в одной сети."); }
             finally { if (manager != null) Marshal.ReleaseComObject(manager); }
         }
 
@@ -41,12 +41,12 @@ namespace Morror
                 { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden }))
                 {
                     await Task.Run(() => process.WaitForExit());
-                    if (process.ExitCode != 0) throw new IOException("Не удалось настроить брандмауэр Windows. Проверьте правила для iPhoneMirror.WirelessHost.exe или ограничения администратора сети.");
+                    if (process.ExitCode != 0) throw new IOException(Localization.Text("Не удалось настроить брандмауэр Windows. Проверьте правила для iPhoneMirror.WirelessHost.exe или ограничения администратора сети."));
                 }
             }
             catch (Win32Exception error)
             {
-                if (error.NativeErrorCode == 1223) throw new IOException("Настройка сети отменена. Для добавления правил AirPlay нужно подтвердить запрос Windows.");
+                if (error.NativeErrorCode == 1223) throw new IOException(Localization.Text("Настройка сети отменена. Для добавления правил AirPlay нужно подтвердить запрос Windows."));
                 throw;
             }
         }
@@ -56,7 +56,7 @@ namespace Morror
         internal static void AllowReceiver(string directory)
         {
             string host = Path.GetFullPath(Path.Combine(directory, "Wireless", "iPhoneMirror.WirelessHost.exe"));
-            if (!File.Exists(host)) throw new IOException("В сборке отсутствует приёмник AirPlay.");
+            if (!File.Exists(host)) throw new IOException(Localization.Text("В сборке отсутствует приёмник AirPlay."));
             string id;
             using (var hash = SHA256.Create())
                 id = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(host.ToUpperInvariant()))).Replace("-", "").Substring(0, 16);

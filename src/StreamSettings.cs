@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Web.Script.Serialization;
 
@@ -17,6 +18,22 @@ namespace Morror
             if (!File.Exists(path)) return new Dictionary<string, object>();
             var values = new JavaScriptSerializer { MaxJsonLength = 16384 }.Deserialize<Dictionary<string, object>>(File.ReadAllText(path));
             return values ?? new Dictionary<string, object>();
+        }
+
+        internal static string Language(Dictionary<string, object> values)
+        {
+            object language;
+            return Localization.Normalize(values.TryGetValue(Localization.SettingsKey, out language) ? language as string : null);
+        }
+
+        internal static string LoadLanguage(string path)
+        {
+            try { return Language(Load(path)); }
+            catch (Exception error)
+            {
+                Trace.WriteLine(error);
+                return Localization.Russian;
+            }
         }
 
         internal static void Save(string path, Dictionary<string, object> values)

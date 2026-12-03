@@ -5,7 +5,6 @@ using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Markup;
 using System.Windows.Automation;
 using System.Windows.Threading;
 
@@ -49,8 +48,7 @@ namespace Morror
         {
             this.engine = engine;
             standalone = owner == null;
-            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("IPhonePage.xaml"))
-                content = (UserControl)XamlReader.Load(stream);
+            content = LocalizedXaml.Load<UserControl>("IPhonePage.xaml");
             window = owner ?? CreateStandaloneWindow();
             if (owner == null)
             {
@@ -93,14 +91,10 @@ namespace Morror
         static Window CreateStandaloneWindow()
         {
             Window standalone;
-            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("IPhoneWindow.xaml"))
-                standalone = (Window)XamlReader.Load(stream);
-            using (var style = Assembly.GetExecutingAssembly().GetManifestResourceStream("MainWindow.xaml"))
-            {
-                var theme = (Window)XamlReader.Load(style);
-                standalone.Resources.MergedDictionaries.Add(theme.Resources);
-                theme.Close();
-            }
+            standalone = LocalizedXaml.Load<Window>("IPhoneWindow.xaml");
+            var theme = LocalizedXaml.Load<Window>("MainWindow.xaml");
+            standalone.Resources.MergedDictionaries.Add(theme.Resources);
+            theme.Close();
             using (var icon = Assembly.GetExecutingAssembly().GetManifestResourceStream("Karina.ico"))
                 standalone.Icon = System.Windows.Media.Imaging.BitmapFrame.Create(icon,
                     System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
@@ -128,7 +122,7 @@ namespace Morror
         {
             closeRequested = true;
             timer.Stop();
-            if (busy) Status("Завершаем текущую операцию…");
+            if (busy) Status(Localization.Text("Завершаем текущую операцию…"));
             UpdateButtons();
             await pendingAction;
             await pendingPoll;
@@ -153,12 +147,12 @@ namespace Morror
             Get<Button>("Network").Visibility = WiFi ? Visibility.Visible : Visibility.Collapsed;
             UpdateNetworkStatus();
             Get<TextBlock>("Instructions").Text = WiFi
-                ? "Подключите ПК и iPhone к одной сети. Запустите AirPlay и на iPhone выберите Пункт управления → «Повтор экрана» → Karina."
-                : "Подключите iPhone кабелем с передачей данных, разблокируйте его и нажмите «Доверять», если появится запрос.";
-            string action = WiFi ? "Запустить AirPlay" : "Начать трансляцию";
+                ? Localization.Text("Подключите ПК и iPhone к одной сети. Запустите AirPlay и на iPhone выберите Пункт управления → «Повтор экрана» → Karina.")
+                : Localization.Text("Подключите iPhone кабелем с передачей данных, разблокируйте его и нажмите «Доверять», если появится запрос.");
+            string action = WiFi ? Localization.Text("Запустить AirPlay") : Localization.Text("Начать трансляцию");
             Get<TextBlock>("StartLabel").Text = action;
             AutomationProperties.SetName(Get<Button>("Start"), action);
-            Status(WiFi ? "" : "Выберите подключённый iPhone.");
+            Status(WiFi ? "" : Localization.Text("Выберите подключённый iPhone."));
             UpdateButtons();
         }
 
@@ -207,7 +201,7 @@ namespace Morror
         {
             return Run(async () =>
             {
-                Status("Ищем iPhone по USB…");
+                Status(Localization.Text("Ищем iPhone по USB…"));
                 // Avoid Lockdown metadata round trips on every transport switch.
                 var devices = await Task.Run(() => { engine.Initialize(); return engine.Devices(false, false); });
                 var list = Get<ComboBox>("Devices");
@@ -215,7 +209,7 @@ namespace Morror
                 int index = selected.HasValue ? Array.FindIndex(devices, device => device.Id == selected.Value.Id) : -1;
                 list.ItemsSource = devices;
                 list.SelectedIndex = devices.Length == 0 ? -1 : Math.Max(0, index);
-                Status(devices.Length == 0 ? "iPhone не найден. Разблокируйте телефон или настройте USB-компонент Windows." : "iPhone найден. Нажмите «Начать трансляцию».");
+                Status(devices.Length == 0 ? Localization.Text("iPhone не найден. Разблокируйте телефон или настройте USB-компонент Windows.") : Localization.Text("iPhone найден. Нажмите «Начать трансляцию»."));
             });
         }
 
@@ -224,7 +218,7 @@ namespace Morror
             return Run(async () =>
             {
                 if (engine.HasSession) return;
-                Status("Разрешаем AirPlay в частной сети. Windows запросит права администратора…");
+                Status(Localization.Text("Разрешаем AirPlay в частной сети. Windows запросит права администратора…"));
                 await IPhoneNetwork.Configure(Path.GetDirectoryName(engine.DriverTool));
                 if (closeRequested) return;
                 if (listening) await StopSession();
@@ -236,8 +230,8 @@ namespace Morror
         {
             await Run(async () =>
             {
-                if (!File.Exists(engine.DriverTool)) throw new IOException("В этой сборке отсутствует утилита настройки USB.");
-                Status("В утилите USB выберите подключённый iPhone и настройте для него драйвер захвата.");
+                if (!File.Exists(engine.DriverTool)) throw new IOException(Localization.Text("В этой сборке отсутствует утилита настройки USB."));
+                Status(Localization.Text("В утилите USB выберите подключённый iPhone и настройте для него драйвер захвата."));
                 using (var process = Process.Start(new ProcessStartInfo(engine.DriverTool, "--language en-US")
                 { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(engine.DriverTool) }))
                     await Task.Run(() => process.WaitForExit());
@@ -260,7 +254,7 @@ namespace Morror
 
         async Task StartAirPlay()
         {
-            Status("Запускаем приёмник AirPlay…");
+            Status(Localization.Text("Запускаем приёмник AirPlay…"));
             Get<TextBlock>("NetworkStatus").Text = await Task.Run(() => IPhoneNetwork.Describe());
             UpdateNetworkStatus();
             if (closeRequested) return;
@@ -271,7 +265,7 @@ namespace Morror
 
         async Task StartSession(IPhoneMirrorEngine.Device device, bool wifi)
         {
-            Status("Подключаем экран iPhone…");
+            Status(Localization.Text("Подключаем экран iPhone…"));
             bool compatibilityMode = !wifi && Get<CheckBox>("UsbCompatibility").IsChecked == true;
             await Task.Run(() => engine.Start(device, wifi, compatibilityMode));
             deviceName = device.Label;
@@ -303,9 +297,9 @@ namespace Morror
                 {
                     bool disconnected = state.FailureKind == 8 || (state.State == 6 && state.FailureKind == 0);
                     await StopSession(!WiFi || !disconnected);
-                    Status(disconnected ? "iPhone отключился." :
-                        "Трансляция завершилась (код " + state.ErrorCode + ", этап " + state.FailureStage + "). " + state.Message +
-                        (WiFi ? "" : " Проверьте «Настроить USB в Windows» и переподключите кабель."));
+                    Status(disconnected ? Localization.Text("iPhone отключился.") :
+                        Localization.Text("Трансляция завершилась (код ") + state.ErrorCode + Localization.Text(", этап ") + state.FailureStage + "). " + state.Message +
+                        (WiFi ? "" : Localization.Text(" Проверьте «Настроить USB в Windows» и переподключите кабель.")));
                     return;
                 }
                 if (streamWindow == null)
@@ -316,15 +310,15 @@ namespace Morror
                     if (!ready)
                     {
                         if (operationTime.Elapsed.TotalSeconds > 25)
-                            throw new IOException("iPhone не передал изображение. Разблокируйте телефон и попробуйте снова.");
+                            throw new IOException(Localization.Text("iPhone не передал изображение. Разблокируйте телефон и попробуйте снова."));
                         return;
                     }
-                    streamWindow = new IPhoneStreamWindow(window, state, () => Stop(), () => Capture(), standalone);
+                    streamWindow = new IPhoneStreamWindow(window, state, () => Stop(), () => Capture(false), () => Capture(true), standalone);
                     var handle = streamWindow.Show();
                     await Task.Run(() => engine.Attach(handle));
                     if (closeRequested || busy) return;
                 }
-                Status("iPhone подключён · " + deviceName + (WiFi ? " · AirPlay" : " · USB"));
+                Status(Localization.Text("iPhone подключён · ") + deviceName + (WiFi ? " · AirPlay" : " · USB"));
                 UpdateFrameRate(state.VideoFrames);
                 streamWindow.Update(state, sourceFps);
                 return;
@@ -334,15 +328,15 @@ namespace Morror
             if (!receiverReady)
             {
                 if (operationTime.Elapsed.TotalSeconds > 15)
-                    throw new IOException("AirPlay не запустился. Проверьте доступ к частной сети в брандмауэре Windows.");
+                    throw new IOException(Localization.Text("AirPlay не запустился. Проверьте доступ к частной сети в брандмауэре Windows."));
                 return;
             }
             var devices = await Task.Run(() => engine.Devices(true, false));
             if (closeRequested || busy) return;
             if (devices.Length != 0) await StartSession(devices[0], true);
             else Status(operationTime.Elapsed.TotalSeconds > 15
-                ? "Если Karina не видно в «Повторе экрана», нажмите «Настроить сеть AirPlay». Проверьте, что оба устройства подключены к одному роутеру, и отключите VPN для проверки."
-                : "Приёмник AirPlay запущен, ожидаем iPhone. Откройте Пункт управления → «Повтор экрана» → Karina.");
+                ? Localization.Text("Если Karina не видно в «Повторе экрана», нажмите «Настроить сеть AirPlay». Проверьте, что оба устройства подключены к одному роутеру, и отключите VPN для проверки.")
+                : Localization.Text("Приёмник AirPlay запущен, ожидаем iPhone. Откройте Пункт управления → «Повтор экрана» → Karina."));
         }
 
         void UpdateFrameRate(ulong frames)
@@ -359,7 +353,7 @@ namespace Morror
             frameSampleTime.Restart();
         }
 
-        Task Capture()
+        Task Capture(bool annotate)
         {
             return Run(async () =>
             {
@@ -367,13 +361,17 @@ namespace Morror
                 try
                 {
                     var image = await Task.Run(() => engine.CaptureFrame());
-                    Clipboard.SetImage(image);
-                    streamWindow.SetScreenshotFeedback(IPhoneStreamWindow.ScreenshotCopied);
+                    if (annotate) streamWindow.EditScreenshot(image);
+                    else
+                    {
+                        Clipboard.SetImage(image);
+                        streamWindow.SetScreenshotFeedback(IPhoneStreamWindow.ScreenshotCopied);
+                    }
                 }
                 catch (Exception error)
                 {
                     Trace.WriteLine(error);
-                    streamWindow.SetScreenshotFeedback("Не удалось скопировать кадр. Повторите попытку.");
+                    streamWindow.SetScreenshotFeedback(Localization.Text("Не удалось скопировать кадр. Повторите попытку."));
                 }
             });
         }
@@ -388,11 +386,11 @@ namespace Morror
             stopRequested = false;
             return Run(async () =>
             {
-                Status("Останавливаем трансляцию…");
+                Status(Localization.Text("Останавливаем трансляцию…"));
                 try
                 {
                     await StopSession();
-                    Status("Трансляция остановлена.");
+                    Status(Localization.Text("Трансляция остановлена."));
                 }
                 finally { Activate(); }
             });

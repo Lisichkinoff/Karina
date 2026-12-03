@@ -18,7 +18,7 @@ namespace Morror
         public string Model { get; set; }
         public bool Wireless { get; set; }
         public bool Ready { get { return State == "device"; } }
-        public string Label { get { return Model + "  ·  " + (Wireless ? "Wi-Fi" : "USB") + (Ready ? "" : "  ·  " + (State == "unauthorized" ? "разрешите доступ" : State == "offline" ? "не в сети" : State)); } }
+        public string Label { get { return Model + "  ·  " + (Wireless ? "Wi-Fi" : "USB") + (Ready ? "" : "  ·  " + (State == "unauthorized" ? Localization.Text("разрешите доступ") : State == "offline" ? Localization.Text("не в сети") : State)); } }
         internal bool SameConnection(Device other) { return other != null && Serial == other.Serial && Wireless == other.Wireless; }
     }
 
@@ -47,13 +47,13 @@ namespace Morror
             var match = Regex.Match(value, @"^(\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-fA-F:.%]+\]):(\d{1,5})$");
             IPAddress ip; int port;
             if (!match.Success || !IPAddress.TryParse(match.Groups[1].Value.Trim('[', ']'), out ip) || !int.TryParse(match.Groups[2].Value, out port) || port < 1 || port > 65535)
-                throw new ArgumentException("Введите IP:порт телефона, например 192.168.1.20:37123 или [2001:db8::1]:37123.");
+                throw new ArgumentException(Localization.Text("Введите IP:порт телефона, например 192.168.1.20:37123 или [2001:db8::1]:37123."));
             return (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 ? "[" + ip + "]" : ip.ToString()) + ":" + port;
         }
 
         public static string PairingCode(string value)
         {
-            if (!Regex.IsMatch(value, @"^\d{6}$", RegexOptions.ECMAScript)) throw new ArgumentException("Введите шестизначный код с экрана телефона.");
+            if (!Regex.IsMatch(value, @"^\d{6}$", RegexOptions.ECMAScript)) throw new ArgumentException(Localization.Text("Введите шестизначный код с экрана телефона."));
             return value;
         }
 
@@ -76,15 +76,15 @@ namespace Morror
         public static string FilePushNotice(string line)
         {
             if (line != null && line.Contains(" successfully pushed to /sdcard/Download/"))
-                return "Перетащенный файл сохранён на телефоне в папке Download (Загрузки). Откройте «Файлы» на телефоне и выберите его. Это отправка файла, а не вставка в сообщение.";
+                return Localization.Text("Перетащенный файл сохранён на телефоне в папке Download (Загрузки). Откройте «Файлы» на телефоне и выберите его. Это отправка файла, а не вставка в сообщение.");
             if (line != null && line.Contains("Failed to push "))
-                return "Не удалось отправить перетащенный файл. Откройте «Фото и буфер обмена» в меню Karina и повторите передачу: там будет показана причина ошибки.";
+                return Localization.Text("Не удалось отправить перетащенный файл. Откройте «Фото и буфер обмена» в меню Karina и повторите передачу: там будет показана причина ошибки.");
             return null;
         }
 
         public static string[] MirrorArguments(string serial, int quality, int fps, bool audio, bool control, bool alwaysOnTop = false, bool clipboardSync = true, bool physicalKeyboard = true, bool screenOff = false, bool wireless = false)
         {
-            if (quality < 0 || quality >= MaxEdges.Length || !new[] { 0, 30, 60, 90, 120, 144, 165, 180, 240 }.Contains(fps)) throw new ArgumentException("Некорректные параметры трансляции.");
+            if (quality < 0 || quality >= MaxEdges.Length || !new[] { 0, 30, 60, 90, 120, 144, 165, 180, 240 }.Contains(fps)) throw new ArgumentException(Localization.Text("Некорректные параметры трансляции."));
             var result = new List<string> { "--serial=" + serial, "--window-title=Karina — Android", "--print-fps", "--video-codec=h264", "--video-bit-rate=" + VideoRates[quality] };
             if (fps != 0) result.Add("--max-fps=" + fps);
             if (MaxEdges[quality] != 0) result.Add("--max-size=" + MaxEdges[quality]);
@@ -114,7 +114,7 @@ namespace Morror
         internal static async Task<List<Device>> ListDevices(string adb, CancellationToken cancellation)
         {
             var result = await RunCancellable(adb, 10000, cancellation, "devices", "-l");
-            if (result.ExitCode != 0) throw new IOException("Не удалось получить список устройств.\n" + result.Combined);
+            if (result.ExitCode != 0) throw new IOException(Localization.Text("Не удалось получить список устройств.\n") + result.Combined);
             return Protocol.ParseDevices(result.Output);
         }
 
@@ -143,7 +143,7 @@ namespace Morror
                 if (!exited)
                 {
                     try { process.Kill(); } catch (InvalidOperationException) { }
-                    throw new TimeoutException("Телефон не ответил вовремя. Проверьте подключение и повторите попытку.");
+                    throw new TimeoutException(Localization.Text("Телефон не ответил вовремя. Проверьте подключение и повторите попытку."));
                 }
                 return new CommandResult { ExitCode = process.ExitCode, Output = await stdout, Error = await stderr };
                 }

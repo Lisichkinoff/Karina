@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="connect_hint">Подключите телефон к Karina на ПК по USB или Wi-Fi.</string>
+    <string name="send_files_to_pc">Отправить файлы на ПК</string>
+    <string name="pc_inbox">Входящие с ПК</string>
+    <string name="refresh">Обновить</string>
+    <string name="parent_folder">На уровень выше</string>
+    <string name="file">Файл</string>
+    <string name="storage_unavailable">Хранилище недоступно. Разблокируйте устройство и попробуйте ещё раз.</string>
+    <string name="inbox_empty">На ПК выберите папку назначения «Входящие Karina».</string>
+    <string name="inbox_instructions">Нажмите на файл, чтобы сохранить его.</string>
+    <string name="file_saved">Файл сохранён</string>
+    <string name="file_save_failed">Не удалось сохранить файл. Повторите попытку.</string>
+    <string name="disconnect">Отключить</string>
+    <string name="monitor_instructions">Karina · дополнительный монитор\nПодключите телефон в Karina на ПК по USB или QR-коду и включите второй экран.</string>
+    <string name="monitor_connecting">Подключаем дополнительный монитор…</string>
+    <string name="invalid_packet_size">Недопустимый размер пакета</string>
+    <string name="invalid_resolution">Недопустимое разрешение</string>
+    <string name="stream_stopped">Передача остановлена\n%1$s</string>
+    <string name="monitor_retry">Проверьте подключение и включите экран в Karina на ПК.</string>
+    <string name="decoder_buffer">Недостаточный буфер декодера</string>
+    <string name="decoder_slow">Декодер не успевает. Уменьшите разрешение или FPS на ПК.</string>
+    <string name="control_channel_overload">Канал управления перегружен</string>
+    <string name="control_interrupted">Управление прервано. Перезапустите сеанс на ПК.</string>
+    <string name="share_instructions">Выберите фото или файл в другом приложении и нажмите «Поделиться → Karina».</string>
+    <string name="share_limit">За один раз можно отправить до 100 файлов.</string>
+    <string name="share_title">Отправить на ПК</string>
+    <string name="share_confirm_single">Файл будет отправлен в Karina при подключении по USB или Wi-Fi.</string>
+    <string name="cancel">Отмена</string>
+    <string name="send">Отправить</string>
+    <string name="preparing_files">Подготовка файлов</string>
+    <string name="reading_files">Читаем файлы для отправки…</string>
+    <string name="prepare_failed">Не удалось подготовить файлы. Проверьте, что они открываются и на устройстве есть свободное место.</string>
+    <string name="queued">В очереди на отправку в Karina</string>
+    <string name="close">Закрыть</string>
+    <string name="share_confirm_multiple">Выбрано файлов: %1$d. Они будут отправлены при подключении к Karina по USB или Wi-Fi.</string>
+</resources>

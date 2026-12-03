@@ -48,6 +48,10 @@ class DesktopTests
     static T Field<T>(object target, string name) { return (T)target.GetType().GetField(name, Flags).GetValue(target); }
     static void Set(object target, string name, object value) { target.GetType().GetField(name, Flags).SetValue(target, value); }
     static object Invoke(object target, string method) { return target.GetType().GetMethod(method, Flags).Invoke(target, null); }
+    static Dictionary<string, MirrorSession> Mirrors(Morror.App controller) { return Field<Dictionary<string, MirrorSession>>(controller, "mirrors"); }
+    static MirrorSession CurrentMirror(Morror.App controller) { return Mirrors(controller).Values.SingleOrDefault(); }
+    static Process CurrentProcess(Morror.App controller) { return CurrentMirror(controller) == null ? null : CurrentMirror(controller).Process; }
+    static MirrorToolbar CurrentToolbar(Morror.App controller) { return CurrentMirror(controller) == null ? null : CurrentMirror(controller).Toolbar; }
     static void Snapshot(Window window, string filename)
     {
         window.UpdateLayout();
@@ -139,7 +143,11 @@ class DesktopTests
                 Check(((CheckBox)window.FindName("AutoTray")).IsChecked == true, "Auto-hide is enabled in the shipped XAML");
                 Check(((CheckBox)window.FindName("ClipboardSync")).IsChecked == true, "Shared text clipboard is enabled in the shipped UI");
                 CheckSettingsPersistence();
+                CheckLanguagePersistence();
+                CheckTransferHistoryWithoutDevice();
+                CheckAnnotatedScreenshot();
                 window.Show();
+                await CheckRecordingLibrary(controller, window);
                 Check(HasRoundedWindowRegion(window), "The native window region rounds all four corners");
                 var maximize = (System.Windows.Controls.Button)window.FindName("MaximizeButton");
                 maximize.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
@@ -414,12 +422,12 @@ class DesktopTests
                 Check(((Device)((System.Windows.Controls.ComboBox)window.FindName("Devices")).SelectedItem).Serial == "TEST-PHONE", "Fixture discovery uses the test runtime without touching a phone");
                 ((CheckBox)window.FindName("AlwaysOnTop")).IsChecked = true;
                 await (Task)Invoke(controller, "Start");
-                var mirror = Field<Process>(controller, "mirror");
+                var mirror = CurrentProcess(controller);
                 await Until(() => ((TextBlock)window.FindName("ProfileActualFps")).Text == "43 FPS");
                 Check(((TextBlock)window.FindName("SessionHint")).Text.Contains("Фактически 43 FPS"), "Android session shows the engine's measured FPS beside the limit");
                 Check(mirror != null && !mirror.HasExited && !window.IsVisible, "Settings hide only after the mirror window opens; the stream stays alive");
                 Check((GetWindowLong(mirror.MainWindowHandle, -20) & 8) != 0, "Mirror window is actually pinned at startup");
-                var toolbar = Field<MirrorToolbar>(controller, "mirrorToolbar");
+                var toolbar = CurrentToolbar(controller);
                 IntPtr toolbarHandle = toolbar == null ? IntPtr.Zero : Field<IntPtr>(toolbar, "handle");
                 Check(toolbar != null && GetWindow(toolbarHandle, 4) == mirror.MainWindowHandle,
                     "The toolbar belongs to the mirror HWND");
@@ -436,6 +444,26 @@ class DesktopTests
                     "Toolbar actions do not require focus or mouse capture through button release");
                 Check(((TextBlock)toolbarWindow.FindName("MirrorFps")).Text == "43 FPS",
                     "The toolbar shows the measured FPS");
+                var pause = (System.Windows.Controls.Button)toolbarWindow.FindName("MirrorPause");
+                await Until(() => pause.IsEnabled);
+                pause.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                await Until(() => pause.IsEnabled && CurrentMirror(controller).Recording.PrivacyActive);
+                Check(!screenshotButton.IsEnabled && !mirror.HasExited, "Pausing keeps the Android session open and disables screenshots");
+                pause.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                await Until(() => pause.IsEnabled && screenshotButton.IsEnabled);
+                File.WriteAllBytes(Path.Combine(storage, "screenshot.png"), testPng.ToArray());
+                ((System.Windows.Controls.Button)toolbarWindow.FindName("MirrorAnnotate"))
+                    .RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                await Until(() => application.Windows.Cast<Window>().Any(item => item.Title == "Снимок области с пометками"));
+                var editor = application.Windows.Cast<Window>().Single(item => item.Title == "Снимок области с пометками");
+                try
+                {
+                    Check(((System.Windows.Controls.Image)editor.FindName("ScreenshotImage")).Source is BitmapSource &&
+                        new System.Windows.Interop.WindowInteropHelper(editor).Owner == mirror.MainWindowHandle,
+                        "The Android toolbar opens the screenshot editor above the device that supplied the image");
+                    Snapshot(editor, "screenshot-editor.png");
+                }
+                finally { editor.Close(); }
                 ((System.Windows.Controls.Button)toolbarWindow.FindName("MirrorPin"))
                     .RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 Check((GetWindowLong(mirror.MainWindowHandle, -20) & 8) == 0 && !mirror.HasExited
@@ -446,28 +474,37 @@ class DesktopTests
                 Check(!mirror.HasExited, "Reopen signal restores hidden settings without interrupting the stream");
                 window.Close();
                 Check(!window.IsVisible && !mirror.HasExited, "Closing settings during a stream hides them instead of stopping playback");
+                int windowsBeforeRecordings = application.Windows.Count;
+                ((System.Windows.Controls.Button)toolbarWindow.FindName("MirrorRecordings"))
+                    .RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                Check(window.IsVisible && ((ContentControl)window.FindName("RecordingsScreen")).IsVisible &&
+                    application.Windows.Count == windowsBeforeRecordings && !mirror.HasExited,
+                    "The stream toolbar restores Karina and opens the recording library inside the main window");
+                ((System.Windows.Controls.Button)window.FindName("OverviewNav"))
+                    .RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                window.Close();
                 var tray = Field<TrayController>(controller, "tray");
                 var menu = Field<ContextMenuStrip>(tray, "menu");
                 menu.Items["pin"].PerformClick();
                 Check(((CheckBox)window.FindName("AlwaysOnTop")).IsChecked == true && (GetWindowLong(mirror.MainWindowHandle, -20) & 8) != 0, "Tray pin action updates the live mirror and settings together");
                 menu.Items[1].PerformClick();
-                await Until(() => Field<Process>(controller, "mirror") == null && window.IsVisible);
+                await Until(() => CurrentProcess(controller) == null && window.IsVisible);
                 Check(((Grid)window.FindName("ProfileActualRow")).Visibility == Visibility.Collapsed, "Stopping a session clears its measured FPS");
                 Check(true, "Tray Stop ends only the owned fixture and restores settings");
                 ((CheckBox)window.FindName("AutoTray")).IsChecked = false;
                 await (Task)Invoke(controller, "Start");
-                mirror = Field<Process>(controller, "mirror");
+                mirror = CurrentProcess(controller);
                 Check(mirror != null && window.IsVisible, "Disabling auto-hide leaves settings visible after startup");
-                var secondToolbar = Field<MirrorToolbar>(controller, "mirrorToolbar");
+                var secondToolbar = CurrentToolbar(controller);
                 ((System.Windows.Controls.Button)Field<Window>(secondToolbar, "window").FindName("MirrorStop"))
                     .RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-                await Until(() => Field<Process>(controller, "mirror") == null);
-                Check(Field<MirrorToolbar>(controller, "mirrorToolbar") == null, "The toolbar stops the mirror and closes with it");
+                await Until(() => CurrentProcess(controller) == null);
+                Check(CurrentToolbar(controller) == null, "The toolbar stops the mirror and closes with it");
                 ((CheckBox)window.FindName("AutoTray")).IsChecked = true;
                 await (Task)Invoke(controller, "Start");
-                mirror = Field<Process>(controller, "mirror");
+                mirror = CurrentProcess(controller);
                 mirror.Kill();
-                await Until(() => Field<Process>(controller, "mirror") == null && window.IsVisible);
+                await Until(() => CurrentProcess(controller) == null && window.IsVisible);
                 Check(((TextBlock)window.FindName("Notice")).Text.Contains("прервана"), "Unexpected stream loss restores settings and explains the error");
                 var resume = (System.Windows.Controls.Button)window.FindName("ResumeButton");
                 window.UpdateLayout();
@@ -479,7 +516,7 @@ class DesktopTests
                     File.WriteAllText(Path.Combine(storage, "wifi-enabled"), "test only");
                     await Until(() => !Field<bool>(controller, "refreshing"));
                     await (Task)Invoke(controller, "Resume");
-                    Check(Field<Process>(controller, "mirror") == null && resume.IsVisible &&
+                    Check(CurrentProcess(controller) == null && resume.IsVisible &&
                         ((TextBlock)window.FindName("Notice")).Text.Contains("USB"),
                         "Resume waits for the original connection even when another transport is ready");
                 }
@@ -492,15 +529,43 @@ class DesktopTests
                 ((CheckBox)window.FindName("Audio")).IsChecked = false;
                 await Until(() => !Field<bool>(controller, "refreshing"));
                 resume.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-                await Until(() => Field<Process>(controller, "mirror") != null && !window.IsVisible);
-                mirror = Field<Process>(controller, "mirror");
-                Check(Field<Device>(controller, "activeDevice").Serial == "TEST-PHONE" && fps.SelectedIndex == 0 &&
+                await Until(() => CurrentProcess(controller) != null && !window.IsVisible);
+                mirror = CurrentProcess(controller);
+                Check(CurrentMirror(controller).Device.Serial == "TEST-PHONE" && fps.SelectedIndex == 0 &&
                     ((CheckBox)window.FindName("Audio")).IsChecked == true && resume.Visibility == Visibility.Collapsed,
                     "Resume restores the original device, frame rate and audio settings");
+                using (var signal = EventWaitHandle.OpenExisting(Field<string>(controller, "restoreSignalName"))) signal.Set();
+                await Until(() => window.IsVisible);
+                string extraPhone = Path.Combine(storage, "send-second-phone");
+                try
+                {
+                    File.WriteAllText(extraPhone, "test only");
+                    await Until(() => !Field<bool>(controller, "refreshing"));
+                    var refresh = (System.Windows.Controls.Button)window.FindName("RefreshButton");
+                    refresh.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    var devices = (ComboBox)window.FindName("Devices");
+                    await Until(() => !Field<bool>(controller, "refreshing") && devices.Items.Cast<Device>().Any(item => item.Serial == "SECOND-PHONE"));
+                    devices.SelectedItem = devices.Items.Cast<Device>().Single(item => item.Serial == "SECOND-PHONE");
+                    ((CheckBox)window.FindName("AutoTray")).IsChecked = false;
+                    await (Task)Invoke(controller, "Start");
+                    var active = Mirrors(controller);
+                    Check(active.Count == 2 && active["TEST-PHONE"].Process.Id != active["SECOND-PHONE"].Process.Id &&
+                        ((ComboBox)window.FindName("ActiveMirrors")).Items.Count == 2,
+                        "A second Android device opens a separate live process and appears in active streams");
+                    var other = Field<Window>(active["SECOND-PHONE"].Toolbar, "window");
+                    ((System.Windows.Controls.Button)other.FindName("MirrorStop")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    await Until(() => active.Count == 1);
+                    Check(active.ContainsKey("TEST-PHONE") && !mirror.HasExited, "Stopping one Android toolbar leaves the other phone mirroring");
+                }
+                finally { File.Delete(extraPhone); }
                 var notification = Field<NotifyIcon>(tray, "notification");
-                menu.Items["exit"].PerformClick();
-                await Until(() => Field<bool>(controller, "closing") && mirror.HasExited && !notification.Visible);
-                Check(Field<bool>(controller, "closing") && mirror.HasExited && !notification.Visible, "Tray Exit terminates the owned stream and removes the icon");
+                using (var observer = Process.GetProcessById(mirror.Id))
+                {
+                    var processHandle = observer.Handle;
+                    menu.Items["exit"].PerformClick();
+                    await Until(() => Field<bool>(controller, "closing") && observer.HasExited && !notification.Visible);
+                    Check(processHandle != IntPtr.Zero && observer.HasExited && !notification.Visible, "Tray Exit terminates the owned stream and removes the icon");
+                }
                 Console.WriteLine(count + " desktop lifecycle checks passed.");
                 result = 0;
             }
@@ -660,6 +725,147 @@ class DesktopTests
         var controller = new Morror.App("Local\\Morror.Tests." + Guid.NewGuid().ToString("N"), false, path);
         Invoke(controller, "Initialize");
         return Field<Window>(controller, "window");
+    }
+
+    static void CheckLanguagePersistence()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "Karina-language-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            File.WriteAllText(path, "{\"Quality\":3,\"AutoTray\":false}");
+            var russian = OpenSettingsFixture(path);
+            Check(russian.Title == "Karina — экран телефона на ПК" &&
+                ((ComboBox)russian.FindName("InterfaceLanguage")).SelectedValue.Equals("ru"),
+                "Existing settings default to Russian");
+            ApplyLanguage(russian, "en");
+            Check(StreamSettings.LoadLanguage(path) == "en", "Applying English saves the language before restart");
+
+            var english = OpenSettingsFixture(path);
+            var settings = (System.Windows.Controls.Button)english.FindName("SettingsNav");
+            settings.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            english.Show();
+            Snapshot(english, "main-settings-english.png");
+            Check(english.Title == "Karina — Your phone on your PC" && (string)settings.ToolTip == "Settings" &&
+                ((TextBlock)english.FindName("PageTitle")).Text == "Settings" &&
+                ((ComboBox)english.FindName("Quality")).SelectedIndex == 3 && ((CheckBox)english.FindName("AutoTray")).IsChecked == false,
+                "Restart loads translated XAML and runtime labels without resetting other preferences");
+            var files = LocalizedXaml.Load<UserControl>("TransferPage.xaml");
+            var monitor = LocalizedXaml.Load<UserControl>("SecondScreenPage.xaml");
+            var iphone = LocalizedXaml.Load<UserControl>("IPhonePage.xaml");
+            Check((string)((System.Windows.Controls.Button)files.FindName("ChooseDestination")).Content == "Destination folder…" &&
+                (string)((System.Windows.Controls.Button)monitor.FindName("MonitorStart")).Content == "Enable monitor" &&
+                ((TextBlock)iphone.FindName("StartLabel")).Text == "Start AirPlay",
+                "Feature pages load in English");
+            ApplyLanguage(english, "ru");
+            var restored = OpenSettingsFixture(path);
+            try { Check(restored.Title == russian.Title, "Switching back restores Russian"); }
+            finally { restored.Close(); }
+        }
+        finally
+        {
+            Morror.Localization.Language = Morror.Localization.Russian;
+            File.Delete(path);
+        }
+    }
+
+    static void ApplyLanguage(Window window, string language)
+    {
+        ((ComboBox)window.FindName("InterfaceLanguage")).SelectedValue = language;
+        var apply = (System.Windows.Controls.Button)window.FindName("ApplyLanguage");
+        apply.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+    }
+
+    static void CheckTransferHistoryWithoutDevice()
+    {
+        string folder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "history-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        string history = Path.Combine(folder, "transfer-history.jsonl");
+        string local = Path.Combine(folder, "фото.png");
+        new TransferHistory(history).Add(new TransferHistoryEntry
+        {
+            LocalPath = local, DeviceId = "TEST-PHONE", DeviceName = "Galaxy S24", State = "completed"
+        });
+        var fixture = OpenSettingsFixture(Path.Combine(folder, "settings.json"));
+        try
+        {
+            var files = (System.Windows.Controls.Button)fixture.FindName("TransferButton");
+            files.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            var showHistory = (System.Windows.Controls.Button)fixture.FindName("ShowTransferHistory");
+            showHistory.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            Check(((Grid)fixture.FindName("HistoryScreen")).Visibility == Visibility.Visible &&
+                ((System.Windows.Controls.ListBox)fixture.FindName("HistoryEntries")).Items.Count == 1 &&
+                ((TextBlock)fixture.FindName("HistoryLocation")).Text == local &&
+                ((System.Windows.Controls.Button)fixture.FindName("HistoryOpenFolder")).IsEnabled,
+                "Transfer history shows saved files and their folders without a connected device");
+        }
+        finally
+        {
+            fixture.Close();
+            File.Delete(history);
+            Directory.Delete(folder);
+        }
+    }
+
+    static void CheckAnnotatedScreenshot()
+    {
+        var pixels = Enumerable.Repeat((byte)255, 32 * 24 * 4).ToArray();
+        var source = BitmapSource.Create(32, 24, 96, 96, PixelFormats.Bgra32, null, pixels, 32 * 4);
+        var edits = new List<ScreenshotEditor.Edit>
+        {
+            new ScreenshotEditor.Edit { Mode = ScreenshotEditor.Tool.Crop, Start = new Point(5, 6), End = new Point(25, 20) },
+            new ScreenshotEditor.Edit { Mode = ScreenshotEditor.Tool.Mask, Start = new Point(7, 8), End = new Point(12, 14) }
+        };
+        var output = ScreenshotEditor.Render(source, edits);
+        var pixel = new byte[4];
+        output.CopyPixels(new Int32Rect(3, 3, 1, 1), pixel, 4, 0);
+        Check(output.PixelWidth == 20 && output.PixelHeight == 14 && pixel.SequenceEqual(new byte[] { 0, 0, 0, 255 }),
+            "The annotated PNG crops at original resolution and replaces masked source pixels");
+    }
+
+    static async Task CheckRecordingLibrary(Morror.App controller, Window window)
+    {
+        string folder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "clips-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        string original = Path.Combine(folder, "recording.mp4");
+        string renamed = Path.Combine(folder, "renamed.mp4");
+        using (var writer = new BinaryWriter(File.Create(original)))
+        {
+            writer.Write(System.Net.IPAddress.HostToNetworkOrder(36));
+            writer.Write(System.Text.Encoding.ASCII.GetBytes("moov"));
+            writer.Write(System.Net.IPAddress.HostToNetworkOrder(28));
+            writer.Write(System.Text.Encoding.ASCII.GetBytes("mvhd"));
+            writer.Write(new byte[12]);
+            writer.Write(System.Net.IPAddress.HostToNetworkOrder(1000));
+            writer.Write(System.Net.IPAddress.HostToNetworkOrder(2500));
+        }
+        var library = new RecordingLibrary(Path.Combine(folder, "no-ffmpeg.exe"), folder);
+        Set(controller, "recordingLibrary", library);
+        try
+        {
+            Check(Mp4Duration.Read(original) == TimeSpan.FromSeconds(2.5), "The recording library reads MP4 duration");
+            int windowsBefore = System.Windows.Application.Current.Windows.Count;
+            var navigation = (System.Windows.Controls.Button)window.FindName("ShowRecordings");
+            navigation.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            var files = (System.Windows.Controls.ListBox)library.Content.FindName("Recordings");
+            await Until(() => files.Items.Count == 1 && files.SelectedIndex == 0);
+            Check(library.Content.IsVisible && Window.GetWindow(library.Content) == window && Equals(navigation.Tag, "Selected") &&
+                ((TextBlock)window.FindName("PageTitle")).Text == "Библиотека записей" &&
+                System.Windows.Application.Current.Windows.Count == windowsBefore,
+                "Recording navigation selects the embedded library without opening another window");
+            Snapshot(window, "recording-library.png");
+            ((System.Windows.Controls.TextBox)library.Content.FindName("RecordingName")).Text = "renamed";
+            ((System.Windows.Controls.Button)library.Content.FindName("Rename")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            await Until(() => File.Exists(renamed));
+            Check(!File.Exists(original) && Mp4Duration.Read(renamed) == TimeSpan.FromSeconds(2.5), "The recording library renames a clip without changing its duration");
+        }
+        finally
+        {
+            ((System.Windows.Controls.Button)window.FindName("OverviewNav"))
+                .RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            File.Delete(original);
+            File.Delete(renamed);
+            Directory.Delete(folder);
+        }
     }
 
     static void CheckUpdateNotice(Morror.App controller, Window window)

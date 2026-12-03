@@ -2,14 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Markup;
 
 namespace Morror
 {
@@ -22,8 +20,8 @@ namespace Morror
         bool busy, closed, loaded;
         internal UserControl Content { get; private set; }
 
-        internal const string Automatic = "Фото и загрузки Karina";
-        internal const string Inbox = "Входящие Karina";
+        internal static string Automatic { get { return Localization.Text("Фото и загрузки Karina"); } }
+        internal static string Inbox { get { return Localization.Text("Входящие Karina"); } }
 
         internal static string Describe(string folder)
         {
@@ -70,8 +68,7 @@ namespace Morror
         internal static string Choose(Window owner, FileTransfer transfer, string initial)
         {
             Window window;
-            using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("TransferFolderWindow.xaml"))
-                window = (Window)XamlReader.Load(resource);
+            window = LocalizedXaml.Load<Window>("TransferFolderWindow.xaml");
             window.Resources.MergedDictionaries.Add(owner.Resources);
             window.Owner = owner;
             window.Icon = owner.Icon;
@@ -92,8 +89,7 @@ namespace Morror
         internal TransferFolderDialog(FileTransfer transfer, string initial, Action<string> choose)
         {
             this.transfer = transfer;
-            using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("TransferFolderPage.xaml"))
-                Content = (UserControl)XamlReader.Load(resource);
+            Content = LocalizedXaml.Load<UserControl>("TransferFolderPage.xaml");
             directory = string.IsNullOrEmpty(initial) || initial == FileTransfer.AndroidInbox ? Root : initial;
             Content.Loaded += async (s, e) =>
             {
@@ -136,7 +132,7 @@ namespace Morror
             var status = Get<TextBlock>("Status");
             folders.IsEnabled = Get<Button>("Open").IsEnabled = Get<Button>("Up").IsEnabled =
                 Get<Button>("Choose").IsEnabled = Get<Button>("Root").IsEnabled = false;
-            status.Text = "Читаем папки телефона…";
+            status.Text = Localization.Text("Читаем папки телефона…");
             try
             {
                 var entries = await transfer.List(path, lifetime.Token);
@@ -144,7 +140,7 @@ namespace Morror
                 directory = path;
                 Get<TextBlock>("Path").Text = path;
                 folders.ItemsSource = entries.Where(item => item.IsDirectory).ToArray();
-                status.Text = folders.Items.Count == 0 ? "В этой папке нет подпапок." : "";
+                status.Text = folders.Items.Count == 0 ? Localization.Text("В этой папке нет подпапок.") : "";
                 Get<Button>("Choose").IsEnabled = true;
             }
             catch (OperationCanceledException) { }

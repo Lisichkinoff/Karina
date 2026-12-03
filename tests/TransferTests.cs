@@ -111,6 +111,24 @@ class TransferTests
         bool existing = false;
         try { await transfer.Pull(entries[1].Path,destination,CancellationToken.None); } catch (IOException) { existing = true; }
         Check(existing && File.ReadAllBytes(original).SequenceEqual(File.ReadAllBytes(destination)), "A local file is not overwritten without explicit replacement");
+        string historyPath = Path.Combine(targetFolder, "history.jsonl");
+        var fixture = new Device { Serial = "TEST-PHONE", Model = "History fixture" };
+        var tracked = new FileTransfer(Path.Combine(runtime, "adb.exe"), fixture, new TransferHistory(historyPath));
+        try { await tracked.Pull(entries[1].Path, destination, CancellationToken.None); } catch (IOException) { }
+        var failure = new TransferHistory(historyPath).Load().Single();
+        Check(failure.CanRetry && failure.DeviceName == fixture.Model && failure.LocalPath == destination,
+            "A failed download persists its source device and destination for retry");
+        await tracked.Retry(failure, CancellationToken.None);
+        var retried = new TransferHistory(historyPath).Load().Single();
+        Check(retried.State == "completed" && retried.LocalPath != destination && File.Exists(destination) &&
+            File.ReadAllBytes(retried.LocalPath).SequenceEqual(File.ReadAllBytes(original)),
+            "A retry replaces the failed history entry and does not overwrite the existing download");
+        string historyUpload = Path.Combine(targetFolder, "history-upload.txt");
+        File.WriteAllText(historyUpload, "upload from history fixture");
+        var historyReceipt = await tracked.Push(historyUpload, CancellationToken.None);
+        var newest = new TransferHistory(historyPath).Load().First();
+        Check(newest.ToPhone && newest.State == "completed" && newest.RemotePath == historyReceipt.Path,
+            "A completed upload persists the verified Android destination");
         bool partialFailed = false; string failed = Path.Combine(targetFolder,"failed.png");
         File.Copy(original, Path.Combine(sourceFolder, "fail.png"));
         try { await transfer.Pull(remoteFolder + "/fail.png",failed,CancellationToken.None); } catch (IOException) { partialFailed = true; }

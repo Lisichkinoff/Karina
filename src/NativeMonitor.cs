@@ -18,17 +18,17 @@ namespace Morror
         public const int MaximumPacket = 4*1024*1024;
         public static byte[] Header(int type,int size,long pts)
         {
-            if(size<0 || size>MaximumPacket-9) throw new IOException("Слишком большой пакет монитора.");
+            if(size<0 || size>MaximumPacket-9) throw new IOException(Localization.Text("Слишком большой пакет монитора."));
             byte[] b=new byte[13];uint length=(uint)(size+9);
             for(int i=0;i<4;i++) b[i]=(byte)(length>>(24-8*i));b[4]=(byte)type;
             for(int i=0;i<8;i++) b[i+5]=(byte)((ulong)pts>>(56-8*i));return b;
         }
         public static async Task<byte[]> Read(Stream stream,int count,CancellationToken cancellation)
         {
-            if(count<0 || count>MaximumPacket) throw new IOException("Недопустимый размер пакета.");
+            if(count<0 || count>MaximumPacket) throw new IOException(Localization.Text("Недопустимый размер пакета."));
             byte[] bytes=new byte[count];for(int offset=0;offset<count;) { int n=await stream.ReadAsync(bytes,offset,count-offset,cancellation).ConfigureAwait(false);if(n==0)throw new EndOfStreamException();offset+=n; }return bytes;
         }
-        public static int Length(byte[] b) { long n=((long)b[0]<<24)|((long)b[1]<<16)|((long)b[2]<<8)|b[3];if(n<9 || n>MaximumPacket)throw new IOException("Недопустимый размер пакета.");return (int)n; }
+        public static int Length(byte[] b) { long n=((long)b[0]<<24)|((long)b[1]<<16)|((long)b[2]<<8)|b[3];if(n<9 || n>MaximumPacket)throw new IOException(Localization.Text("Недопустимый размер пакета."));return (int)n; }
     }
     // FFmpeg writes one encoded H.264 access unit per AVI video chunk.
     // The length lets us send the frame immediately, without reading the next frame.
@@ -44,7 +44,7 @@ namespace Morror
             {
                 byte[] riff = await MonitorWire.Read(stream, 12, cancellation).ConfigureAwait(false);
                 if (Tag(riff, 0) != "RIFF" || Tag(riff, 8) != "AVI ")
-                    throw new IOException("Кодировщик вернул неизвестный формат видео.");
+                    throw new IOException(Localization.Text("Кодировщик вернул неизвестный формат видео."));
 
                 while (true)
                 {
@@ -56,7 +56,7 @@ namespace Morror
                         if (Tag(kind, 0) == "movi") break;
                         length -= 4;
                     }
-                    if (length > 65536) throw new IOException("Заголовок видео слишком большой.");
+                    if (length > 65536) throw new IOException(Localization.Text("Заголовок видео слишком большой."));
                     await MonitorWire.Read(stream, (int)(length + (length & 1)), cancellation).ConfigureAwait(false);
                 }
                 started = true;
@@ -66,7 +66,7 @@ namespace Morror
                 byte[] header = await MonitorWire.Read(stream, 8, cancellation).ConfigureAwait(false);
                 uint length = BitConverter.ToUInt32(header, 4);
                 if (Tag(header, 0) != "00dc" || length > MonitorWire.MaximumPacket - 9)
-                    throw new IOException("Кодировщик вернул недопустимый видеокадр.");
+                    throw new IOException(Localization.Text("Кодировщик вернул недопустимый видеокадр."));
                 if (length == 0) continue;
                 byte[] frame = await MonitorWire.Read(stream, (int)length, cancellation).ConfigureAwait(false);
                 if ((length & 1) != 0) await MonitorWire.Read(stream, 1, cancellation).ConfigureAwait(false);
@@ -138,7 +138,7 @@ namespace Morror
             if(codec=="nvenc")return new[]{"-c:v","h264_nvenc","-preset","p1","-tune","ull","-zerolatency","1","-delay","0","-rc-lookahead","0","-rc","cbr"};
             if(codec=="mf-hw")return new[]{"-c:v","h264_mf","-hw_encoding","1","-scenario","display_remoting","-rate_control","cbr"};
             if(codec=="mf-sw")return new[]{"-c:v","h264_mf","-hw_encoding","0","-scenario","display_remoting","-rate_control","cbr"};
-            throw new ArgumentException("Неизвестный кодировщик.");
+            throw new ArgumentException(Localization.Text("Неизвестный кодировщик."));
         }
         public static async Task<string> Select(string executable,CancellationToken cancellation,int width=1920,int height=1080,int fps=60)
         {
@@ -153,7 +153,7 @@ namespace Morror
                 try {result=await Commands.RunCancellable(executable,8000,cancellation,args.ToArray()).ConfigureAwait(false);}catch(TimeoutException){}
                 if(result!=null && result.ExitCode==0)return codec;
             }
-            throw new IOException("Не найден рабочий H.264-кодировщик NVIDIA/Media Foundation. Обновите драйвер видеокарты и проверьте компоненты мультимедиа Windows.");
+            throw new IOException(Localization.Text("Не найден рабочий H.264-кодировщик NVIDIA/Media Foundation. Обновите драйвер видеокарты и проверьте компоненты мультимедиа Windows."));
         }
         static string[] CaptureArguments(MonitorCapture capture, int fps)
         {
@@ -223,7 +223,7 @@ namespace Morror
         readonly TaskCompletionSource<string> completion=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         volatile bool authenticated;
         readonly object gate=new object();
-        string status="Ожидаем подключения телефона…";
+        string status=Localization.Text("Ожидаем подключения телефона…");
         bool sustainedLowFps;
         public readonly string Token=SecondScreenProtocol.Token();
         public int Port {get;private set;}
@@ -262,7 +262,7 @@ namespace Morror
                 }
                 catch(ObjectDisposedException){break;}
                 catch(SocketException){if(lifetime.IsCancellationRequested)break;}
-                catch(Exception e){lock(gate)status="Передача прервана: "+e.Message;}
+                catch(Exception e){lock(gate)status=Localization.Text("Передача прервана: ")+e.Message;}
                 finally{if(incoming!=null)incoming.Close();lock(gate)client=null;}
                 // A disconnected authenticated receiver ends the owned display session.
                 // Invalid handshakes may be retried until the legitimate client connects.
@@ -288,13 +288,13 @@ namespace Morror
                     {
                         byte[] magic=await MonitorWire.Read(stream,8,timeout.Token).ConfigureAwait(false);
                         string token=Encoding.ASCII.GetString(await MonitorWire.Read(stream,64,timeout.Token).ConfigureAwait(false));
-                        if(Encoding.ASCII.GetString(magic)!="MRRMN001" || !SecondScreenProtocol.EqualToken(Token,token))throw new IOException("Недействительный ключ Android-клиента.");
-                        lock (gate) status = "Телефон подключён. Ожидаем первый кадр…";
+                        if(Encoding.ASCII.GetString(magic)!="MRRMN001" || !SecondScreenProtocol.EqualToken(Token,token))throw new IOException(Localization.Text("Недействительный ключ Android-клиента."));
+                        lock (gate) status = Localization.Text("Телефон подключён. Ожидаем первый кадр…");
                         authenticated=true;
                     }
                 }
                 WasapiMonitorAudio audio=null;
-                if(audioEnabled) {try{audio=await Task.Run(()=>new WasapiMonitorAudio()).ConfigureAwait(false);}catch(Exception){lock(gate)status="Видео подключено; системный звук недоступен.";}}
+                if(audioEnabled) {try{audio=await Task.Run(()=>new WasapiMonitorAudio()).ConfigureAwait(false);}catch(Exception){lock(gate)status=Localization.Text("Видео подключено; системный звук недоступен.");}}
                 Func<int,byte[],long,Task> send=async(type,body,pts)=>
                 {
                     await writer.WaitAsync(session.Token).ConfigureAwait(false);
@@ -334,7 +334,7 @@ namespace Morror
                     try { await Task.WhenAll(sendVideo, controls, audioTask).ConfigureAwait(false); } catch (Exception) { }
                     if (audio != null) audio.Dispose();
                     await release().ConfigureAwait(false);
-                    lock (gate) status = failure == null ? "Телефон отключён." : "Передача остановлена: " + failure.Message;
+                    lock (gate) status = failure == null ? Localization.Text("Телефон отключён.") : Localization.Text("Передача остановлена: ") + failure.Message;
                 }
             }
         }
@@ -356,7 +356,7 @@ namespace Morror
                         {
                             byte[] frame;
                             try { frame = await read.ConfigureAwait(false); }
-                            catch (EndOfStreamException error) { throw new IOException("Кодировщик остановлен. " + encoder.LastError, error); }
+                            catch (EndOfStreamException error) { throw new IOException(Localization.Text("Кодировщик остановлен. ") + encoder.LastError, error); }
                             queue.Add(frame, clock.ElapsedTicks * 1000000 / Stopwatch.Frequency);
                             continue;
                         }
@@ -368,9 +368,9 @@ namespace Morror
                         if (completed == controls || completed == sendVideo)
                         {
                             await completed.ConfigureAwait(false);
-                            throw new EndOfStreamException("Телефон отключён.");
+                            throw new EndOfStreamException(Localization.Text("Телефон отключён."));
                         }
-                        throw new IOException("Кодировщик не выдаёт кадры. " + encoder.LastError);
+                        throw new IOException(Localization.Text("Кодировщик не выдаёт кадры. ") + encoder.LastError);
                     }
                 }
             }
@@ -392,7 +392,7 @@ namespace Morror
                     using(heartbeat.Token.Register(()=>stream.Close()))
                     {
                         byte[] size=await MonitorWire.Read(stream,4,heartbeat.Token).ConfigureAwait(false);int length=MonitorWire.Length(size);
-                        if(length>16384)throw new IOException("Слишком большой пакет управления.");
+                        if(length>16384)throw new IOException(Localization.Text("Слишком большой пакет управления."));
                         packet=await MonitorWire.Read(stream,length,heartbeat.Token).ConfigureAwait(false);
                     }
                 }
@@ -412,9 +412,9 @@ namespace Morror
                             lock (gate)
                             {
                                 sustainedLowFps = lowSamples >= 4;
-                                status = "Монитор · " + width + " × " + height + " · лимит " + fps + " FPS · на Android "
-                                    + (firstSample ? "измеряем FPS" : measured.ToString("0.0") + " FPS") + " · "
-                                    + (codec == "mf-sw" ? "кодирование на CPU" : "аппаратное кодирование");
+                                status = Localization.Text("Монитор · ") + width + " × " + height + Localization.Text(" · лимит ") + fps + Localization.Text(" FPS · на Android ")
+                                    + (firstSample ? Localization.Text("измеряем FPS") : measured.ToString("0.0") + " FPS") + " · "
+                                    + (codec == "mf-sw" ? Localization.Text("кодирование на CPU") : Localization.Text("аппаратное кодирование"));
                             }
                             lastFrames = frames;
                             lastStats = now;
@@ -422,9 +422,9 @@ namespace Morror
                     }
                     continue;
                 }
-                if(packet[0]!=16)throw new IOException("Неизвестный пакет управления.");
+                if(packet[0]!=16)throw new IOException(Localization.Text("Неизвестный пакет управления."));
                 var frame=SecondScreenProtocol.Json().Deserialize<ScreenTouchFrame>(Encoding.UTF8.GetString(packet,9,packet.Length-9));
-                if(!state.Accept(frame))throw new IOException("Нарушен порядок касаний.");
+                if(!state.Accept(frame))throw new IOException(Localization.Text("Нарушен порядок касаний."));
                 await touch(frame).ConfigureAwait(false);
             }
         }

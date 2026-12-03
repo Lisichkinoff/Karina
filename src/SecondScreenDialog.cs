@@ -52,7 +52,7 @@ namespace Morror
         internal SecondScreenDialog(Window owner, string adb, Device device, bool embedded)
         {
             this.adb=adb;initialDevice=device;
-            using(var source=Assembly.GetExecutingAssembly().GetManifestResourceStream("SecondScreenPage.xaml"))content=(UserControl)System.Windows.Markup.XamlReader.Load(source);
+            content = LocalizedXaml.Load<UserControl>("SecondScreenPage.xaml");
             window = embedded ? owner : CreateStandaloneWindow(owner, content);
             Get<Button>("MonitorStart").Click+=async(s,e)=>await Start();
             Get<Button>("MonitorResume").Click+=async(s,e)=>await StartMonitor(true);
@@ -93,8 +93,7 @@ namespace Morror
         static Window CreateStandaloneWindow(Window owner, UserControl page)
         {
             Window dialog;
-            using (var source = Assembly.GetExecutingAssembly().GetManifestResourceStream("SecondScreenWindow.xaml"))
-                dialog = (Window)System.Windows.Markup.XamlReader.Load(source);
+            dialog = LocalizedXaml.Load<Window>("SecondScreenWindow.xaml");
             dialog.Resources = owner.Resources;
             dialog.Owner = owner;
             dialog.Icon = owner.Icon;
@@ -123,7 +122,7 @@ namespace Morror
         {
             if (busy || installingApk)
             {
-                Status("Дождитесь завершения установки или подключения.");
+                Status(Localization.Text("Дождитесь завершения установки или подключения."));
                 return false;
             }
             if (Active) await Stop();
@@ -138,7 +137,7 @@ namespace Morror
         {
             internal Device Phone;
             internal ScreenNetwork Network;
-            public string Label { get { return Phone != null ? Phone.Model + (Phone.Wireless ? " · через беспроводную отладку" : " · через USB") : "По локальной сети · " + Network; } }
+            public string Label { get { return Phone != null ? Phone.Model + (Phone.Wireless ? Localization.Text(" · через беспроводную отладку") : Localization.Text(" · через USB")) : Localization.Text("По локальной сети · ") + Network; } }
         }
 
         ApkTarget SelectedApkTarget { get { return Get<ComboBox>("MonitorApkNetwork").SelectedItem as ApkTarget; } }
@@ -148,7 +147,7 @@ namespace Morror
             int selection = StopApkDownload();
             var status = Get<TextBlock>("MonitorApkStatus");
             Get<Button>("MonitorApkInstall").Visibility = Visibility.Collapsed;
-            status.Text = "Ищем подключённый Android и адреса ПК…";
+            status.Text = Localization.Text("Ищем подключённый Android и адреса ПК…");
             try
             {
                 Device[] phones = new Device[0];
@@ -193,7 +192,7 @@ namespace Morror
             Get<Button>("MonitorApkFirewall").Visibility = Visibility.Collapsed;
             if (target == null)
             {
-                status.Text = "Подключите Android с разрешённой отладкой по USB или Wi-Fi либо подключите ПК к локальной сети. Затем нажмите «Обновить».";
+                status.Text = Localization.Text("Подключите Android с разрешённой отладкой по USB или Wi-Fi либо подключите ПК к локальной сети. Затем нажмите «Обновить».");
                 return;
             }
             MonitorApkDownload download = null;
@@ -206,7 +205,7 @@ namespace Morror
                 var url = download.Url;
                 if (direct)
                 {
-                    status.Text = "Открываем передачу APK через отладку Android…";
+                    status.Text = Localization.Text("Открываем передачу APK через отладку Android…");
                     phonePort = await AndroidMonitorClient.OpenDownloadTunnel(adb, target.Phone.Serial, url.Port);
                     url = download.PhoneUrl(phonePort);
                 }
@@ -216,14 +215,14 @@ namespace Morror
                     Get<Border>("MonitorApkCode").Visibility = Visibility.Visible;
                     Get<Button>("MonitorApkFirewall").Visibility = direct ? Visibility.Collapsed : Visibility.Visible;
                     status.Text = direct
-                        ? "Отсканируйте код на выбранном телефоне или установите APK кнопкой ниже. Код действует 5 минут."
-                        : "Код действует 5 минут. Если телефон не открывает ссылку, нажмите «Разрешить скачивание в Windows».";
+                        ? Localization.Text("Отсканируйте код на выбранном телефоне или установите APK кнопкой ниже. Код действует 5 минут.")
+                        : Localization.Text("Код действует 5 минут. Если телефон не открывает ссылку, нажмите «Разрешить скачивание в Windows».");
                     await download.Completion;
                     if (selection == apkSelection)
                     {
                         StopApkDownload();
                         if (direct) Get<Button>("MonitorApkInstall").Visibility = Visibility.Visible;
-                        status.Text = "Код истёк. Нажмите «Обновить», чтобы получить новый.";
+                        status.Text = Localization.Text("Код истёк. Нажмите «Обновить», чтобы получить новый.");
                     }
                 }
             }
@@ -233,7 +232,7 @@ namespace Morror
                 {
                     StopApkDownload();
                     Get<Button>("MonitorApkInstall").Visibility = target.Phone != null ? Visibility.Visible : Visibility.Collapsed;
-                    status.Text = "Не удалось открыть скачивание APK. " + error.Message;
+                    status.Text = Localization.Text("Не удалось открыть скачивание APK. ") + error.Message;
                 }
             }
             if (phonePort != 0) await AndroidMonitorClient.CloseDownloadTunnel(adb, target.Phone.Serial, phonePort);
@@ -264,12 +263,12 @@ namespace Morror
             Buttons();
             try
             {
-                status.Text = "Устанавливаем Karina. Если Android спросит разрешение, подтвердите его.";
+                status.Text = Localization.Text("Устанавливаем Karina. Если Android спросит разрешение, подтвердите его.");
                 await AndroidMonitorClient.Install(adb, target.Phone.Serial, MonitorApkPath);
                 if (selection == apkSelection)
                 {
                     StopApkDownload();
-                    status.Text = "Karina установлен на " + target.Phone.Model + ".";
+                    status.Text = Localization.Text("Karina установлен на ") + target.Phone.Model + ".";
                 }
             }
             catch (Exception error) { if (selection == apkSelection) status.Text = error.Message; }
@@ -300,8 +299,8 @@ namespace Morror
                             return false;
                         });
                         if (apkDownload != download) return;
-                        if (!allowed) throw new IOException("Windows не добавила временное разрешение.");
-                        status.Text = "Доступ в локальной сети разрешён на время действия кода. Отсканируйте его снова.";
+                        if (!allowed) throw new IOException(Localization.Text("Windows не добавила временное разрешение."));
+                        status.Text = Localization.Text("Доступ в локальной сети разрешён на время действия кода. Отсканируйте его снова.");
                     }
                 }
             }
@@ -309,7 +308,7 @@ namespace Morror
             {
                 if (apkDownload != download) return;
                 if (apkFirewallStop != null) { apkFirewallStop.Set(); apkFirewallStop.Dispose(); apkFirewallStop = null; }
-                status.Text = error.Message + " Если Android уже подключён к Karina, выберите его в списке и нажмите «Установить».";
+                status.Text = error.Message + Localization.Text(" Если Android уже подключён к Karina, выберите его в списке и нажмите «Установить».");
             }
             finally { button.IsEnabled = true; }
         }
@@ -317,14 +316,14 @@ namespace Morror
         void UpdateHint()
         {
             bool wifi=Get<ComboBox>("MonitorTransport").SelectedIndex==1;
-            Get<TextBlock>("MonitorConnectionHint").Text=wifi?"Если Android уже есть в списке, выберите его и включите монитор. Для нового телефона откройте «Беспроводная отладка» в настройках Android.":"Подключите USB, разблокируйте телефон и разрешите отладку. Изображение, звук и касания идут по кабелю.";
+            Get<TextBlock>("MonitorConnectionHint").Text=wifi?Localization.Text("Если Android уже есть в списке, выберите его и включите монитор. Для нового телефона откройте «Беспроводная отладка» в настройках Android."):Localization.Text("Подключите USB, разблокируйте телефон и разрешите отладку. Изображение, звук и касания идут по кабелю.");
             Get<Button>("MonitorQr").Visibility=wifi?Visibility.Visible:Visibility.Collapsed;
         }
         void UpdateDriver()
         {
             Get<TextBlock>("MonitorDriverStatus").Text = VirtualMonitorDriver.Installed
-                ? "Драйвер установлен. При запуске второго экрана Windows запросит разрешение включить его."
-                : "Установите компонент, чтобы Windows могла создать дополнительный монитор.";
+                ? Localization.Text("Драйвер установлен. При запуске второго экрана Windows запросит разрешение включить его.")
+                : Localization.Text("Установите компонент, чтобы Windows могла создать дополнительный монитор.");
             Get<Button>("MonitorHideDriver").Visibility = VirtualMonitorDriver.Enabled && driverWorker == null && server == null
                 ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -362,23 +361,23 @@ namespace Morror
             catch(Exception e){Status(e.Message);}
             finally{busy=false;Buttons();}
             await Refresh(result!=null&&result.Connected?result.Address:null);
-            if (result != null && result.Connected) Status("Телефон подключён. Нажмите «Включить дополнительный монитор».");
+            if (result != null && result.Connected) Status(Localization.Text("Телефон подключён. Нажмите «Включить дополнительный монитор»."));
         }
         async Task InstallDriver()
         {
             if(busy||server!=null)return;busy=true;Buttons();
             try
             {
-                Status("Подтвердите установку подписанного компонента в запросе Windows.");
+                Status(Localization.Text("Подтвердите установку подписанного компонента в запросе Windows."));
                 using(var preserve=VirtualMonitorDriver.PreservePhysicalModes())
                 {
                 using(var install=Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location,"--install-monitor-driver"){UseShellExecute=true,Verb="runas"}))
-                {await Task.Run(()=>install.WaitForExit());if(install.ExitCode!=0)throw new IOException("Установка компонента не завершена. Проверьте сообщение Windows.");}
+                {await Task.Run(()=>install.WaitForExit());if(install.ExitCode!=0)throw new IOException(Localization.Text("Установка компонента не завершена. Проверьте сообщение Windows."));}
                 for(int i=0;i<30&&!VirtualMonitorDriver.Installed;i++)await Task.Delay(300);
                 }
-                UpdateDriver();Status("Компонент установлен. Теперь можно включить дополнительный монитор.");
+                UpdateDriver();Status(Localization.Text("Компонент установлен. Теперь можно включить дополнительный монитор."));
             }
-            catch(System.ComponentModel.Win32Exception){Status("Установка отменена или Windows не предоставила права администратора.");}
+            catch(System.ComponentModel.Win32Exception){Status(Localization.Text("Установка отменена или Windows не предоставила права администратора."));}
             catch(Exception e){Status(e.Message);}
             finally{busy=false;Buttons();}
         }
@@ -392,11 +391,11 @@ namespace Morror
                 { UseShellExecute = true, Verb = "runas" }))
                 {
                     await Task.Run(() => worker.WaitForExit());
-                    if (worker.ExitCode != 0) throw new IOException("Не удалось скрыть виртуальный монитор.");
+                    if (worker.ExitCode != 0) throw new IOException(Localization.Text("Не удалось скрыть виртуальный монитор."));
                 }
                 displayActivated = false;
                 sessionDisplay = null;
-                Status("Виртуальный монитор скрыт из параметров дисплея Windows.");
+                Status(Localization.Text("Виртуальный монитор скрыт из параметров дисплея Windows."));
             }
             catch (Exception error) { Status(error.Message); }
             finally { busy = false; UpdateDriver(); Buttons(); }
@@ -420,7 +419,7 @@ namespace Morror
                         if (ready.WaitOne(100)) return true;
                     return false;
                 });
-                if (!enabled) throw new IOException("Windows не включила драйвер виртуального монитора.");
+                if (!enabled) throw new IOException(Localization.Text("Windows не включила драйвер виртуального монитора."));
             }
         }
 
@@ -444,7 +443,7 @@ namespace Morror
                 if (driverWorker == null) return;
                 var worker = driverWorker;
                 if (!await Task.Run(() => worker.WaitForExit(12000)) || worker.ExitCode != 0 && VirtualMonitorDriver.Enabled)
-                    throw new IOException("Драйвер виртуального монитора остался включён. Нажмите «Скрыть виртуальный монитор».");
+                    throw new IOException(Localization.Text("Драйвер виртуального монитора остался включён. Нажмите «Скрыть виртуальный монитор»."));
             }
             finally
             {
@@ -466,12 +465,12 @@ namespace Morror
                 if (resume)
                 {
                     var previous = interruptedSession;
-                    Status("Ищем " + previous.Device.Model + "…");
+                    Status(Localization.Text("Ищем ") + previous.Device.Model + "…");
                     var devices = await Commands.ListDevices(adb, CancellationToken.None);
                     var available = devices.FirstOrDefault(d => d.Ready && d.SameConnection(previous.Device));
                     if (available == null)
                     {
-                        Status("Подключите " + previous.Device.Model + " снова по " + (previous.Device.Wireless ? "Wi-Fi" : "USB") + " и нажмите «Возобновить».");
+                        Status(Localization.Text("Подключите ") + previous.Device.Model + Localization.Text(" снова по ") + (previous.Device.Wireless ? "Wi-Fi" : "USB") + Localization.Text(" и нажмите «Возобновить»."));
                         busy = false; Buttons();
                         return;
                     }
@@ -485,9 +484,9 @@ namespace Morror
                     Get<CheckBox>("MonitorAudio").IsChecked = previous.Audio;
                 }
                 activeDevice=Get<ComboBox>("MonitorDevices").SelectedItem as Device;
-                if(activeDevice==null)throw new IOException("Подключите телефон по USB или QR-коду и выберите его в списке.");
+                if(activeDevice==null)throw new IOException(Localization.Text("Подключите телефон по USB или QR-коду и выберите его в списке."));
                 bool wifi=Get<ComboBox>("MonitorTransport").SelectedIndex==1;
-                if(activeDevice.Wireless!=wifi)throw new IOException("Выберите телефон с соответствующим подключением USB или Wi-Fi.");
+                if(activeDevice.Wireless!=wifi)throw new IOException(Localization.Text("Выберите телефон с соответствующим подключением USB или Wi-Fi."));
                 var settings = new MonitorSession
                 {
                     Device = activeDevice,
@@ -497,19 +496,19 @@ namespace Morror
                     Audio = Get<CheckBox>("MonitorAudio").IsChecked == true
                 };
                 string apk=MonitorApkPath,ffmpeg=Path.Combine(runtime,"ffmpeg.exe");
-                if(!File.Exists(apk)||!File.Exists(ffmpeg))throw new IOException("В сборке нет нативного Android-клиента или кодировщика. Распакуйте всю новую сборку Karina.");
-                if(!VirtualMonitorDriver.Installed)throw new IOException("Сначала нажмите «Установить компонент монитора». Браузер и ручная трансляция экрана не используются.");
-                Status("Определяем размер экрана телефона…");
+                if(!File.Exists(apk)||!File.Exists(ffmpeg))throw new IOException(Localization.Text("В сборке нет нативного Android-клиента или кодировщика. Распакуйте всю новую сборку Karina."));
+                if(!VirtualMonitorDriver.Installed)throw new IOException(Localization.Text("Сначала нажмите «Установить компонент монитора». Браузер и ручная трансляция экрана не используются."));
+                Status(Localization.Text("Определяем размер экрана телефона…"));
                 var info=await DeviceCapabilities.Read(adb,activeDevice.Serial,CancellationToken.None);
                 var resolution=MonitorResolution.ForDevice(info.Width,info.Height,settings.Quality);
                 int fps=settings.FrameRate==0?30:60;
-                if(info.ApiLevel>0&&info.ApiLevel<26)throw new IOException("Karina требует Android 8.0 или новее. На устройстве Android "+info.AndroidVersion+".");
-                Status("Проверяем версию Karina на телефоне…");
+                if(info.ApiLevel>0&&info.ApiLevel<26)throw new IOException(Localization.Text("Karina требует Android 8.0 или новее. На устройстве Android ")+info.AndroidVersion+".");
+                Status(Localization.Text("Проверяем версию Karina на телефоне…"));
                 await AndroidMonitorClient.EnsureInstalled(adb, activeDevice.Serial, apk, () =>
-                    Status("Устанавливаем Karina. Разблокируйте телефон и подтвердите установку, если появится запрос…"));
-                Status("Подготавливаем виртуальный монитор. Подтвердите запрос Windows.");
+                    Status(Localization.Text("Устанавливаем Karina. Разблокируйте телефон и подтвердите установку, если появится запрос…")));
+                Status(Localization.Text("Подготавливаем виртуальный монитор. Подтвердите запрос Windows."));
                 await EnableSessionDriver();
-                Status("Настраиваем виртуальный монитор Windows: "+resolution.Width+" × "+resolution.Height+"…");
+                Status(Localization.Text("Настраиваем виртуальный монитор Windows: ")+resolution.Width+" × "+resolution.Height+"…");
                 displayActivated=true;
                 ScreenChoice screen=null;
                 using(var preserve=VirtualMonitorDriver.PreservePhysicalModes())
@@ -517,7 +516,7 @@ namespace Morror
                 await EnsureResolution(resolution.Width,resolution.Height,fps);
                 VirtualMonitorDriver.Attach(resolution.Width,resolution.Height,fps);
                 for(int i=0;i<30;i++){screen=VirtualMonitorDriver.Screens().FirstOrDefault();if(screen!=null)break;await Task.Delay(200);}
-                if(screen==null)throw new IOException("Не найден виртуальный монитор. Физические экраны передаваться не будут.");
+                if(screen==null)throw new IOException(Localization.Text("Не найден виртуальный монитор. Физические экраны передаваться не будут."));
                 sessionDisplay=screen.DeviceName;
                 VirtualMonitorDriver.SetMode(screen.DeviceName,resolution.Width,resolution.Height,fps);
                 for(int i=0;i<30;i++)
@@ -526,24 +525,24 @@ namespace Morror
                     if(screen!=null&&screen.Bounds.Width==resolution.Width&&screen.Bounds.Height==resolution.Height)break;
                 }
                 if(screen==null||screen.Bounds.Width!=resolution.Width||screen.Bounds.Height!=resolution.Height)
-                    throw new IOException("Windows не подтвердила размер "+resolution.Width+" × "+resolution.Height+". Текущий размер: "+(screen==null?"монитор отключён":screen.Bounds.Width+" × "+screen.Bounds.Height)+". Karina уже установлен на Android. Попробуйте включить монитор повторно.");
+                    throw new IOException(Localization.Text("Windows не подтвердила размер ")+resolution.Width+" × "+resolution.Height+Localization.Text(". Текущий размер: ")+(screen==null?Localization.Text("монитор отключён"):screen.Bounds.Width+" × "+screen.Bounds.Height)+Localization.Text(". Karina уже установлен на Android. Попробуйте включить монитор повторно."));
                 }
-                Status("Проверяем H.264-кодировщик…");string codec=await NativeMonitorEncoder.Select(ffmpeg,CancellationToken.None,resolution.Width,resolution.Height,fps);
+                Status(Localization.Text("Проверяем H.264-кодировщик…"));string codec=await NativeMonitorEncoder.Select(ffmpeg,CancellationToken.None,resolution.Width,resolution.Height,fps);
                 var capture=await NativeMonitorEncoder.SelectCapture(ffmpeg,codec,screen,resolution.Width,resolution.Height,fps);
                 if(settings.Touch)injection=new ScreenTouchInjection(screen.Bounds);
                 server=new NativeMonitorServer(ffmpeg,codec,screen,resolution.Width,resolution.Height,fps,settings.Audio,async frame=>
                 {
                     if(injection!=null)await window.Dispatcher.InvokeAsync(()=>
                     {
-                        if (!VirtualMonitorDriver.HasBounds(screen)) throw new IOException("Расположение экрана изменилось. Перезапустите монитор.");
+                        if (!VirtualMonitorDriver.HasBounds(screen)) throw new IOException(Localization.Text("Расположение экрана изменилось. Перезапустите монитор."));
                         if (injection != null) injection.Apply(frame);
                     });
                 },async()=>{if(injection!=null)await window.Dispatcher.InvokeAsync(()=>injection.Cancel());},false,capture);
                 server.Start();
                 var reverse=await Commands.Run(adb,8000,"-s",activeDevice.Serial,"reverse","--no-rebind","tcp:"+server.Port,"tcp:"+server.Port);
-                if(reverse.ExitCode!=0)throw new IOException("Не удалось создать туннель монитора. "+reverse.Combined);reversePort=server.Port;
+                if(reverse.ExitCode!=0)throw new IOException(Localization.Text("Не удалось создать туннель монитора. ")+reverse.Combined);reversePort=server.Port;
                 var launch=await Commands.Run(adb,10000,"-s",activeDevice.Serial,"shell","am","start","-n","ru.morror.monitor/.MonitorActivity","--ei","port",server.Port.ToString(),"--es","token",server.Token);
-                if(launch.ExitCode!=0||launch.Combined.Contains("Error"))throw new IOException("Не удалось открыть Karina на телефоне.");
+                if(launch.ExitCode!=0||launch.Combined.Contains("Error"))throw new IOException(Localization.Text("Не удалось открыть Karina на телефоне."));
                 activeSettings = settings;
                 interruptedSession = null;
                 clientDeadline=DateTime.UtcNow.AddSeconds(20);timer.Start();Status(server.Status);
@@ -573,18 +572,18 @@ namespace Morror
                 string status = server.Status;
                 if (server.SustainedLowFps)
                     status += activeDevice != null && activeDevice.Wireless
-                        ? "\nЧастота кадров снизилась. Попробуйте USB или меньшее разрешение при следующем запуске."
-                        : "\nЧастота кадров снизилась. Попробуйте меньшее разрешение при следующем запуске.";
+                        ? Localization.Text("\nЧастота кадров снизилась. Попробуйте USB или меньшее разрешение при следующем запуске.")
+                        : Localization.Text("\nЧастота кадров снизилась. Попробуйте меньшее разрешение при следующем запуске.");
                 Status(status);
                 return;
             }
-            string message=ended?"Устройство отключено. "+server.Status:"Android-клиент не подключился за 20 секунд. Разблокируйте устройство и повторите запуск.";
+            string message=ended?Localization.Text("Устройство отключено. ")+server.Status:Localization.Text("Android-клиент не подключился за 20 секунд. Разблокируйте устройство и повторите запуск.");
             busy=true;Buttons();
             interruptedSession = activeSettings;
             try
             {
                 await Cleanup();
-                Status(message + " Виртуальный монитор отключён." + (interruptedSession == null ? "" : " Подключите телефон снова и нажмите «Возобновить»."));
+                Status(message + Localization.Text(" Виртуальный монитор отключён.") + (interruptedSession == null ? "" : Localization.Text(" Подключите телефон снова и нажмите «Возобновить».")));
             }
             catch(Exception error){Status(message+"\n"+error.Message);}
             finally{busy=false;Buttons();}
@@ -592,19 +591,19 @@ namespace Morror
         async Task EnsureResolution(int width,int height,int fps)
         {
             if(VirtualMonitorDriver.SupportsMode(width,height,fps))return;
-            Status("Добавляем разрешение "+width+" × "+height+" для этого устройства. Подтвердите запрос Windows; для уже добавленных размеров он больше не нужен.");
+            Status(Localization.Text("Добавляем разрешение ")+width+" × "+height+Localization.Text(" для этого устройства. Подтвердите запрос Windows; для уже добавленных размеров он больше не нужен."));
             try
             {
                 using(var configure=Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location,Protocol.Arguments(new[]{"--configure-monitor-mode",width.ToString(),height.ToString(),fps.ToString()})){UseShellExecute=true,Verb="runas"}))
-                {await Task.Run(()=>configure.WaitForExit());if(configure.ExitCode!=0)throw new IOException("Windows не добавила разрешение устройства. Проверьте сообщение компонента монитора.");}
+                {await Task.Run(()=>configure.WaitForExit());if(configure.ExitCode!=0)throw new IOException(Localization.Text("Windows не добавила разрешение устройства. Проверьте сообщение компонента монитора."));}
             }
-            catch(System.ComponentModel.Win32Exception){throw new IOException("Добавление разрешения отменено. Разрешите изменение компонента монитора для работы на весь экран устройства.");}
+            catch(System.ComponentModel.Win32Exception){throw new IOException(Localization.Text("Добавление разрешения отменено. Разрешите изменение компонента монитора для работы на весь экран устройства."));}
             for(int i=0;i<60;i++)
             {
                 try{if(VirtualMonitorDriver.SupportsMode(width,height,fps))return;}catch(IOException){}
                 await Task.Delay(200);
             }
-            throw new IOException("Драйвер пока не сообщил новый размер экрана. Перезагрузите ПК и повторите запуск.");
+            throw new IOException(Localization.Text("Драйвер пока не сообщил новый размер экрана. Перезагрузите ПК и повторите запуск."));
         }
         async Task Cleanup()
         {
@@ -624,7 +623,7 @@ namespace Morror
                         if(display==null)VirtualMonitorDriver.DetachIdleScreens();
                         else VirtualMonitorDriver.Detach(display);
                         if(!VirtualMonitorDriver.Screens().Any(s=>display==null||s.DeviceName==display))break;
-                        if(attempt==2)throw new IOException("Windows оставила виртуальный монитор активным. Нажмите «Стоп», чтобы повторить отключение.");
+                        if(attempt==2)throw new IOException(Localization.Text("Windows оставила виртуальный монитор активным. Нажмите «Стоп», чтобы повторить отключение."));
                         await Task.Delay(200);
                     }
                 }
@@ -645,6 +644,6 @@ namespace Morror
             if(reversePort!=0&&activeDevice!=null){int port=reversePort;reversePort=0;try{await Commands.Run(adb,5000,"-s",activeDevice.Serial,"reverse","--remove","tcp:"+port);}catch(Exception){}}
             if(failure!=null)throw failure;
         }
-        async Task Stop(){if(busy)return;if(server!=null)interruptedSession=null;busy=true;Buttons();try{await Cleanup();Status("Монитор остановлен. Туннель и сенсорное управление отключены.");}catch(Exception error){Status(error.Message);}finally{busy=false;Buttons();}}
+        async Task Stop(){if(busy)return;if(server!=null)interruptedSession=null;busy=true;Buttons();try{await Cleanup();Status(Localization.Text("Монитор остановлен. Туннель и сенсорное управление отключены."));}catch(Exception error){Status(error.Message);}finally{busy=false;Buttons();}}
     }
 }

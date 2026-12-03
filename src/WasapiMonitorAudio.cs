@@ -21,7 +21,7 @@ namespace Morror
             {
                 sourceChannels=(ushort)Marshal.ReadInt16(format,2);SampleRate=Marshal.ReadInt32(format,4);blockAlign=(ushort)Marshal.ReadInt16(format,12);bits=(ushort)Marshal.ReadInt16(format,14);
                 int tag=(ushort)Marshal.ReadInt16(format,0);floating=tag==3 || (tag==0xfffe && Marshal.ReadInt32(format,24)==3);
-                if(sourceChannels<1 || sourceChannels>16 || SampleRate<8000 || SampleRate>192000 || (bits!=16 && bits!=24 && bits!=32))throw new InvalidOperationException("Формат системного звука не поддерживается.");
+                if(sourceChannels<1 || sourceChannels>16 || SampleRate<8000 || SampleRate>192000 || (bits!=16 && bits!=24 && bits!=32))throw new InvalidOperationException(Localization.Text("Формат системного звука не поддерживается."));
                 Check(client.Initialize(0,0x20000,1000000,0,format,IntPtr.Zero));
                 iid=typeof(IAudioCaptureClient).GUID;Check(client.GetService(ref iid,out result));capture=(IAudioCaptureClient)result;
             }
@@ -46,7 +46,7 @@ namespace Morror
                                 byte[] converted;
                                 try
                                 {
-                                    if(count>SampleRate)throw new InvalidOperationException("Недопустимый аудиобуфер.");
+                                    if(count>SampleRate)throw new InvalidOperationException(Localization.Text("Недопустимый аудиобуфер."));
                                     var raw=new byte[count*blockAlign];if((flags&2)==0)Marshal.Copy(pointer,raw,0,raw.Length);
                                     converted=StereoFloat(raw,(int)count,sourceChannels,bits,floating,blockAlign);
                                 }

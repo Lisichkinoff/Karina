@@ -1,0 +1,45 @@
+<UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Foreground="#F2EFFA" UseLayoutRounding="True">
+  <Grid>
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <WrapPanel Margin="0,0,0,12">
+      <Button x:Name="Refresh" Content="Обновить" Margin="0,0,8,0"/>
+      <Button x:Name="Folder" Content="Папка записей"/>
+    </WrapPanel>
+    <Grid Grid.Row="1">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="1.1*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <ListBox x:Name="Recordings" Background="#292837" BorderBrush="#4C465B" Foreground="#F2EFFA"
+               AutomationProperties.Name="Библиотека записей" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+        <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></ListBox.ItemContainerStyle>
+        <ListBox.ItemTemplate><DataTemplate>
+          <StackPanel Margin="7,5">
+            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
+            <TextBlock Text="{Binding Details}" Foreground="#C3B9D2" FontSize="12" Margin="0,3,0,0"/>
+          </StackPanel>
+        </DataTemplate></ListBox.ItemTemplate>
+      </ListBox>
+      <Grid Grid.Column="2">
+        <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <Border Background="#1B1C26" BorderBrush="#4C465B" BorderThickness="1" CornerRadius="10">
+          <Grid Margin="8">
+            <Image x:Name="Preview" Stretch="Uniform"/>
+            <TextBlock x:Name="PreviewStatus" Text="Выберите запись" Foreground="#C3B9D2" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+          </Grid>
+        </Border>
+        <WrapPanel Grid.Row="1" Margin="0,10,0,0">
+          <Button x:Name="Play" Content="Воспроизвести" IsEnabled="False" Margin="0,0,8,6"/>
+          <Button x:Name="Reveal" Content="Показать в Проводнике" IsEnabled="False" Margin="0,0,0,6"/>
+        </WrapPanel>
+        <DockPanel Grid.Row="2" Margin="0,4,0,0">
+          <Button x:Name="Rename" DockPanel.Dock="Right" Content="Переименовать" IsEnabled="False" Margin="8,0,0,0"/>
+          <TextBox x:Name="RecordingName" IsEnabled="False" VerticalContentAlignment="Center"
+                   AutomationProperties.Name="Имя записи без расширения"/>
+        </DockPanel>
+      </Grid>
+    </Grid>
+    <TextBlock x:Name="Status" Grid.Row="2" Foreground="#C3B9D2" Margin="0,10,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+  </Grid>
+</UserControl>

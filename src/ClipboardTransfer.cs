@@ -44,7 +44,7 @@ namespace Morror
         public static DataObject FileData(string path, out bool imageIncluded)
         {
             path = Path.GetFullPath(path);
-            if (!File.Exists(path)) throw new FileNotFoundException("Файл для копирования не найден.");
+            if (!File.Exists(path)) throw new FileNotFoundException(Localization.Text("Файл для копирования не найден."));
             var data = new DataObject();
             data.SetFileDropList(new StringCollection { path });
             data.SetData("Preferred DropEffect", new MemoryStream(new byte[] { 1,0,0,0 }));
@@ -81,16 +81,8 @@ namespace Morror
             cancellation.ThrowIfCancellationRequested();
             bool image;
             var data = FileData(path, out image);
-            for (int attempt = 0; ; attempt++)
-            {
-                cancellation.ThrowIfCancellationRequested();
-                try { Clipboard.SetDataObject(data, true); return image; }
-                catch (ExternalException)
-                {
-                    if (attempt >= 3) throw new IOException("Буфер Windows занят другим приложением. Повторите копирование.");
-                }
-                await Task.Delay(100, cancellation);
-            }
+            await ClipboardData.Write(data, cancellation);
+            return image;
         }
     }
 }
