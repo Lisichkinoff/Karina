@@ -32,7 +32,7 @@ namespace Morror
         const string Core = "iPhoneMirror.Core.dll";
         const uint Api = 18;
         const uint CompatibleUsbProjection = 2;
-        internal const string ReceiverName = "Morror";
+        internal const string ReceiverName = "Karina";
         IntPtr module;
         ulong session;
         bool initialized, listening, preciseTimer;
@@ -47,13 +47,13 @@ namespace Morror
         {
             if (initialized) return;
             string path = Path.Combine(directory, Core);
-            if (!File.Exists(path)) throw new IOException("В сборке отсутствует компонент iPhone. Установите полный пакет Morror.");
+            if (!File.Exists(path)) throw new IOException("В сборке отсутствует компонент iPhone. Установите полный пакет Karina.");
             // Resolve native dependencies from the bundled core directory and System32.
             module = LoadLibraryEx(path, IntPtr.Zero, 0x100 | 0x800);
             if (module == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "Не удалось загрузить компонент iPhone.");
             try
             {
-                if (im_api_version() != Api) throw new IOException("Версия компонента iPhone не соответствует этой сборке Morror.");
+                if (im_api_version() != Api) throw new IOException("Версия компонента iPhone не соответствует этой сборке Karina.");
                 Check(im_initialize(), "Не удалось запустить компонент iPhone");
                 initialized = true;
             }

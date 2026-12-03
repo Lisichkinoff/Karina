@@ -70,7 +70,7 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
         surface.setOnTouchListener((v,e)->touch(e));
         root.addOnLayoutChangeListener((v,a,b,c,d,e,f,g,h)->resize());
         setContentView(root); immersive();
-        show("Morror · дополнительный монитор\nПодключите телефон в Morror на ПК по USB или QR-коду и включите второй экран.");
+        show("Karina · дополнительный монитор\nПодключите телефон в Karina на ПК по USB или QR-коду и включите второй экран.");
     }
     private void immersive() { getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_STABLE); }
     @Override public void onWindowFocusChanged(boolean focus) { super.onWindowFocusChanged(focus); if(focus) immersive(); }
@@ -93,7 +93,7 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
         if(port<1 || port>65535 || token==null || !token.matches("[a-f0-9]{64}")) return;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         closed=false; sequence=0;decodedFrames=0;renderedFrames=0;videoClockOffsetUs=Long.MAX_VALUE; fingers.clear(); synchronized(controls){controls.clear();}
-        receiver=new Thread(()->receive(port,token),"Morror video"); receiver.start();
+        receiver=new Thread(()->receive(port,token),"Karina video"); receiver.start();
     }
     private void receive(int port,String token) {
         try {
@@ -101,7 +101,7 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
             Socket connection=new Socket(); socket=connection; connection.setTcpNoDelay(true); connection.connect(new InetSocketAddress("127.0.0.1",port),6000); connection.setSoTimeout(15000);
             DataOutputStream out=new DataOutputStream(new BufferedOutputStream(connection.getOutputStream(),8192));
             out.write("MRRMN001".getBytes("US-ASCII")); out.write(token.getBytes("US-ASCII")); out.flush(); connected=true;android.util.Log.i("MorrorMonitor","Native transport connected");
-            sender=new Thread(()->send(out),"Morror touch"); sender.start();
+            sender=new Thread(()->send(out),"Karina touch"); sender.start();
             DataInputStream in=new DataInputStream(new BufferedInputStream(connection.getInputStream(),65536));
             while(!closed) {
                 int length=in.readInt(); if(length<9 || length>4*1024*1024) throw new IOException("Недопустимый размер пакета");
@@ -119,7 +119,7 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
                 } else if(type==2) enqueueAudio(data);
                 else if(type==3) throw new IOException(new String(data,"UTF-8"));
             }
-        } catch(Exception e) { if(!closed) {android.util.Log.e("MorrorMonitor","Native receiver stopped",e);show("Передача остановлена\n"+(e.getMessage()==null?"Проверьте подключение и включите экран в Morror на ПК.":e.getMessage()));} }
+        } catch(Exception e) { if(!closed) {android.util.Log.e("MorrorMonitor","Native receiver stopped",e);show("Передача остановлена\n"+(e.getMessage()==null?"Проверьте подключение и включите экран в Karina на ПК.":e.getMessage()));} }
         finally { connected=false; closeSocket(); releaseMedia();runOnUiThread(()->getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)); }
     }
     private static byte[] nal(byte[] data,int type) {
@@ -142,7 +142,7 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
         MediaCodec codec=MediaCodec.createDecoderByType("video/avc");
         try {codec.configure(f,surface.getHolder().getSurface(),null,0);codec.start();}
         catch(Exception error){codec.release();throw error;}
-        decoder=codec;decoderThread=new Thread(()->drainDecoder(codec),"Morror decoder");decoderThread.start();
+        decoder=codec;decoderThread=new Thread(()->drainDecoder(codec),"Karina decoder");decoderThread.start();
     }
     private void decode(byte[] data,long pts) throws Exception {
         int slot=decoder.dequeueInputBuffer(150000);
@@ -173,7 +173,7 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
     }
     private void enqueueAudio(byte[] data) {
         if(sampleRate<8000 || sampleRate>192000 || channels<1 || channels>2) return;
-        if(audioThread==null) { audioThread=new Thread(()->playAudio(),"Morror audio");audioThread.start(); }
+        if(audioThread==null) { audioThread=new Thread(()->playAudio(),"Karina audio");audioThread.start(); }
         if(!audioQueue.offer(data)) {audioQueue.poll();audioQueue.offer(data);}
     }
     private void playAudio() {

@@ -10,5 +10,5 @@ $output=Join-Path $projectRoot 'test-output\Morror.NativeUsbMonitorSmoke.exe'
 & $compiler /nologo /target:exe /platform:x64 /main:NativeUsbMonitorSmoke /utf8output ("/out:"+$output) ("/win32manifest:"+(Join-Path $projectRoot 'src\app.manifest')) $references $sources (Join-Path $projectRoot 'tests\NativeResolutionSmoke.cs') (Join-Path $projectRoot 'tests\NativeUsbMonitorSmoke.cs')
 if($LASTEXITCODE -ne 0){throw 'USB monitor smoke compilation failed'}
 $ffmpeg=Get-ChildItem (Join-Path $projectRoot 'tools\native-monitor\ffmpeg') -Filter ffmpeg.exe -Recurse -File | Select-Object -First 1 -ExpandProperty FullName
-& $output (Join-Path $projectRoot 'tools\scrcpy-win64-v5.0.1\adb.exe') $Serial (Join-Path $projectRoot 'tools\native-monitor\MorrorMonitor.apk') $ffmpeg
+& $output (Join-Path $projectRoot 'tools\scrcpy-win64-v5.0.1\adb.exe') $Serial (Join-Path $projectRoot 'tools\native-monitor\Karina.apk') $ffmpeg
 if($LASTEXITCODE -ne 0){throw 'USB monitor smoke failed'}

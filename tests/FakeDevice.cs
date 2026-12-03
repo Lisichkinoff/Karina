@@ -13,6 +13,9 @@ class FakeDevice
     static string Storage { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Storage"); } }
     static string Local(string remote)
     {
+        const string managedInbox = "/storage/emulated/10/Android/media/ru.morror.monitor/KarinaInbox";
+        if (remote == managedInbox || remote.StartsWith(managedInbox + "/", StringComparison.Ordinal))
+            remote = "/sdcard" + remote.Substring("/storage/emulated/10".Length);
         string root = Path.GetFullPath(Storage) + Path.DirectorySeparatorChar;
         if (remote != "/sdcard" && !remote.StartsWith("/sdcard/", StringComparison.Ordinal)) throw new ArgumentException("Not a shared test path");
         string path = Path.GetFullPath(Path.Combine(Storage, remote.Length > 7 ? remote.Substring(8).Replace('/', Path.DirectorySeparatorChar) : ""));
@@ -40,6 +43,36 @@ class FakeDevice
             }
         }
     }
+
+    static int ShareCommand(string[] args)
+    {
+        string inbox = Path.Combine(Storage, "share-inbox");
+        string item = Path.Combine(inbox, "item.txt");
+        if (args.Contains("get-current-user")) { Console.WriteLine("10"); return 0; }
+        int user = Array.IndexOf(args, "--user");
+        if (user < 0 || args[user + 1] != "10") return 1;
+        if (args.Contains("prepare-inbox"))
+        {
+            Console.WriteLine("Result: Bundle[{path=/storage/emulated/10/Android/media/ru.morror.monitor/KarinaInbox}]");
+            return 0;
+        }
+        if (args.Contains("next"))
+        {
+            Console.WriteLine("Result: Bundle[{item=" + (File.Exists(item) ? File.ReadAllText(item) : "empty") + "}]");
+            return 0;
+        }
+        if (!File.Exists(item) || !args.Any(arg => arg.EndsWith(File.ReadAllText(item).Split(':')[0], StringComparison.Ordinal))) return 1;
+        if (args.Contains("ack"))
+        {
+            if (File.Exists(Path.Combine(inbox, "block-ack"))) return 1;
+            File.Delete(item);
+            Console.WriteLine("Result: Bundle[{ack=true}]");
+            return 0;
+        }
+        using (var output = Console.OpenStandardOutput())
+        using (var input = File.OpenRead(Path.Combine(inbox, "payload"))) input.CopyTo(output);
+        return 0;
+    }
     [STAThread]
     static int Main(string[] args)
     {
@@ -47,6 +80,20 @@ class FakeDevice
         {
             Console.OutputEncoding = new UTF8Encoding(false);
             Directory.CreateDirectory(Local("/sdcard/DCIM/Camera"));
+            if (args.Contains("--show-versioncode") && args.Last() == "ru.morror.monitor")
+            {
+                Console.WriteLine("package:ru.morror.monitor versionCode:" + (File.Exists(Path.Combine(Storage, "share-needs-setup")) ? "24" : "25"));
+                return 0;
+            }
+            if (args.Length == 5 && args[2] == "install" && args[3] == "-r" && Path.GetFileName(args[4]) == "Karina.apk")
+            {
+                File.WriteAllText(Path.Combine(Storage, "share-installed"), args[1]);
+                File.Delete(Path.Combine(Storage, "share-needs-setup"));
+                Console.WriteLine("Success");
+                return 0;
+            }
+            if (args.Contains("get-current-user") || args.Any(arg => arg.StartsWith("content://ru.morror.monitor.share", StringComparison.Ordinal)))
+                return ShareCommand(args);
             int pull = Array.IndexOf(args, "pull"), push = Array.IndexOf(args, "push");
             if (Array.IndexOf(args, "exec-out") >= 0)
             {

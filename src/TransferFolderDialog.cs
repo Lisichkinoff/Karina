@@ -16,13 +16,20 @@ namespace Morror
     internal sealed class TransferFolderDialog
     {
         const string Root = "/sdcard";
-        readonly Window window;
         readonly FileTransfer transfer;
         readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         string directory;
-        bool busy, closed;
+        bool busy, closed, loaded;
+        internal UserControl Content { get; private set; }
 
-        internal const string Automatic = "Фото и загрузки Morror";
+        internal const string Automatic = "Фото и загрузки Karina";
+        internal const string Inbox = "Входящие Karina";
+
+        internal static string Describe(string folder)
+        {
+            if (string.IsNullOrEmpty(folder)) return Automatic;
+            return folder == FileTransfer.AndroidInbox ? Inbox : folder;
+        }
 
         internal static string Read(string key, string storage = null)
         {
@@ -62,25 +69,38 @@ namespace Morror
 
         internal static string Choose(Window owner, FileTransfer transfer, string initial)
         {
-            var dialog = new TransferFolderDialog(owner, transfer, initial);
-            return dialog.window.ShowDialog() == true ? dialog.Result : null;
-        }
-
-        string Result { get; set; }
-        T Get<T>(string name) where T : class { return (T)window.FindName(name); }
-
-        TransferFolderDialog(Window owner, FileTransfer transfer, string initial)
-        {
-            this.transfer = transfer;
-            var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("TransferFolderWindow.xaml");
-            using (resource) window = (Window)XamlReader.Load(resource);
+            Window window;
+            using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("TransferFolderWindow.xaml"))
+                window = (Window)XamlReader.Load(resource);
             window.Resources.MergedDictionaries.Add(owner.Resources);
             window.Owner = owner;
             window.Icon = owner.Icon;
-            WindowFrame.Bind(window, Get<Border>("WindowFrame"), Get<Button>("Close"));
-            directory = string.IsNullOrEmpty(initial) ? Root : initial;
-            window.Loaded += async (s, e) => await Load(directory);
-            window.Closed += (s, e) => { closed = true; lifetime.Cancel(); if (!busy) lifetime.Dispose(); };
+            WindowFrame.Bind(window, (Border)window.FindName("WindowFrame"), (Button)window.FindName("Close"));
+            string result = null;
+            var picker = new TransferFolderDialog(transfer, initial, chosen =>
+            {
+                result = chosen;
+                window.DialogResult = chosen != null;
+            });
+            ((ContentControl)window.FindName("FolderPicker")).Content = picker.Content;
+            window.Closed += (s, e) => picker.Close();
+            return window.ShowDialog() == true ? result : null;
+        }
+
+        T Get<T>(string name) where T : class { return (T)Content.FindName(name); }
+
+        internal TransferFolderDialog(FileTransfer transfer, string initial, Action<string> choose)
+        {
+            this.transfer = transfer;
+            using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("TransferFolderPage.xaml"))
+                Content = (UserControl)XamlReader.Load(resource);
+            directory = string.IsNullOrEmpty(initial) || initial == FileTransfer.AndroidInbox ? Root : initial;
+            Content.Loaded += async (s, e) =>
+            {
+                if (loaded || closed) return;
+                loaded = true;
+                await Load(directory);
+            };
             Get<Button>("Root").Click += async (s, e) => await Load(Root);
             Get<Button>("Up").Click += async (s, e) => await Load(directory.Substring(0, directory.LastIndexOf('/')));
             Get<ListBox>("Folders").MouseDoubleClick += async (s, e) =>
@@ -94,8 +114,18 @@ namespace Morror
                 if (folder != null) await Load(folder.Path);
             };
             Get<ListBox>("Folders").SelectionChanged += (s, e) => Get<Button>("Open").IsEnabled = !busy && Get<ListBox>("Folders").SelectedItem != null;
-            Get<Button>("Choose").Click += (s, e) => { Result = directory; window.DialogResult = true; };
-            Get<Button>("Auto").Click += (s, e) => { Result = ""; window.DialogResult = true; };
+            Get<Button>("Choose").Click += (s, e) => choose(directory);
+            Get<Button>("Auto").Click += (s, e) => choose("");
+            Get<Button>("Inbox").Click += (s, e) => choose(FileTransfer.AndroidInbox);
+            Get<Button>("Cancel").Click += (s, e) => choose(null);
+        }
+
+        internal void Close()
+        {
+            if (closed) return;
+            closed = true;
+            lifetime.Cancel();
+            if (!busy) lifetime.Dispose();
         }
 
         async Task Load(string path)

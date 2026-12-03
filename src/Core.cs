@@ -78,14 +78,14 @@ namespace Morror
             if (line != null && line.Contains(" successfully pushed to /sdcard/Download/"))
                 return "Перетащенный файл сохранён на телефоне в папке Download (Загрузки). Откройте «Файлы» на телефоне и выберите его. Это отправка файла, а не вставка в сообщение.";
             if (line != null && line.Contains("Failed to push "))
-                return "Не удалось отправить перетащенный файл. Откройте «Фото и буфер обмена» в меню Morror и повторите передачу: там будет показана причина ошибки.";
+                return "Не удалось отправить перетащенный файл. Откройте «Фото и буфер обмена» в меню Karina и повторите передачу: там будет показана причина ошибки.";
             return null;
         }
 
         public static string[] MirrorArguments(string serial, int quality, int fps, bool audio, bool control, bool alwaysOnTop = false, bool clipboardSync = true, bool physicalKeyboard = true, bool screenOff = false, bool wireless = false)
         {
             if (quality < 0 || quality >= MaxEdges.Length || !new[] { 0, 30, 60, 90, 120, 144, 165, 180, 240 }.Contains(fps)) throw new ArgumentException("Некорректные параметры трансляции.");
-            var result = new List<string> { "--serial=" + serial, "--window-title=Morror — Android", "--print-fps", "--video-codec=h264", "--video-bit-rate=" + VideoRates[quality] };
+            var result = new List<string> { "--serial=" + serial, "--window-title=Karina — Android", "--print-fps", "--video-codec=h264", "--video-bit-rate=" + VideoRates[quality] };
             if (fps != 0) result.Add("--max-fps=" + fps);
             if (MaxEdges[quality] != 0) result.Add("--max-size=" + MaxEdges[quality]);
             if (!audio) result.Add("--no-audio");

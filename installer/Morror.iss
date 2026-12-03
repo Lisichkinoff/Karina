@@ -6,31 +6,31 @@
 [Setup]
 #ifdef TestBuild
 AppId=Morror.Installer.Test
-OutputBaseFilename=Morror-{#MyAppVersion}-Setup-Test
+OutputBaseFilename=Karina-{#MyAppVersion}-Setup-Test
 CreateUninstallRegKey=no
 AppMutex=Local\Morror.Installer.Test.App
 SetupMutex=Local\Morror.Installer.Test.Setup
 #else
 AppId={{DF58DC88-4346-493F-BCCE-9BCA671D2387}
-OutputBaseFilename=Morror-{#MyAppVersion}-Setup-win64
+OutputBaseFilename=Karina-{#MyAppVersion}-Setup-win64
 AppMutex=Local\Morror.Desktop,Local\Morror.iPhone,Local\Morror.SendFiles
 SetupMutex=Local\Morror.Setup
 #endif
-AppName=Morror
+AppName=Karina
 AppVersion={#MyAppVersion}
-AppVerName=Morror {#MyAppVersion}
-AppPublisher=Morror
+AppVerName=Karina {#MyAppVersion}
+AppPublisher=Karina
 VersionInfoVersion={#MyAppVersion}.0
-VersionInfoDescription=Установка Morror
-DefaultDirName={localappdata}\Programs\Morror
-DefaultGroupName=Morror
+VersionInfoDescription=Установка Karina
+DefaultDirName={localappdata}\Programs\Karina
+DefaultGroupName=Karina
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 OutputDir={#InstallerOutput}
-SetupIconFile={#ProjectRoot}\assets\morror.ico
-UninstallDisplayIcon={app}\Morror.exe
+SetupIconFile={#ProjectRoot}\assets\karina.ico
+UninstallDisplayIcon={app}\Karina.exe
 WizardImageFile={#ProjectRoot}\assets\wizard-large.bmp
 WizardSmallImageFile={#ProjectRoot}\assets\wizard-small.bmp
 WizardStyle=modern
@@ -43,7 +43,7 @@ SolidCompression=yes
 CloseApplications=no
 RestartApplications=no
 Uninstallable=not IsPortableUpdate
-UninstallDisplayName=Morror
+UninstallDisplayName=Karina
 SetupLogging=yes
 
 [Languages]
@@ -55,22 +55,30 @@ Name: "desktopicon"; Description: "Создать ярлык на рабочем
 [Files]
 #include FileManifest
 
+[InstallDelete]
+#ifndef TestBuild
+Type: files; Name: "{autoprograms}\Morror\Morror.lnk"; Check: not IsPortableUpdate
+Type: dirifempty; Name: "{autoprograms}\Morror"; Check: not IsPortableUpdate
+Type: files; Name: "{autodesktop}\Morror.lnk"; Check: not IsPortableUpdate
+Type: files; Name: "{usersendto}\Morror — на телефон.lnk"; Check: not IsPortableUpdate
+#endif
+
 [Icons]
 #ifdef TestBuild
-Name: "{app}\TestStartMenu\Morror"; Filename: "{app}\Morror.exe"; WorkingDir: "{app}"; IconFilename: "{app}\morror.ico"; Check: not IsPortableUpdate
-Name: "{app}\TestDesktop\Morror"; Filename: "{app}\Morror.exe"; WorkingDir: "{app}"; IconFilename: "{app}\morror.ico"; Tasks: desktopicon; Check: not IsPortableUpdate
-Name: "{app}\TestSendTo\Morror — на телефон"; Filename: "{app}\Morror.exe"; Parameters: "--send-files"; WorkingDir: "{app}"; IconFilename: "{app}\morror.ico"; Check: not IsPortableUpdate
+Name: "{app}\TestStartMenu\Karina"; Filename: "{app}\Karina.exe"; WorkingDir: "{app}"; IconFilename: "{app}\karina.ico"; Check: not IsPortableUpdate
+Name: "{app}\TestDesktop\Karina"; Filename: "{app}\Karina.exe"; WorkingDir: "{app}"; IconFilename: "{app}\karina.ico"; Tasks: desktopicon; Check: not IsPortableUpdate
+Name: "{app}\TestSendTo\Karina — на телефон"; Filename: "{app}\Karina.exe"; Parameters: "--send-files"; WorkingDir: "{app}"; IconFilename: "{app}\karina.ico"; Check: not IsPortableUpdate
 #else
-Name: "{autoprograms}\Morror\Morror"; Filename: "{app}\Morror.exe"; WorkingDir: "{app}"; IconFilename: "{app}\morror.ico"; Comment: "Экран и звук Android на компьютере"; Check: not IsPortableUpdate
-Name: "{autodesktop}\Morror"; Filename: "{app}\Morror.exe"; WorkingDir: "{app}"; IconFilename: "{app}\morror.ico"; Comment: "Экран и звук Android на компьютере"; Tasks: desktopicon; Check: not IsPortableUpdate
-Name: "{usersendto}\Morror — на телефон"; Filename: "{app}\Morror.exe"; Parameters: "--send-files"; WorkingDir: "{app}"; IconFilename: "{app}\morror.ico"; Check: not IsPortableUpdate
+Name: "{autoprograms}\Karina\Karina"; Filename: "{app}\Karina.exe"; WorkingDir: "{app}"; IconFilename: "{app}\karina.ico"; Comment: "Экран и звук Android на компьютере"; Check: not IsPortableUpdate
+Name: "{autodesktop}\Karina"; Filename: "{app}\Karina.exe"; WorkingDir: "{app}"; IconFilename: "{app}\karina.ico"; Comment: "Экран и звук Android на компьютере"; Tasks: desktopicon; Check: not IsPortableUpdate
+Name: "{usersendto}\Karina — на телефон"; Filename: "{app}\Karina.exe"; Parameters: "--send-files"; WorkingDir: "{app}"; IconFilename: "{app}\karina.ico"; Check: not IsPortableUpdate
 #endif
 
 [Run]
-Filename: "{app}\Morror.exe"; Description: "Запустить Morror"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Karina.exe"; Description: "Запустить Karina"; Flags: nowait postinstall skipifsilent
 
 [Messages]
-AppRunningError=Программа Morror уже запущена.%n%nЗакройте окно отправки файлов, если оно открыто. В меню значка Morror рядом с часами выберите «Выйти из Morror», затем повторите установку или удаление.
+AppRunningError=Программа Karina уже запущена.%n%nЗакройте окно отправки файлов, если оно открыто. В меню значка Karina рядом с часами выберите «Выйти из Karina», затем повторите установку или удаление.
 
 [Code]
 function IsPortableUpdate(): Boolean;
@@ -101,5 +109,5 @@ function InitializeSetup(): Boolean;
 begin
   Result := IsDotNetInstalled(net48, 0);
   if not Result then
-    SuppressibleMsgBox('Для Morror требуется .NET Framework 4.8 или новее. Установите его и повторите запуск установщика.', mbCriticalError, MB_OK, IDOK);
+    SuppressibleMsgBox('Для Karina требуется .NET Framework 4.8 или новее. Установите его и повторите запуск установщика.', mbCriticalError, MB_OK, IDOK);
 end;

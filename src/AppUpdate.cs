@@ -17,8 +17,8 @@ namespace Morror
 {
     internal sealed class AppUpdate
     {
-        const string Repository = "Lisichkinoff/Morror";
-        const string InstallerName = "Morror-Setup.exe";
+        const string Repository = "Lisichkinoff/Karina";
+        const string InstallerName = "Karina-Setup.exe";
         const string WorkerName = "Morror.Updater.exe";
         const string StagingPrefix = "Morror-update-";
         const string UpdateMutex = "Local\\Morror.Update";
@@ -70,7 +70,7 @@ namespace Morror
                 version <= new Version(installedVersion.Major, installedVersion.Minor, installedVersion.Build))
                 return null;
 
-            string name = "Morror-" + version + "-Setup-win64.exe";
+            string name = "Karina-" + version + "-Setup-win64.exe";
             var url = new Uri("https://github.com/" + Repository + "/releases/download/" + release.tag_name + "/" + name);
             foreach (var asset in release.assets)
             {
@@ -164,7 +164,7 @@ namespace Morror
         static HttpWebRequest CreateRequest(Uri uri)
         {
             var request = WebRequest.CreateHttp(uri);
-            request.UserAgent = "Morror/" + AppVersion.Number;
+            request.UserAgent = "Karina/" + AppVersion.Number;
             request.AllowAutoRedirect = false;
             return request;
         }
@@ -297,7 +297,7 @@ namespace Morror
             string executable = args[2];
             string destination = Path.GetDirectoryName(executable);
             if (!Path.IsPathRooted(executable) || string.IsNullOrEmpty(destination) ||
-                !string.Equals(Path.GetFileName(executable), "Morror.exe", StringComparison.OrdinalIgnoreCase))
+                !string.Equals(Path.GetFileName(executable), "Karina.exe", StringComparison.OrdinalIgnoreCase))
                 return;
 
             bool restart = false;
@@ -341,7 +341,7 @@ namespace Morror
             }
 
             if (failure != null)
-                MessageBox.Show("Не удалось завершить обновление Morror.\n\n" + failure, "Обновление Morror", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show("Не удалось завершить обновление Karina.\n\n" + failure, "Обновление Karina", MessageBoxButton.OK, MessageBoxImage.Warning);
             if (!restart) return;
             try
             {
@@ -353,7 +353,7 @@ namespace Morror
             }
             catch (Win32Exception error)
             {
-                MessageBox.Show("Не удалось снова открыть Morror.\n\n" + error.Message, "Обновление Morror", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show("Не удалось снова открыть Karina.\n\n" + error.Message, "Обновление Karina", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
 
@@ -364,7 +364,7 @@ namespace Morror
             catch (ArgumentException) { return; }
             using (process)
             {
-                if (!process.WaitForExit(30000)) throw new IOException("Morror не завершил работу. Закройте приложение и повторите попытку.");
+                if (!process.WaitForExit(30000)) throw new IOException("Karina не завершил работу. Закройте приложение и повторите попытку.");
             }
         }
 

@@ -42,16 +42,26 @@ namespace Morror
 
     public sealed class FileTransfer
     {
+        const string AndroidInboxSuffix = "/Android/media/ru.morror.monitor/KarinaInbox";
+        internal const string AndroidInbox = "/sdcard" + AndroidInboxSuffix;
+        static readonly Regex AlternateInbox = new Regex(@"^/storage/emulated/[0-9]+" + Regex.Escape(AndroidInboxSuffix) + "(?:/|$)", RegexOptions.CultureInvariant);
         readonly string adb;
         readonly string serial;
         string folderKey;
+        string preparedInbox;
         public FileTransfer(string adb, string serial) { this.adb = adb; this.serial = serial; }
+
+        static bool InKarinaInbox(string path)
+        {
+            return path == AndroidInbox || path.StartsWith(AndroidInbox + "/", StringComparison.Ordinal) || AlternateInbox.IsMatch(path);
+        }
 
         public static string SharedPath(string path)
         {
             if (string.IsNullOrEmpty(path) || path.Any(char.IsControl) || path.Contains("\\")) throw new ArgumentException("Недопустимый путь на телефоне.");
             path = path.TrimEnd('/');
-            if (path != "/sdcard" && !path.StartsWith("/sdcard/", StringComparison.Ordinal)) throw new ArgumentException("Доступна общая память телефона /sdcard.");
+            if (path != "/sdcard" && !path.StartsWith("/sdcard/", StringComparison.Ordinal) && !AlternateInbox.IsMatch(path))
+                throw new ArgumentException("Доступна общая память телефона /sdcard.");
             if (path.Split('/').Any(part => part == "." || part == "..")) throw new ArgumentException("Недопустимый путь на телефоне.");
             return path;
         }
@@ -101,8 +111,8 @@ namespace Morror
             IntPtr pointer;
             Guid downloads = new Guid("374DE290-123F-4565-9164-39C4925E467B");
             if (SHGetKnownFolderPath(ref downloads, 0, IntPtr.Zero, out pointer) == 0)
-            { try { return System.IO.Path.Combine(Marshal.PtrToStringUni(pointer), "Morror"); } finally { Marshal.FreeCoTaskMem(pointer); } }
-            return System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Morror");
+            { try { return System.IO.Path.Combine(Marshal.PtrToStringUni(pointer), "Karina"); } finally { Marshal.FreeCoTaskMem(pointer); } }
+            return System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Karina");
         }
         [DllImport("shell32.dll")]
         static extern int SHGetKnownFolderPath(ref Guid id, uint flags, IntPtr token, out IntPtr path);
@@ -268,8 +278,10 @@ namespace Morror
         {
             string source = item.FullName;
             string directory = string.IsNullOrEmpty(destination)
-                ? (FileTransfer.IsImage(source) && item.RelativeFolder.Length == 0 && !item.IsDirectory ? "/sdcard/Pictures/Morror" : "/sdcard/Download/Morror")
+                ? (FileTransfer.IsImage(source) && item.RelativeFolder.Length == 0 && !item.IsDirectory ? "/sdcard/Pictures/Karina" : "/sdcard/Download/Karina")
                 : SharedPath(destination);
+            if (directory == AndroidInbox || directory.StartsWith(AndroidInbox + "/", StringComparison.Ordinal))
+                directory = await PrepareAndroidInbox(token) + directory.Substring(AndroidInbox.Length);
             if (item.RelativeFolder.Length != 0) directory = SharedPath(directory + "/" + item.RelativeFolder);
             var folder = await Run(token, "shell", "mkdir -p -- " + ShellQuote(directory));
             if (folder.ExitCode != 0) throw new IOException("Не удалось создать папку на телефоне: " + directory);
@@ -282,7 +294,7 @@ namespace Morror
             string remote = item.TargetDevice == serial && item.TargetFolder == directory && item.CommitAttempted ? item.TargetPath : null;
             if (remote != null && await RemoteSize(remote, token, 5000) == expected &&
                 (await Run(token, "shell", "test ! -e " + ShellQuote(partial))).ExitCode == 0)
-                return await Index(new TransferReceipt { Path = remote, Bytes = expected }, token);
+                return await CompleteUpload(remote, expected, token);
             bool automaticFile = string.IsNullOrEmpty(destination) && item.RelativeFolder.Length == 0;
             remote = await FindDestination(directory, name, automaticFile, item.Id, token);
             item.TargetDevice = serial;
@@ -319,7 +331,30 @@ namespace Morror
                     try { await Commands.Run(adb, 3000, "-s", serial, "shell", "rm -f -- " + ShellQuote(partial)); } catch (Exception) { }
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(transferError).Throw();
             }
-            return await Index(new TransferReceipt { Path = remote, Bytes = expected }, token);
+            return await CompleteUpload(remote, expected, token);
+        }
+
+        Task<TransferReceipt> CompleteUpload(string path, long length, CancellationToken token)
+        {
+            var receipt = new TransferReceipt { Path = path, Bytes = length };
+            return InKarinaInbox(path) ? Task.FromResult(receipt) : Index(receipt, token);
+        }
+
+        async Task<string> PrepareAndroidInbox(CancellationToken token)
+        {
+            if (preparedInbox != null) return preparedInbox;
+            var current = await Run(token, "shell", "am", "get-current-user");
+            int user;
+            if (current.ExitCode != 0 || !int.TryParse(current.Output.Trim(), System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out user))
+                throw new IOException("Не удалось определить активного пользователя Android.");
+            string userId = user.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var result = await Run(token, "shell", "content", "call", "--user", userId, "--uri", "content://ru.morror.monitor.share", "--method", "prepare-inbox");
+            string inbox = "/storage/emulated/" + userId + AndroidInboxSuffix;
+            if (result.ExitCode != 0 || result.Output.Trim() != "Result: Bundle[{path=" + inbox + "}]")
+                throw new IOException("Входящие Karina недоступны. Установите или обновите Karina на телефоне и разблокируйте устройство.");
+            preparedInbox = user == 0 ? AndroidInbox : inbox;
+            return preparedInbox;
         }
 
         async Task<string> FindDestination(string directory, string name, bool automatic, string id, CancellationToken token)
@@ -358,10 +393,10 @@ namespace Morror
         public async Task OpenOnPhone(TransferReceipt receipt, CancellationToken token)
         {
             if (receipt == null || string.IsNullOrEmpty(receipt.MediaUri) || !Regex.IsMatch(receipt.MediaUri, @"^content://media/external/file/\d+$"))
-                throw new IOException("Откройте приложение «Файлы» на телефоне и папку Pictures/Morror или Download/Morror.");
+                throw new IOException("Откройте приложение «Файлы» на телефоне и папку Pictures/Karina или Download/Karina.");
             var result = await Run(token, "shell", "am start -a android.intent.action.VIEW -d " + ShellQuote(receipt.MediaUri) + " -t " + ShellQuote(receipt.MimeType) + " -f 1");
             if (result.ExitCode != 0 || result.Combined.Contains("Error:") || result.Combined.Contains("Exception"))
-                throw new IOException("Не удалось открыть файл автоматически. Откройте папку Morror в приложении «Файлы» на телефоне.");
+                throw new IOException("Не удалось открыть файл автоматически. Откройте папку Karina в приложении «Файлы» на телефоне.");
         }
         public async Task<string> Screenshot(string folder, CancellationToken token)
         {

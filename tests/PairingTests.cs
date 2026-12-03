@@ -18,7 +18,7 @@ class PairingTests
 
     static void CheckApkDownloadQr()
     {
-        const string url = "http://192.168.1.10:55001/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/MorrorMonitor.apk";
+        const string url = "http://192.168.1.10:55001/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/Karina.apk";
         using (var stream = new MemoryStream())
         {
             var encoder = new PngBitmapEncoder();

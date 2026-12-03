@@ -29,31 +29,42 @@ namespace Morror
             catch (Exception error) { System.Diagnostics.Trace.WriteLine(error); }
         }
 
-        internal static async Task EnsureInstalled(string adb, string serial, string apk, Action installing)
+        internal static long BundledVersion(string apk)
         {
             string versionFile = Path.ChangeExtension(apk, ".version");
-            long bundledVersion;
-            if (File.Exists(versionFile) && long.TryParse(File.ReadAllText(versionFile).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out bundledVersion) && bundledVersion > 0)
+            long version;
+            return File.Exists(versionFile) && long.TryParse(File.ReadAllText(versionFile).Trim(), NumberStyles.None,
+                CultureInfo.InvariantCulture, out version) && version > 0 ? version : 0;
+        }
+
+        internal static async Task EnsureInstalled(string adb, string serial, string apk, Action installing)
+        {
+            long bundledVersion = BundledVersion(apk);
+            if (bundledVersion > 0)
             {
                 long installedVersion = await InstalledVersion(adb, serial);
                 if (installedVersion == bundledVersion) return;
                 if (installedVersion > bundledVersion)
-                    throw new IOException("На Android установлена более новая версия Morror Монитор. Обновите Morror на ПК.");
+                    throw new IOException("На Android установлена более новая версия Karina. Обновите Karina на ПК.");
             }
             installing();
             await Install(adb, serial, apk);
         }
 
-        static async Task<long> InstalledVersion(string adb, string serial)
+        internal static async Task<long> InstalledVersion(string adb, string serial, string user = null)
         {
             CommandResult result;
             try
             {
-                var currentUser = await Commands.Run(adb, 8000, "-s", serial, "shell", "am", "get-current-user");
-                int userId;
-                if (currentUser.ExitCode != 0 || !int.TryParse(currentUser.Output.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out userId)) return 0;
+                if (user == null)
+                {
+                    var currentUser = await Commands.Run(adb, 8000, "-s", serial, "shell", "am", "get-current-user");
+                    int userId;
+                    if (currentUser.ExitCode != 0 || !int.TryParse(currentUser.Output.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out userId)) return 0;
+                    user = userId.ToString(CultureInfo.InvariantCulture);
+                }
                 result = await Commands.Run(adb, 8000, "-s", serial, "shell", "pm", "list", "packages", "--user",
-                    userId.ToString(CultureInfo.InvariantCulture), "--show-versioncode", "ru.morror.monitor");
+                    user, "--show-versioncode", "ru.morror.monitor");
             }
             catch (TimeoutException) { return 0; }
             if (result.ExitCode != 0) return 0;
@@ -67,7 +78,7 @@ namespace Morror
         {
             CommandResult result;
             try{result=await Commands.Run(adb,120000,"-s",serial,"install","-r",apk);}
-            catch(TimeoutException){throw new IOException("Время установки Morror Монитор истекло. Разблокируйте Android, подтвердите запрос установки на устройстве и повторите запуск.");}
+            catch(TimeoutException){throw new IOException("Время установки Karina истекло. Разблокируйте Android, подтвердите запрос установки на устройстве и повторите запуск.");}
             if(result.ExitCode!=0||!result.Output.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries).Any(line=>line.Trim()=="Success"))
                 throw new IOException(InstallationError(result.Combined));
         }
@@ -76,18 +87,18 @@ namespace Morror
         {
             string hint;
             if(output.Contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE")||output.Contains("INSTALL_PARSE_FAILED_INCONSISTENT_CERTIFICATES"))
-                hint="На Android уже есть Morror Монитор с другой подписью. Удалите старое приложение Morror Монитор на устройстве и повторите запуск.";
+                hint="На Android уже есть Karina с другой подписью. Удалите старое приложение Karina на устройстве и повторите запуск.";
             else if(output.Contains("INSTALL_FAILED_VERSION_DOWNGRADE"))
-                hint="На Android установлена более новая версия Morror Монитор. Обновите Morror на ПК до той же или более новой версии.";
+                hint="На Android установлена более новая версия Karina. Обновите Karina на ПК до той же или более новой версии.";
             else if(output.Contains("INSTALL_FAILED_USER_RESTRICTED")||output.Contains("INSTALL_CANCELED_BY_USER")||output.Contains("INSTALL_FAILED_ABORTED"))
                 hint="Android запретил установку. Разблокируйте устройство и подтвердите запрос. На Xiaomi проверьте «Для разработчиков → Установка через USB», если этот пункт доступен. Политика администратора устройства также может запрещать установку.";
             else if(output.Contains("INSTALL_FAILED_INSUFFICIENT_STORAGE"))
                 hint="На Android недостаточно свободного места. Освободите место и повторите запуск.";
             else if(output.Contains("INSTALL_FAILED_OLDER_SDK"))
-                hint="Morror Монитор требует Android 8.0 или новее.";
+                hint="Karina требует Android 8.0 или новее.";
             else
                 hint="Проверьте подключение Android, разблокируйте устройство и подтвердите запрос установки, если он появился.";
-            return "Не удалось установить Morror Монитор. "+hint+"\nОтвет Android: "+output.Trim();
+            return "Не удалось установить Karina. "+hint+"\nОтвет Android: "+output.Trim();
         }
     }
 }

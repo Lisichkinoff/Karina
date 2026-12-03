@@ -101,7 +101,7 @@ namespace Morror
                 standalone.Resources.MergedDictionaries.Add(theme.Resources);
                 theme.Close();
             }
-            using (var icon = Assembly.GetExecutingAssembly().GetManifestResourceStream("Morror.ico"))
+            using (var icon = Assembly.GetExecutingAssembly().GetManifestResourceStream("Karina.ico"))
                 standalone.Icon = System.Windows.Media.Imaging.BitmapFrame.Create(icon,
                     System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
             var workArea = SystemParameters.WorkArea;
@@ -153,7 +153,7 @@ namespace Morror
             Get<Button>("Network").Visibility = WiFi ? Visibility.Visible : Visibility.Collapsed;
             UpdateNetworkStatus();
             Get<TextBlock>("Instructions").Text = WiFi
-                ? "Подключите ПК и iPhone к одной сети. Запустите AirPlay и на iPhone выберите Пункт управления → «Повтор экрана» → Morror."
+                ? "Подключите ПК и iPhone к одной сети. Запустите AirPlay и на iPhone выберите Пункт управления → «Повтор экрана» → Karina."
                 : "Подключите iPhone кабелем с передачей данных, разблокируйте его и нажмите «Доверять», если появится запрос.";
             string action = WiFi ? "Запустить AirPlay" : "Начать трансляцию";
             Get<TextBlock>("StartLabel").Text = action;
@@ -341,8 +341,8 @@ namespace Morror
             if (closeRequested || busy) return;
             if (devices.Length != 0) await StartSession(devices[0], true);
             else Status(operationTime.Elapsed.TotalSeconds > 15
-                ? "Если Morror не видно в «Повторе экрана», нажмите «Настроить сеть AirPlay». Проверьте, что оба устройства подключены к одному роутеру, и отключите VPN для проверки."
-                : "Приёмник AirPlay запущен, ожидаем iPhone. Откройте Пункт управления → «Повтор экрана» → Morror.");
+                ? "Если Karina не видно в «Повторе экрана», нажмите «Настроить сеть AirPlay». Проверьте, что оба устройства подключены к одному роутеру, и отключите VPN для проверки."
+                : "Приёмник AirPlay запущен, ожидаем iPhone. Откройте Пункт управления → «Повтор экрана» → Karina.");
         }
 
         void UpdateFrameRate(ulong frames)

@@ -54,7 +54,7 @@ namespace Morror
                     }
                     app.Run(dialog.Window);
                 }
-                catch (Exception error) { MessageBox.Show(error.Message, "Morror — iPhone"); return 1; }
+                catch (Exception error) { MessageBox.Show(error.Message, "Karina — iPhone"); return 1; }
                 finally { mutex.ReleaseMutex(); }
             }
             return 0;

@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $framework = Split-Path $compiler
-if (!$OutputDirectory) { $OutputDirectory = 'dist\Morror-' + (& (Join-Path $projectRoot 'scripts\get-app-version.ps1')) }
+if (!$OutputDirectory) { $OutputDirectory = 'dist\Karina-' + (& (Join-Path $projectRoot 'scripts\get-app-version.ps1')) }
 $output = if ([System.IO.Path]::IsPathRooted($OutputDirectory)) { $OutputDirectory } else { Join-Path $projectRoot $OutputDirectory }
 if (!(Test-Path -LiteralPath $compiler)) { throw 'Нужен .NET Framework 4.8 (встроен в Windows 10/11).' }
 New-Item -ItemType Directory -Force -Path $output | Out-Null
@@ -11,20 +11,20 @@ $references = @('System.dll','System.Core.dll','System.Xaml.dll','System.Drawing
 $qrLibrary = Join-Path $projectRoot 'tools\qrcoder-1.8.1\lib\net40\QRCoder.dll'
 if (!(Test-Path -LiteralPath $qrLibrary)) { throw 'Сначала выполните scripts\get-qr-dependencies.ps1.' }
 $references += '/reference:' + $qrLibrary
-$sources = @('Core.cs','App.cs','TrayController.cs','WirelessPairing.cs','QrPairingDialog.cs','MirrorWindow.cs','DeviceCapabilities.cs','FileTransfer.cs','ClipboardTransfer.cs','TransferDialog.cs','SecondScreenProtocol.cs','MonitorResolution.cs','ScreenTouchInjection.cs','NativeMonitor.cs','DisplayTopology.cs','VirtualMonitorDriver.cs','WasapiMonitorAudio.cs','AndroidMonitorClient.cs','SecondScreenDialog.cs','AssemblyInfo.cs') | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
-$sources += 'AppUpdate.cs','MonitorCapture.cs','StreamSettings.cs','MonitorApkDownload.cs','MonitorApkFirewall.cs','SendFilesDialog.cs','WindowFrame.cs','MirrorToolbar.cs','TransferQueue.cs','TransferFolderDialog.cs' | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
+$sources = @('Core.cs','App.cs','TrayController.cs','WirelessPairing.cs','QrPairingDialog.cs','MirrorWindow.cs','DeviceCapabilities.cs','FileTransfer.cs','ClipboardTransfer.cs','TransferPage.cs','SecondScreenProtocol.cs','MonitorResolution.cs','ScreenTouchInjection.cs','NativeMonitor.cs','DisplayTopology.cs','VirtualMonitorDriver.cs','WasapiMonitorAudio.cs','AndroidMonitorClient.cs','SecondScreenDialog.cs','AssemblyInfo.cs') | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
+$sources += 'AppUpdate.cs','MonitorCapture.cs','StreamSettings.cs','MonitorApkDownload.cs','MonitorApkFirewall.cs','SendFilesDialog.cs','WindowFrame.cs','MirrorToolbar.cs','TransferQueue.cs','TransferFolderDialog.cs','AndroidShareReceiver.cs' | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
 $iphoneShared = @('IPhoneMirrorDialog.cs','IPhoneStreamWindow.cs','IPhoneMirrorEngine.cs','IPhoneNetwork.cs') | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
 $sources += $iphoneShared
 $iphoneWindows = @('IPhoneWindow.xaml','IPhonePage.xaml','IPhoneStreamWindow.xaml') | ForEach-Object { '/resource:' + (Join-Path $projectRoot ('src\' + $_)) + ',' + $_ }
-$resources = @('MainWindow.xaml','QrWindow.xaml','TransferWindow.xaml','SecondScreenWindow.xaml','SecondScreenPage.xaml','SendFilesWindow.xaml','MirrorToolbar.xaml','TransferFolderWindow.xaml') | ForEach-Object { '/resource:' + (Join-Path $projectRoot ('src\' + $_)) + ',' + $_ }
+$resources = @('MainWindow.xaml','QrWindow.xaml','TransferPage.xaml','SecondScreenWindow.xaml','SecondScreenPage.xaml','SendFilesWindow.xaml','MirrorToolbar.xaml','TransferFolderWindow.xaml','TransferFolderPage.xaml') | ForEach-Object { '/resource:' + (Join-Path $projectRoot ('src\' + $_)) + ',' + $_ }
 $resources += $iphoneWindows
-$icon = Join-Path $projectRoot 'assets\morror.ico'
-$mirrorIcon = Join-Path $projectRoot 'assets\morror.png'
+$icon = Join-Path $projectRoot 'assets\karina.ico'
+$mirrorIcon = Join-Path $projectRoot 'assets\karina.png'
 if (!(Test-Path -LiteralPath $icon) -or !(Test-Path -LiteralPath $mirrorIcon)) { & (Join-Path $projectRoot 'scripts\build-icon.ps1') }
-$iconResource = '/resource:' + $icon + ',Morror.ico'
+$iconResource = '/resource:' + $icon + ',Karina.ico'
 $resources += $iconResource
-& $compiler /nologo /target:winexe /platform:x64 /optimize+ /utf8output ("/out:" + (Join-Path $output 'Morror.exe')) ("/win32icon:" + $icon) $resources ("/win32manifest:" + (Join-Path $projectRoot 'src\app.manifest')) $references $sources
-if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции Morror.' }
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ /utf8output ("/out:" + (Join-Path $output 'Karina.exe')) ("/win32icon:" + $icon) $resources ("/win32manifest:" + (Join-Path $projectRoot 'src\app.manifest')) $references $sources
+if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции Karina.' }
 $engine = Join-Path $projectRoot 'tools\scrcpy-win64-v5.0.1'
 if (!(Test-Path -LiteralPath (Join-Path $engine 'scrcpy.exe'))) { throw 'Сначала выполните scripts\get-scrcpy.ps1.' }
 $liveEngine = & (Join-Path $projectRoot 'scripts\build-scrcpy-live.ps1')
@@ -39,23 +39,23 @@ Copy-Item -Path (Join-Path $iphoneSource '*') -Destination $iphoneRuntime -Recur
 $iphoneSources = @('IPhoneApp.cs','WindowFrame.cs','AssemblyInfo.cs') | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
 $iphoneSources += $iphoneShared
 $iphoneTheme = '/resource:' + (Join-Path $projectRoot 'src\MainWindow.xaml') + ',MainWindow.xaml'
-& $compiler /nologo /target:winexe /platform:x64 /main:Morror.IPhoneApp /optimize+ /utf8output ("/out:" + (Join-Path $iphoneRuntime 'Morror.iPhone.exe')) ("/win32icon:" + $icon) $iphoneTheme $iphoneWindows $iconResource ("/win32manifest:" + (Join-Path $projectRoot 'src\app.manifest')) $references $iphoneSources
+& $compiler /nologo /target:winexe /platform:x64 /main:Morror.IPhoneApp /optimize+ /utf8output ("/out:" + (Join-Path $iphoneRuntime 'Karina.iPhone.exe')) ("/win32icon:" + $icon) $iphoneTheme $iphoneWindows $iconResource ("/win32manifest:" + (Join-Path $projectRoot 'src\app.manifest')) $references $iphoneSources
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции компонента iPhone.' }
-$nativeApk = Join-Path $nativeTools 'MorrorMonitor.apk'
+$nativeApk = Join-Path $nativeTools 'Karina.apk'
 $nativeEncoder = Get-ChildItem -LiteralPath (Join-Path $nativeTools 'ffmpeg') -Filter ffmpeg.exe -Recurse -File | Select-Object -First 1 -ExpandProperty FullName
 if (!(Test-Path -LiteralPath $nativeApk) -or !$nativeEncoder) { throw 'Выполните scripts\get-native-monitor-dependencies.ps1 -BuildTools и scripts\build-android-monitor.ps1.' }
 $aapt = Get-ChildItem -LiteralPath (Join-Path $nativeTools 'android-tools') -Filter aapt2.exe -Recurse -File | Select-Object -First 1 -ExpandProperty FullName
 if (!$aapt) { throw 'Для чтения версии APK нужны Android Build Tools. Выполните scripts\get-native-monitor-dependencies.ps1 -BuildTools.' }
 Push-Location -LiteralPath $nativeTools
 try {
-    $apkInfo = & $aapt dump badging 'MorrorMonitor.apk'
+    $apkInfo = & $aapt dump badging 'Karina.apk'
     if ($LASTEXITCODE -ne 0 -or $apkInfo[0] -notmatch "^package: name='ru\.morror\.monitor' versionCode='([1-9][0-9]*)'") {
-        throw 'Не удалось прочитать версию MorrorMonitor.apk.'
+        throw 'Не удалось прочитать версию Karina.apk.'
     }
     $apkVersion = $Matches[1]
 } finally { Pop-Location }
 Copy-Item -LiteralPath $nativeApk -Destination $runtime -Force
-[IO.File]::WriteAllText((Join-Path $runtime 'MorrorMonitor.version'), $apkVersion)
+[IO.File]::WriteAllText((Join-Path $runtime 'Karina.version'), $apkVersion)
 Copy-Item -LiteralPath $nativeEncoder -Destination (Join-Path $runtime 'ffmpeg.exe') -Force
 $driverRuntime = Join-Path $runtime 'monitor-driver'
 New-Item -ItemType Directory -Force -Path $driverRuntime | Out-Null
@@ -111,7 +111,7 @@ if ($Test) {
     $iphoneProcessTestExe = Join-Path $testOutput 'Morror.IPhoneProcessTests.exe'
     & $compiler /nologo /target:exe /platform:x64 /utf8output ("/out:" + $iphoneProcessTestExe) (Join-Path $projectRoot 'tests\IPhoneProcessTests.cs')
     if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок процесса iPhone.' }
-    & $iphoneProcessTestExe (Join-Path $iphoneRuntime 'Morror.iPhone.exe')
+    & $iphoneProcessTestExe (Join-Path $iphoneRuntime 'Karina.iPhone.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Проверки процесса iPhone завершились с ошибкой.' }
     $testExe = Join-Path $testOutput 'Morror.Tests.exe'
     & $compiler /nologo /target:exe /platform:x64 /utf8output ("/out:" + $testExe) /reference:System.dll /reference:System.Core.dll (Join-Path $projectRoot 'src\Core.cs') (Join-Path $projectRoot 'tests\CoreTests.cs')
@@ -155,4 +155,4 @@ if ($Test) {
     & $transferTestExe
     if ($LASTEXITCODE -ne 0) { throw 'Проверки передачи файлов завершились с ошибкой.' }
 }
-Write-Host "Готово: $output\Morror.exe"
+Write-Host "Готово: $output\Karina.exe"

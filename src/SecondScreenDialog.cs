@@ -37,7 +37,7 @@ namespace Morror
         bool loadingApkNetworks, installingApk;
         int apkSelection;
         EventWaitHandle apkFirewallStop;
-        string MonitorApkPath { get { return Path.Combine(runtime, "MorrorMonitor.apk"); } }
+        string MonitorApkPath { get { return Path.Combine(runtime, "Karina.apk"); } }
         DateTime clientDeadline;
         sealed class MonitorSession
         {
@@ -264,12 +264,12 @@ namespace Morror
             Buttons();
             try
             {
-                status.Text = "Устанавливаем Morror Монитор. Если Android спросит разрешение, подтвердите его.";
+                status.Text = "Устанавливаем Karina. Если Android спросит разрешение, подтвердите его.";
                 await AndroidMonitorClient.Install(adb, target.Phone.Serial, MonitorApkPath);
                 if (selection == apkSelection)
                 {
                     StopApkDownload();
-                    status.Text = "Morror Монитор установлен на " + target.Phone.Model + ".";
+                    status.Text = "Karina установлен на " + target.Phone.Model + ".";
                 }
             }
             catch (Exception error) { if (selection == apkSelection) status.Text = error.Message; }
@@ -309,7 +309,7 @@ namespace Morror
             {
                 if (apkDownload != download) return;
                 if (apkFirewallStop != null) { apkFirewallStop.Set(); apkFirewallStop.Dispose(); apkFirewallStop = null; }
-                status.Text = error.Message + " Если Android уже подключён к Morror, выберите его в списке и нажмите «Установить».";
+                status.Text = error.Message + " Если Android уже подключён к Karina, выберите его в списке и нажмите «Установить».";
             }
             finally { button.IsEnabled = true; }
         }
@@ -497,16 +497,16 @@ namespace Morror
                     Audio = Get<CheckBox>("MonitorAudio").IsChecked == true
                 };
                 string apk=MonitorApkPath,ffmpeg=Path.Combine(runtime,"ffmpeg.exe");
-                if(!File.Exists(apk)||!File.Exists(ffmpeg))throw new IOException("В сборке нет нативного Android-клиента или кодировщика. Распакуйте всю новую сборку Morror.");
+                if(!File.Exists(apk)||!File.Exists(ffmpeg))throw new IOException("В сборке нет нативного Android-клиента или кодировщика. Распакуйте всю новую сборку Karina.");
                 if(!VirtualMonitorDriver.Installed)throw new IOException("Сначала нажмите «Установить компонент монитора». Браузер и ручная трансляция экрана не используются.");
                 Status("Определяем размер экрана телефона…");
                 var info=await DeviceCapabilities.Read(adb,activeDevice.Serial,CancellationToken.None);
                 var resolution=MonitorResolution.ForDevice(info.Width,info.Height,settings.Quality);
                 int fps=settings.FrameRate==0?30:60;
-                if(info.ApiLevel>0&&info.ApiLevel<26)throw new IOException("Morror Монитор требует Android 8.0 или новее. На устройстве Android "+info.AndroidVersion+".");
-                Status("Проверяем версию Morror Монитор на телефоне…");
+                if(info.ApiLevel>0&&info.ApiLevel<26)throw new IOException("Karina требует Android 8.0 или новее. На устройстве Android "+info.AndroidVersion+".");
+                Status("Проверяем версию Karina на телефоне…");
                 await AndroidMonitorClient.EnsureInstalled(adb, activeDevice.Serial, apk, () =>
-                    Status("Устанавливаем Morror Монитор. Разблокируйте телефон и подтвердите установку, если появится запрос…"));
+                    Status("Устанавливаем Karina. Разблокируйте телефон и подтвердите установку, если появится запрос…"));
                 Status("Подготавливаем виртуальный монитор. Подтвердите запрос Windows.");
                 await EnableSessionDriver();
                 Status("Настраиваем виртуальный монитор Windows: "+resolution.Width+" × "+resolution.Height+"…");
@@ -526,7 +526,7 @@ namespace Morror
                     if(screen!=null&&screen.Bounds.Width==resolution.Width&&screen.Bounds.Height==resolution.Height)break;
                 }
                 if(screen==null||screen.Bounds.Width!=resolution.Width||screen.Bounds.Height!=resolution.Height)
-                    throw new IOException("Windows не подтвердила размер "+resolution.Width+" × "+resolution.Height+". Текущий размер: "+(screen==null?"монитор отключён":screen.Bounds.Width+" × "+screen.Bounds.Height)+". Morror Монитор уже установлен на Android. Попробуйте включить монитор повторно.");
+                    throw new IOException("Windows не подтвердила размер "+resolution.Width+" × "+resolution.Height+". Текущий размер: "+(screen==null?"монитор отключён":screen.Bounds.Width+" × "+screen.Bounds.Height)+". Karina уже установлен на Android. Попробуйте включить монитор повторно.");
                 }
                 Status("Проверяем H.264-кодировщик…");string codec=await NativeMonitorEncoder.Select(ffmpeg,CancellationToken.None,resolution.Width,resolution.Height,fps);
                 var capture=await NativeMonitorEncoder.SelectCapture(ffmpeg,codec,screen,resolution.Width,resolution.Height,fps);
@@ -543,7 +543,7 @@ namespace Morror
                 var reverse=await Commands.Run(adb,8000,"-s",activeDevice.Serial,"reverse","--no-rebind","tcp:"+server.Port,"tcp:"+server.Port);
                 if(reverse.ExitCode!=0)throw new IOException("Не удалось создать туннель монитора. "+reverse.Combined);reversePort=server.Port;
                 var launch=await Commands.Run(adb,10000,"-s",activeDevice.Serial,"shell","am","start","-n","ru.morror.monitor/.MonitorActivity","--ei","port",server.Port.ToString(),"--es","token",server.Token);
-                if(launch.ExitCode!=0||launch.Combined.Contains("Error"))throw new IOException("Не удалось открыть Morror Монитор на телефоне.");
+                if(launch.ExitCode!=0||launch.Combined.Contains("Error"))throw new IOException("Не удалось открыть Karina на телефоне.");
                 activeSettings = settings;
                 interruptedSession = null;
                 clientDeadline=DateTime.UtcNow.AddSeconds(20);timer.Start();Status(server.Status);

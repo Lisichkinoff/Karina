@@ -2,7 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
-// Run against the packaged Morror.iPhone.exe with no other iPhone window open.
+// Run against the packaged Karina.iPhone.exe with no other iPhone window open.
 // Tests real process exit, which an OnExplicitShutdown WPF fixture cannot catch.
 class IPhoneProcessTests
 {

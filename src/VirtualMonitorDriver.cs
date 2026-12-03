@@ -74,7 +74,7 @@ namespace Morror
                 foreach(var entry in saved)
                 {
                     Mode? current=read(entry.Key);
-                    if(!current.HasValue||!Same(entry.Value,current.Value))throw new IOException("Windows повторно изменила режим физического монитора. Проверьте его частоту обновления перед повторным запуском Morror.");
+                    if(!current.HasValue||!Same(entry.Value,current.Value))throw new IOException("Windows повторно изменила режим физического монитора. Проверьте его частоту обновления перед повторным запуском Karina.");
                 }
             }
         }
@@ -265,7 +265,7 @@ namespace Morror
             using (var parent = System.Diagnostics.Process.GetProcessById(parentId))
             {
                 if (parent.StartTime.ToUniversalTime().Ticks != parentStarted)
-                    throw new IOException("Сеанс Morror уже завершён.");
+                    throw new IOException("Сеанс Karina уже завершён.");
                 // Open a handle now so PID reuse cannot keep the driver enabled.
                 using (var parentExited = new EventWaitHandle(false, EventResetMode.ManualReset))
                 using (var ended = EventWaitHandle.OpenExisting(@"Local\Morror.MonitorStopped." + signalId, EventWaitHandleRights.Synchronize))
@@ -331,7 +331,7 @@ namespace Morror
             var device=new DeviceInfo { size=Marshal.SizeOf(typeof(DeviceInfo)) }; bool registered=false;
             try
             {
-                if(!SetupDiCreateDeviceInfo(set,"Display",ref displayClass,"Morror virtual display (MttVDD)",IntPtr.Zero,1,ref device)) throw new Win32Exception();
+                if(!SetupDiCreateDeviceInfo(set,"Display",ref displayClass,"Karina virtual display (MttVDD)",IntPtr.Zero,1,ref device)) throw new Win32Exception();
                 byte[] id=Encoding.Unicode.GetBytes("Root\\MttVDD\0\0");
                 if(!SetupDiSetDeviceRegistryProperty(set,ref device,1,id,(uint)id.Length)) throw new Win32Exception();
                 if(!SetupDiCallClassInstaller(0x19,set,ref device)) throw new Win32Exception(); registered=true;

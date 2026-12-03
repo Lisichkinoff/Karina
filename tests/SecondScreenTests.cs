@@ -149,7 +149,7 @@ class SecondScreenTests
     {
         Check(AndroidMonitorClient.InstallationError("Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]").Contains("другой подписью"),"APK signing conflict explains how to replace the old receiver");
         Check(AndroidMonitorClient.InstallationError("Failure [INSTALL_FAILED_USER_RESTRICTED]").Contains("Xiaomi"),"Restricted APK installation offers Xiaomi-specific guidance");
-        Check(AndroidMonitorClient.InstallationError("Failure [INSTALL_FAILED_VERSION_DOWNGRADE]").Contains("Обновите Morror на ПК"),"APK downgrade does not automatically uninstall the newer app");
+        Check(AndroidMonitorClient.InstallationError("Failure [INSTALL_FAILED_VERSION_DOWNGRADE]").Contains("Обновите Karina на ПК"),"APK downgrade does not automatically uninstall the newer app");
         Check(AndroidMonitorClient.InstallationError("Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]").Contains("свободного места"),"APK storage failure has an actionable explanation");
         Check(AndroidMonitorClient.InstallationError("Failure [INSTALL_FAILED_OLDER_SDK]").Contains("Android 8.0"),"Unsupported Android version is identified");
         Check(AndroidMonitorClient.InstallationError("unexpected adb failure").Contains("unexpected adb failure"),"Unknown APK failures preserve the original Android diagnostic");
@@ -281,19 +281,19 @@ class SecondScreenTests
         type.GetField("sessionDisplay",flags).SetValue(dialog,"nonexistent-owned-display-fixture");
         await (Task)type.GetMethod("CheckSession",flags).Invoke(dialog,null);
         Check(type.GetField("server",flags).GetValue(dialog)==null&&type.GetField("sessionDisplay",flags).GetValue(dialog)==null,"Disconnect clears the adopted display even if it was already active at session start");
-        Check(((Button)window.FindName("MonitorStart")).IsEnabled&&!((Button)window.FindName("MonitorStop")).IsEnabled,"Disconnect restores start/stop controls after automatic session cleanup");
-        var resume = (Button)window.FindName("MonitorResume");
+        Check(((Button)dialog.Content.FindName("MonitorStart")).IsEnabled&&!((Button)dialog.Content.FindName("MonitorStop")).IsEnabled,"Disconnect restores start/stop controls after automatic session cleanup");
+        var resume = (Button)dialog.Content.FindName("MonitorResume");
         Check(resume.Visibility == Visibility.Visible && resume.IsEnabled, "Second screen offers a manual resume after cleanup");
         await (Task)type.GetMethod("StartMonitor", flags).Invoke(dialog, new object[] { true });
         Check(type.GetField("server", flags).GetValue(dialog) == null && resume.Visibility == Visibility.Visible &&
-            ((TextBlock)window.FindName("MonitorStatus")).Text.Contains("Original phone"),
+            ((TextBlock)dialog.Content.FindName("MonitorStatus")).Text.Contains("Original phone"),
             "Second screen refuses to resume on a different ready phone");
         settingsType.GetField("Device", flags).SetValue(settings, new Device { Serial = "OTHER-PHONE", Model = "Other phone", State = "device" });
         type.GetField("runtime", flags).SetValue(dialog, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "missing-runtime-" + Guid.NewGuid()));
         await (Task)type.GetMethod("StartMonitor", flags).Invoke(dialog, new object[] { true });
-        Check(((Device)((ComboBox)window.FindName("MonitorDevices")).SelectedItem).Serial == "OTHER-PHONE" &&
-            ((ComboBox)window.FindName("MonitorQuality")).SelectedIndex == 0 && ((ComboBox)window.FindName("MonitorFps")).SelectedIndex == 0 &&
-            ((CheckBox)window.FindName("MonitorTouch")).IsChecked == false && ((CheckBox)window.FindName("MonitorAudio")).IsChecked == false,
+        Check(((Device)((ComboBox)dialog.Content.FindName("MonitorDevices")).SelectedItem).Serial == "OTHER-PHONE" &&
+            ((ComboBox)dialog.Content.FindName("MonitorQuality")).SelectedIndex == 0 && ((ComboBox)dialog.Content.FindName("MonitorFps")).SelectedIndex == 0 &&
+            ((CheckBox)dialog.Content.FindName("MonitorTouch")).IsChecked == false && ((CheckBox)dialog.Content.FindName("MonitorAudio")).IsChecked == false,
             "Second-screen resume restores the saved quality, FPS, touch and audio before preparing the driver");
         type.GetField("allowClose",flags).SetValue(dialog,true);window.Close();owner.Close();
     }
@@ -316,9 +316,9 @@ class SecondScreenTests
     {
         Window owner;using(var source=Assembly.GetExecutingAssembly().GetManifestResourceStream("MainWindow.xaml"))owner=(Window)System.Windows.Markup.XamlReader.Load(source);owner.Show();
         var dialog=new SecondScreenDialog(owner,"not-an-adb.exe",null);var window=(Window)typeof(SecondScreenDialog).GetField("window",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(dialog);window.Show();window.UpdateLayout();
-        Check(window.FindName("ScreenBrowserUrl")==null&&window.FindName("ScreenOpenHost")==null,"Native monitor UI contains no browser or web sender");
-        Check(((CheckBox)window.FindName("MonitorTouch")).IsChecked==true&&((Button)window.FindName("MonitorQr"))!=null,"Native monitor defaults to touch and exposes existing QR pairing");
-        Check(((ComboBox)window.FindName("MonitorQuality")).SelectedIndex==2,"Ship device-native automatic resolution as the default");
+        Check(dialog.Content.FindName("ScreenBrowserUrl")==null&&dialog.Content.FindName("ScreenOpenHost")==null,"Native monitor UI contains no browser or web sender");
+        Check(((CheckBox)dialog.Content.FindName("MonitorTouch")).IsChecked==true&&((Button)dialog.Content.FindName("MonitorQr"))!=null,"Native monitor defaults to touch and exposes existing QR pairing");
+        Check(((ComboBox)dialog.Content.FindName("MonitorQuality")).SelectedIndex==2,"Ship device-native automatic resolution as the default");
         var bitmap=new RenderTargetBitmap((int)window.ActualWidth,(int)window.ActualHeight,96,96,PixelFormats.Pbgra32);bitmap.Render(window);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using(var file=File.Create(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"native-monitor.png")))encoder.Save(file);
         typeof(SecondScreenDialog).GetField("allowClose",BindingFlags.NonPublic|BindingFlags.Instance).SetValue(dialog,true);window.Close();owner.Close();
     }

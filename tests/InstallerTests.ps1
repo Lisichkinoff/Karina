@@ -6,7 +6,7 @@ New-Item -ItemType Directory -Force -Path $testRoot | Out-Null
 # The test variant redirects shortcuts into its own directory and creates no uninstall registry key.
 & $Compiler /Qp /DTestBuild=1 ("/DMyAppVersion=" + $AppVersion) ("/DInstallerOutput=" + $testRoot) ("/DFileManifest=" + $Manifest) $Recipe
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка сборки тестового установщика.' }
-$testSetup = Join-Path $testRoot "Morror-$AppVersion-Setup-Test.exe"
+$testSetup = Join-Path $testRoot "Karina-$AppVersion-Setup-Test.exe"
 $script:checkCount = 0
 function Assert-Installer([bool]$Condition, [string]$Message) {
     if (!$Condition) { throw $Message }
@@ -21,26 +21,26 @@ function Run-Installer([string]$Executable, [string[]]$Arguments) {
     } finally { $process.Dispose() }
 }
 Add-Type -AssemblyName System.Drawing
-$executable = Join-Path $Payload 'Morror.exe'
+$executable = Join-Path $Payload 'Karina.exe'
 $version = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($executable)
-Assert-Installer ($version.ProductName -eq 'Morror' -and $version.FileVersion -eq "$AppVersion.0") "Executable has product metadata and version $AppVersion.0"
+Assert-Installer ($version.ProductName -eq 'Karina' -and $version.FileVersion -eq "$AppVersion.0") "Executable has product metadata and version $AppVersion.0"
 $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($executable)
 try {
     $bitmap = $icon.ToBitmap()
     try {
         $lavenderPixels = 0
         for ($x=0; $x -lt $bitmap.Width; $x++) { for ($y=0; $y -lt $bitmap.Height; $y++) { $pixel=$bitmap.GetPixel($x,$y); if ($pixel.A -gt 200 -and $pixel.B -gt 180 -and $pixel.R -gt 130 -and $pixel.B -gt $pixel.G+20) { $lavenderPixels++ } } }
-        Assert-Installer ($lavenderPixels -gt 15) 'Windows extracts the lavender Morror icon from the executable'
+        Assert-Installer ($lavenderPixels -gt 15) 'Windows extracts the purple Karina icon from the executable'
     } finally { $bitmap.Dispose() }
 } finally { $icon.Dispose() }
 $mirrorIcon = Get-FileHash -LiteralPath (Join-Path $Payload 'runtime\scrcpy.png')
-$brandIcon = Get-FileHash -LiteralPath (Join-Path $projectRoot 'assets\morror.png')
-Assert-Installer ($mirrorIcon.Hash -eq $brandIcon.Hash) 'Android mirroring window uses the Morror icon'
+$brandIcon = Get-FileHash -LiteralPath (Join-Path $projectRoot 'assets\karina.png')
+Assert-Installer ($mirrorIcon.Hash -eq $brandIcon.Hash) 'Android mirroring window uses the Karina icon'
 $brand = [Drawing.Icon]::ExtractAssociatedIcon($executable)
 try {
     $expected = $brand.ToBitmap()
     try {
-        foreach ($name in @('runtime\scrcpy.exe', 'runtime\iphone\Morror.iPhone.exe')) {
+        foreach ($name in @('runtime\scrcpy.exe', 'runtime\iphone\Karina.iPhone.exe')) {
             $engineIcon = [Drawing.Icon]::ExtractAssociatedIcon((Join-Path $Payload $name))
             try {
                 $actual = $engineIcon.ToBitmap()
@@ -51,7 +51,7 @@ try {
                             $matches = $actual.GetPixel($x, $y).ToArgb() -eq $expected.GetPixel($x, $y).ToArgb()
                         }
                     }
-                    Assert-Installer $matches "$name exposes the same Windows icon as Morror"
+                    Assert-Installer $matches "$name exposes the same Windows icon as Karina"
                 } finally { $actual.Dispose() }
             } finally { $engineIcon.Dispose() }
         }
@@ -74,21 +74,21 @@ try {
             if (!(Test-Path -LiteralPath $installedFile) -or (Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath $installedFile).Hash) { $complete = $false }
         }
         Assert-Installer $complete ($caseName + ': all application, QR and mirroring files are installed intact')
-        $startLink = Join-Path $destination 'TestStartMenu\Morror.lnk'
-        $desktopLink = Join-Path $destination 'TestDesktop\Morror.lnk'
-        $sendLink = Join-Path $destination 'TestSendTo\Morror — на телефон.lnk'
+        $startLink = Join-Path $destination 'TestStartMenu\Karina.lnk'
+        $desktopLink = Join-Path $destination 'TestDesktop\Karina.lnk'
+        $sendLink = Join-Path $destination 'TestSendTo\Karina — на телефон.lnk'
         Assert-Installer (Test-Path -LiteralPath $startLink) ($caseName + ': Start menu shortcut is created')
         Assert-Installer ((Test-Path -LiteralPath $desktopLink) -eq $withDesktop) ($caseName + ': desktop shortcut respects the checkbox')
         $shortcut = $shell.CreateShortcut($startLink)
-        $installedExe = Join-Path $destination 'Morror.exe'
-        $installedIcon = Join-Path $destination 'morror.ico'
+        $installedExe = Join-Path $destination 'Karina.exe'
+        $installedIcon = Join-Path $destination 'karina.ico'
         Assert-Installer ($shortcut.TargetPath -eq $installedExe -and $shortcut.WorkingDirectory -eq $destination -and $shortcut.IconLocation -eq "$installedIcon,0") ($caseName + ': shortcut target, working folder and icon are correct')
         Assert-Installer (Test-Path -LiteralPath $sendLink) ($caseName + ': Explorer Send To shortcut is created')
         $sendShortcut = $shell.CreateShortcut($sendLink)
         Assert-Installer ($sendShortcut.TargetPath -eq $installedExe -and $sendShortcut.Arguments -eq '--send-files') ($caseName + ': Explorer shortcut opens the file sender')
         if ($withDesktop) {
             $desktopShortcut = $shell.CreateShortcut($desktopLink)
-            Assert-Installer ($desktopShortcut.TargetPath -eq $installedExe -and $desktopShortcut.IconLocation -eq "$installedIcon,0") 'Desktop shortcut launches the installed application with the Morror icon'
+            Assert-Installer ($desktopShortcut.TargetPath -eq $installedExe -and $desktopShortcut.IconLocation -eq "$installedIcon,0") 'Desktop shortcut launches the installed application with the Karina icon'
             $lockedFile = [System.IO.File]::Open((Join-Path $destination 'runtime\adb.exe'), [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
             try {
                 $repeatCode = Run-Installer $testSetup $arguments
@@ -106,7 +106,7 @@ try {
 } finally { [void][System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell) }
 $portable = Join-Path $testRoot 'portable copy'
 New-Item -ItemType Directory -Path $portable | Out-Null
-Copy-Item -LiteralPath $executable -Destination (Join-Path $portable 'Morror.exe')
+Copy-Item -LiteralPath $executable -Destination (Join-Path $portable 'Karina.exe')
 $sentinel = Join-Path $portable 'user-created-file.txt'
 Set-Content -LiteralPath $sentinel -Value 'This file must survive an update.'
 $exitCode = Run-Installer $testSetup @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',('/DIR="' + $portable + '"'),'/MORRORPORTABLEUPDATE')

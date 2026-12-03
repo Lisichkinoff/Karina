@@ -120,9 +120,19 @@ class DesktopTests
         {
             var controller = new Morror.App("Local\\Morror.Tests." + Guid.NewGuid().ToString("N"));
             Window window = null;
+            string runtime = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FakeRuntime");
+            string shareApk = Path.Combine(runtime, "Karina.apk");
+            string shareVersion = Path.ChangeExtension(shareApk, ".version");
+            string shareSetup = Path.Combine(runtime, "Storage", "share-needs-setup");
+            string shareInstalled = Path.Combine(runtime, "Storage", "share-installed");
             try
             {
-                Set(controller, "runtime", Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FakeRuntime"));
+                Directory.CreateDirectory(Path.GetDirectoryName(shareSetup));
+                File.WriteAllText(shareSetup, "test only");
+                File.WriteAllText(shareApk, "test only");
+                File.WriteAllText(shareVersion, "25");
+                File.Delete(shareInstalled);
+                Set(controller, "runtime", runtime);
                 Invoke(controller, "Initialize");
                 Set(controller, "trayHintShown", true); // No notification balloons during automated checks.
                 window = Field<Window>(controller, "window");
@@ -143,6 +153,17 @@ class DesktopTests
                 Check(!((Grid)window.FindName("AndroidSetup")).IsVisible && !((Grid)window.FindName("StreamActions")).IsVisible &&
                     ((FrameworkElement)window.FindName("IPhoneTask")).IsVisible && ((FrameworkElement)window.FindName("MonitorTask")).IsVisible,
                     "Home opens with task choices and hides Android setup until selected");
+                var enableShare = (System.Windows.Controls.Button)window.FindName("EnableAndroidShare");
+                await Until(() => enableShare.IsVisible && enableShare.IsEnabled);
+                Check(!File.Exists(shareInstalled) && ((TextBlock)window.FindName("AndroidShareDevice")).Text.Contains("Galaxy S24"),
+                    "Home offers the bundled update for an older Android app with a working inbox, without installing it automatically");
+                Snapshot(window, "main-android-share-setup.png");
+                int shareWindowCount = application.Windows.Count;
+                enableShare.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                await Until(() => File.Exists(shareInstalled) && !enableShare.IsVisible);
+                Check(File.ReadAllText(shareInstalled) == "TEST-PHONE" && application.Windows.Count == shareWindowCount &&
+                    ((TextBlock)window.FindName("Notice")).Text.Contains("Поделиться → Karina"),
+                    "One click enables sharing for the displayed device and shows Android instructions without opening a dialog");
                 Snapshot(window, "main-tasks.png");
                 ((System.Windows.Controls.Button)window.FindName("AndroidTask")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 Check(((Grid)window.FindName("AndroidSetup")).IsVisible && ((Grid)window.FindName("StreamActions")).IsVisible,
@@ -276,82 +297,104 @@ class DesktopTests
                 Directory.CreateDirectory(Path.Combine(galleryPath, "Альбом"));
                 for (int photo = 1; photo <= 13; photo++) File.WriteAllBytes(Path.Combine(galleryPath, "Фото " + photo.ToString("00") + ".png"), testPng.ToArray());
                 File.SetLastWriteTimeUtc(Path.Combine(galleryPath, "Фото 02.png"), DateTime.UtcNow.AddHours(3));
-                var fileDialog = new TransferDialog(window, new FileTransfer(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"FakeRuntime","adb.exe"),"TEST-PHONE"), "Тестовое устройство", Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Received-Test"), () => clipboardPng);
-                var fileWindow = Field<Window>(fileDialog,"window");
-                bool fileUiReady = false;
-                fileWindow.Loaded += async (fs, fe) =>
+                int windowsBeforeFiles = application.Windows.Count;
+                var filesTab = (System.Windows.Controls.Button)window.FindName("TransferButton");
+                filesTab.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                await Until(() => Field<TransferPage>(controller, "transferPage") != null);
+                var fileDialog = Field<TransferPage>(controller, "transferPage");
+                var fileView = fileDialog.Content;
+                Set(fileDialog, "readClipboard", (Func<System.Windows.IDataObject>)(() => clipboardPng));
+                await Until(() => fileView.IsLoaded && !Field<bool>(fileDialog, "busy"));
+                Check(Window.GetWindow(fileView) == window && application.Windows.Count == windowsBeforeFiles &&
+                    ((TextBlock)window.FindName("PageTitle")).Text == "Фото и файлы" && Equals(filesTab.Tag, "Selected"),
+                    "Files opens in the main window and selects its sidebar tab");
+                await (Task)fileDialog.GetType().GetMethod("Load", Flags).Invoke(fileDialog, new object[] { "/sdcard/DCIM/Camera/" + gallery });
+                var galleryList = (System.Windows.Controls.ListBox)fileView.FindName("RemoteFiles");
+                try { await Until(() => galleryList.Items.Count == 12 && Field<CancellationTokenSource>(fileDialog, "previews") == null && ((RemoteEntry)galleryList.Items[1]).Preview != null); }
+                catch
                 {
-                    await Until(() => !Field<bool>(fileDialog,"busy"));
-                    await (Task)fileDialog.GetType().GetMethod("Load", Flags).Invoke(fileDialog, new object[] { "/sdcard/DCIM/Camera/" + gallery });
-                    var galleryList = (System.Windows.Controls.ListBox)fileWindow.FindName("RemoteFiles");
-                    try { await Until(() => galleryList.Items.Count == 12 && Field<CancellationTokenSource>(fileDialog, "previews") == null && ((RemoteEntry)galleryList.Items[1]).Preview != null); }
-                    catch
-                    {
-                        Console.Error.WriteLine("Gallery status: " + ((TextBlock)fileWindow.FindName("TransferStatus")).Text);
-                        foreach (RemoteEntry entry in galleryList.Items) Console.Error.WriteLine(entry.Name + " | " + entry.PreviewHint);
-                        Snapshot(fileWindow, "gallery-failed.png"); throw;
-                    }
-                    galleryList.SelectedIndex = 1;
-                    Check(((RemoteEntry)galleryList.Items[1]).Preview.IsFrozen && ((System.Windows.Controls.Image)fileWindow.FindName("SelectedPreview")).Source != null && ((TextBlock)fileWindow.FindName("SelectedName")).Text == "Фото 01.png", "Gallery decodes thumbnails and shows the selected photo and Unicode filename");
-                    fileUiReady = ((System.Windows.Controls.ListBox)fileWindow.FindName("RemoteFiles")).ItemsSource != null;
-                    Snapshot(fileWindow,"transfer-window.png");
-                    ((System.Windows.Controls.Button)fileWindow.FindName("NextPage")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-                    Check(galleryList.Items.Count == 2 && ((TextBlock)fileWindow.FindName("SelectedName")).Text == "Фото 01.png",
-                        "Gallery pagination keeps selected files across pages");
-                    var secondPagePhoto = (RemoteEntry)galleryList.Items[0];
-                    galleryList.SelectedItems.Add(secondPagePhoto);
-                    var chosen = Field<HashSet<RemoteEntry>>(fileDialog, "selection");
-                    Check(chosen.Count == 2 && !((System.Windows.Controls.Button)fileWindow.FindName("ReceiveClipboard")).IsEnabled &&
-                        ((System.Windows.Controls.Button)fileWindow.FindName("ReceiveSave")).Content.ToString().Contains("(2)"),
-                        "Batch save includes files selected on different pages");
-                    Snapshot(fileWindow,"transfer-batch-selection.png");
-                    string batchFolder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Received-Test", gallery);
-                    Directory.CreateDirectory(batchFolder);
-                    string existing = Path.Combine(batchFolder, "Фото 01.png");
-                    File.WriteAllText(existing, "existing file");
-                    await (Task)fileDialog.GetType().GetMethod("SaveBatch", Flags).Invoke(fileDialog, new object[] { new List<RemoteEntry>(chosen), batchFolder });
-                    Check(File.ReadAllText(existing) == "existing file" && File.Exists(Path.Combine(batchFolder, "Фото 01 (1).png")) &&
-                        File.Exists(Path.Combine(batchFolder, secondPagePhoto.Name)) && chosen.Count == 0 &&
-                        ((TextBlock)fileWindow.FindName("TransferStatus")).Text.Contains("2 из 2"),
-                        "Batch save reports the completed count and preserves existing files");
-                    var failedPhoto = new RemoteEntry { Name = "fail.png", Path = "/sdcard/DCIM/Camera/" + gallery + "/fail.png" };
-                    chosen.UnionWith(new[] { secondPagePhoto, failedPhoto });
-                    string retryFolder = Path.Combine(batchFolder, "Partial");
-                    await (Task)fileDialog.GetType().GetMethod("SaveBatch", Flags).Invoke(fileDialog,
-                        new object[] { new List<RemoteEntry> { secondPagePhoto, failedPhoto }, retryFolder });
-                    Check(chosen.SetEquals(new[] { failedPhoto }) && Directory.GetFiles(retryFolder).Length == 1 &&
-                        ((TextBlock)fileWindow.FindName("TransferStatus")).Text.Contains("1 из 2"),
-                        "A failed batch keeps completed originals and leaves unfinished files selected for retry");
-                    string allowRetry = Path.Combine(storage, "allow-fixture-failed-download");
-                    File.WriteAllBytes(Path.Combine(galleryPath, "fail.png"), testPng.ToArray());
-                    var retry = (System.Windows.Controls.Button)fileWindow.FindName("RetryBatch");
-                    try
-                    {
-                        File.WriteAllText(allowRetry, "fixture");
-                        Check(retry.IsVisible, "A failed download exposes the retry action");
-                        retry.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-                        await Until(() => !Field<bool>(fileDialog, "busy") && !retry.IsVisible);
-                        Check(chosen.Count == 0 && Directory.GetFiles(retryFolder).Length == 2, "Retry transfers only the unfinished download");
-                    }
-                    finally { File.Delete(allowRetry); }
-                    ((ComboBox)fileWindow.FindName("RemoteView")).SelectedIndex = 1;
-                    ((System.Windows.Controls.TextBox)fileWindow.FindName("RemoteSearch")).Text = "фото 1";
-                    Check(galleryList.Items.Count == 4 && ((RemoteEntry)galleryList.Items[0]).Bytes.HasValue &&
-                        ((RemoteEntry)galleryList.Items[0]).Modified.HasValue, "Details view shows metadata and searches all pages by name");
-                    ((System.Windows.Controls.TextBox)fileWindow.FindName("RemoteSearch")).Text = "";
-                    ((ComboBox)fileWindow.FindName("RemoteSort")).SelectedIndex = 1;
-                    Check(((RemoteEntry)galleryList.Items[1]).Name == "Фото 02.png" &&
-                        galleryList.Items.Cast<RemoteEntry>().Where(item => !item.IsDirectory).Select(item => item.Modified)
-                        .SequenceEqual(galleryList.Items.Cast<RemoteEntry>().Where(item => !item.IsDirectory).Select(item => item.Modified).OrderByDescending(date => date)),
-                        "Date sorting keeps folders first and orders files newest first");
-                    Snapshot(fileWindow, "transfer-details.png");
-                    ((System.Windows.Controls.Button)fileWindow.FindName("SendClipboardImage")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-                    await Until(() => !Field<bool>(fileDialog,"busy"));
-                    Check(((TextBlock)fileWindow.FindName("TransferStatus")).Text.Contains("размер проверен") && ((System.Windows.Controls.Button)fileWindow.FindName("OpenSentFile")).IsEnabled, "PNG-only clipboard upload through the actual button confirms delivery and enables opening on the phone without touching the user's clipboard");
-                    Snapshot(fileWindow,"transfer-success.png"); fileWindow.Close();
-                };
-                fileDialog.Show();
-                Check(fileUiReady, "Owned transfer dialog loads its themed layout and lists only fixture phone files");
+                    Console.Error.WriteLine("Gallery status: " + ((TextBlock)fileView.FindName("TransferStatus")).Text);
+                    foreach (RemoteEntry entry in galleryList.Items) Console.Error.WriteLine(entry.Name + " | " + entry.PreviewHint);
+                    Snapshot(window, "gallery-failed.png"); throw;
+                }
+                galleryList.SelectedIndex = 1;
+                Check(((RemoteEntry)galleryList.Items[1]).Preview.IsFrozen && ((System.Windows.Controls.Image)fileView.FindName("SelectedPreview")).Source != null && ((TextBlock)fileView.FindName("SelectedName")).Text == "Фото 01.png", "Gallery decodes thumbnails and shows the selected photo and Unicode filename");
+                Snapshot(window,"transfer-window.png");
+                double filesWidth = window.Width, filesHeight = window.Height;
+                window.Width = 760; window.Height = 650;
+                Snapshot(window, "transfer-compact.png");
+                Check(galleryList.ActualWidth >= 290 && ((System.Windows.Controls.Button)fileView.FindName("ReceiveSave")).IsVisible,
+                    "At minimum window size the embedded gallery and its save action still fit");
+                window.Width = filesWidth; window.Height = filesHeight;
+                ((System.Windows.Controls.Button)fileView.FindName("NextPage")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                Check(galleryList.Items.Count == 2 && ((TextBlock)fileView.FindName("SelectedName")).Text == "Фото 01.png",
+                    "Gallery pagination keeps selected files across pages");
+                var secondPagePhoto = (RemoteEntry)galleryList.Items[0];
+                galleryList.SelectedItems.Add(secondPagePhoto);
+                var chosen = Field<HashSet<RemoteEntry>>(fileDialog, "selection");
+                Check(chosen.Count == 2 && !((System.Windows.Controls.Button)fileView.FindName("ReceiveClipboard")).IsEnabled &&
+                    ((System.Windows.Controls.Button)fileView.FindName("ReceiveSave")).Content.ToString().Contains("(2)"),
+                    "Batch save includes files selected on different pages");
+                Snapshot(window,"transfer-batch-selection.png");
+                string batchFolder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Received-Test", gallery);
+                Directory.CreateDirectory(batchFolder);
+                string existing = Path.Combine(batchFolder, "Фото 01.png");
+                File.WriteAllText(existing, "existing file");
+                await (Task)fileDialog.GetType().GetMethod("SaveBatch", Flags).Invoke(fileDialog, new object[] { new List<RemoteEntry>(chosen), batchFolder });
+                Check(File.ReadAllText(existing) == "existing file" && File.Exists(Path.Combine(batchFolder, "Фото 01 (1).png")) &&
+                    File.Exists(Path.Combine(batchFolder, secondPagePhoto.Name)) && chosen.Count == 0 &&
+                    ((TextBlock)fileView.FindName("TransferStatus")).Text.Contains("2 из 2"),
+                    "Batch save reports the completed count and preserves existing files");
+                var failedPhoto = new RemoteEntry { Name = "fail.png", Path = "/sdcard/DCIM/Camera/" + gallery + "/fail.png" };
+                chosen.UnionWith(new[] { secondPagePhoto, failedPhoto });
+                string retryFolder = Path.Combine(batchFolder, "Partial");
+                await (Task)fileDialog.GetType().GetMethod("SaveBatch", Flags).Invoke(fileDialog,
+                    new object[] { new List<RemoteEntry> { secondPagePhoto, failedPhoto }, retryFolder });
+                Check(chosen.SetEquals(new[] { failedPhoto }) && Directory.GetFiles(retryFolder).Length == 1 &&
+                    ((TextBlock)fileView.FindName("TransferStatus")).Text.Contains("1 из 2"),
+                    "A failed batch keeps completed originals and leaves unfinished files selected for retry");
+                string allowRetry = Path.Combine(storage, "allow-fixture-failed-download");
+                File.WriteAllBytes(Path.Combine(galleryPath, "fail.png"), testPng.ToArray());
+                var retry = (System.Windows.Controls.Button)fileView.FindName("RetryBatch");
+                try
+                {
+                    File.WriteAllText(allowRetry, "fixture");
+                    Check(retry.IsVisible, "A failed download exposes the retry action");
+                    retry.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    await Until(() => !Field<bool>(fileDialog, "busy") && !retry.IsVisible);
+                    Check(chosen.Count == 0 && Directory.GetFiles(retryFolder).Length == 2, "Retry transfers only the unfinished download");
+                }
+                finally { File.Delete(allowRetry); }
+                ((ComboBox)fileView.FindName("RemoteView")).SelectedIndex = 1;
+                ((System.Windows.Controls.TextBox)fileView.FindName("RemoteSearch")).Text = "фото 1";
+                Check(galleryList.Items.Count == 4 && ((RemoteEntry)galleryList.Items[0]).Bytes.HasValue &&
+                    ((RemoteEntry)galleryList.Items[0]).Modified.HasValue, "Details view shows metadata and searches all pages by name");
+                ((System.Windows.Controls.TextBox)fileView.FindName("RemoteSearch")).Text = "";
+                ((ComboBox)fileView.FindName("RemoteSort")).SelectedIndex = 1;
+                Check(((RemoteEntry)galleryList.Items[1]).Name == "Фото 02.png" &&
+                    galleryList.Items.Cast<RemoteEntry>().Where(item => !item.IsDirectory).Select(item => item.Modified)
+                    .SequenceEqual(galleryList.Items.Cast<RemoteEntry>().Where(item => !item.IsDirectory).Select(item => item.Modified).OrderByDescending(date => date)),
+                    "Date sorting keeps folders first and orders files newest first");
+                Snapshot(window, "transfer-details.png");
+                ((System.Windows.Controls.Button)fileView.FindName("SendClipboardImage")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                await Until(() => !Field<bool>(fileDialog,"busy"));
+                Check(((TextBlock)fileView.FindName("TransferStatus")).Text.Contains("размер проверен") && ((System.Windows.Controls.Button)fileView.FindName("OpenSentFile")).IsEnabled, "PNG-only clipboard upload through the actual button confirms delivery and enables opening on the phone without touching the user's clipboard");
+                Snapshot(window, "transfer-success.png");
+                var destination = (System.Windows.Controls.Button)fileView.FindName("ChooseDestination");
+                destination.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                var folderHost = (ContentControl)fileView.FindName("TransferDestinationHost");
+                var inlinePicker = (UserControl)folderHost.Content;
+                await Until(() => ((System.Windows.Controls.Button)inlinePicker.FindName("Choose")).IsEnabled);
+                Check(folderHost.IsVisible && Window.GetWindow(inlinePicker) == window && application.Windows.Count == windowsBeforeFiles,
+                    "The transfer destination picker stays in the main window");
+                Snapshot(window, "transfer-inline-destination.png");
+                ((System.Windows.Controls.Button)inlinePicker.FindName("Cancel")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                ((System.Windows.Controls.Button)window.FindName("SettingsNav")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                Field<ContextMenuStrip>(Field<TrayController>(controller, "tray"), "menu").Items["transfer"].PerformClick();
+                Check(fileView.IsVisible && Field<TransferPage>(controller, "transferPage") == fileDialog &&
+                    application.Windows.Count == windowsBeforeFiles && ((ComboBox)fileView.FindName("RemoteView")).SelectedIndex == 1,
+                    "The tray reopens the same files page and preserves the gallery state");
+                ((System.Windows.Controls.Button)window.FindName("AndroidTask")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 await CheckExplorerSend(storage, galleryPath);
                 var waiting = new WirelessPairing((args, token) => Task.FromResult(new CommandResult { ExitCode = 0, Output = "", Error = "" }), token => Task.Delay(25, token));
                 var qrDialog = new QrPairingDialog(window, waiting);
@@ -465,6 +508,10 @@ class DesktopTests
             finally
             {
                 if (window != null && !Field<bool>(controller, "closing")) { Set(controller, "exitRequested", true); window.Close(); }
+                File.Delete(shareApk);
+                File.Delete(shareVersion);
+                File.Delete(shareSetup);
+                File.Delete(shareInstalled);
                 application.Shutdown();
             }
         };
@@ -508,13 +555,14 @@ class DesktopTests
                 {
                     await Until(() => window.OwnedWindows.Cast<Window>().Any(item => item.IsVisible));
                     picker = window.OwnedWindows.Cast<Window>().Single(item => item.IsVisible);
-                    var list = (System.Windows.Controls.ListBox)picker.FindName("Folders");
+                    var pickerView = (UserControl)((ContentControl)picker.FindName("FolderPicker")).Content;
+                    var list = (System.Windows.Controls.ListBox)pickerView.FindName("Folders");
                     await Until(() => list.Items.Cast<RemoteEntry>().Any(item => item.Name == phoneFolder));
                     list.SelectedItem = list.Items.Cast<RemoteEntry>().Single(item => item.Name == phoneFolder);
-                    ((System.Windows.Controls.Button)picker.FindName("Open")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-                    await Until(() => ((TextBlock)picker.FindName("Path")).Text == "/sdcard/" + phoneFolder);
+                    ((System.Windows.Controls.Button)pickerView.FindName("Open")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    await Until(() => ((TextBlock)pickerView.FindName("Path")).Text == "/sdcard/" + phoneFolder);
                     Snapshot(picker, "transfer-folder-picker.png");
-                    ((System.Windows.Controls.Button)picker.FindName("Choose")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    ((System.Windows.Controls.Button)pickerView.FindName("Choose")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                     pickedFolder.SetResult(true);
                 }
                 catch (Exception error) { pickedFolder.SetException(error); }
@@ -617,9 +665,9 @@ class DesktopTests
     static void CheckUpdateNotice(Morror.App controller, Window window)
     {
         const string tag = "v9.10.0";
-        const string url = "https://github.com/Lisichkinoff/Morror/releases/download/v9.10.0/Morror-9.10.0-Setup-win64.exe";
+        const string url = "https://github.com/Lisichkinoff/Karina/releases/download/v9.10.0/Karina-9.10.0-Setup-win64.exe";
         string json = "{\"tag_name\":\"" + tag + "\",\"draft\":false,\"prerelease\":false,\"assets\":[{" +
-            "\"name\":\"Morror-9.10.0-Setup-win64.exe\",\"state\":\"uploaded\",\"size\":52400000," +
+            "\"name\":\"Karina-9.10.0-Setup-win64.exe\",\"state\":\"uploaded\",\"size\":52400000," +
             "\"browser_download_url\":\"" + url + "\",\"digest\":\"sha256:" + new string('a', 64) + "\"}]}";
         var installed = new Version(9, 9, 0);
         var update = AppUpdate.ParseRelease(json, installed);

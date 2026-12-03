@@ -12,9 +12,9 @@ using Microsoft.Win32;
 
 namespace Morror
 {
-    public sealed class TransferDialog
+    internal sealed class TransferPage
     {
-        readonly Window window;
+        readonly Window owner;
         readonly FileTransfer transfer;
         readonly string receiveFolder;
         readonly Func<IDataObject> readClipboard;
@@ -26,6 +26,7 @@ namespace Morror
         readonly HashSet<RemoteEntry> selection = new HashSet<RemoteEntry>();
         CancellationTokenSource previews;
         CancellationTokenSource batch;
+        TransferFolderDialog folderPicker;
         Func<Task> retryTransfer;
         string temporaryUpload, destinationFolder = "", destinationKey, lastReceivedFolder;
         int page;
@@ -33,20 +34,19 @@ namespace Morror
         bool Details { get { return Get<ComboBox>("RemoteView").SelectedIndex == 1; } }
         int ItemsPerPage { get { return Details ? 30 : PageSize; } }
         string directory = "/sdcard/DCIM/Camera";
-        T Get<T>(string name) where T : class { return window.FindName(name) as T; }
+        internal UserControl Content { get; private set; }
+        internal bool IsTransferring { get { return batch != null; } }
+        T Get<T>(string name) where T : class { return Content.FindName(name) as T; }
         RemoteEntry Selected { get { return selection.Count == 1 ? selection.First() : null; } }
 
-        public TransferDialog(Window owner, FileTransfer transfer, string model, string receiveFolder = null, Func<IDataObject> readClipboard = null)
+        internal TransferPage(Window owner, FileTransfer transfer, string model, string receiveFolder = null, Func<IDataObject> readClipboard = null)
         {
+            this.owner = owner;
             this.transfer = transfer; this.receiveFolder = receiveFolder ?? FileTransfer.ReceiveFolder();
             this.readClipboard = readClipboard ?? (() => Clipboard.GetDataObject());
-            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("TransferWindow.xaml")) window = (Window)System.Windows.Markup.XamlReader.Load(stream);
-            window.Resources.MergedDictionaries.Add(owner.Resources); window.Owner = owner; window.Icon = owner.Icon;
-            var area = SystemParameters.WorkArea;
-            window.MinWidth = Math.Min(window.MinWidth, area.Width); window.MinHeight = Math.Min(window.MinHeight, area.Height);
-            window.Width = Math.Min(window.Width, area.Width); window.Height = Math.Min(window.Height, area.Height);
+            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("TransferPage.xaml"))
+                Content = (UserControl)System.Windows.Markup.XamlReader.Load(stream);
             Get<TextBlock>("TransferDevice").Text = model;
-            WindowFrame.Bind(window, Get<Border>("WindowFrame"), Get<Button>("TransferClose"));
             Get<Button>("RemoteRefresh").Click += async (s, e) => await Load(directory);
             Get<Button>("RemoteUp").Click += async (s, e) => await Load(directory == "/sdcard" ? directory : directory.Substring(0, directory.LastIndexOf('/')));
             Get<ComboBox>("RemoteFolder").SelectionChanged += async (s, e) => { if (loaded && !busy) await Load((string)((ComboBoxItem)Get<ComboBox>("RemoteFolder").SelectedItem).Tag); };
@@ -70,9 +70,9 @@ namespace Morror
             Get<ComboBox>("RemoteView").SelectionChanged += (s, e) =>
             {
                 var list = Get<ListBox>("RemoteFiles");
-                list.ItemsPanel = (ItemsPanelTemplate)window.Resources[Details ? "DetailsPanel" : "GalleryPanel"];
-                list.ItemTemplate = (DataTemplate)window.Resources[Details ? "DetailsFile" : "GalleryFile"];
-                list.ItemContainerStyle = (Style)window.Resources[Details ? "FileItem" : "GalleryItem"];
+                list.ItemsPanel = (ItemsPanelTemplate)Content.Resources[Details ? "DetailsPanel" : "GalleryPanel"];
+                list.ItemTemplate = (DataTemplate)Content.Resources[Details ? "DetailsFile" : "GalleryFile"];
+                list.ItemContainerStyle = (Style)Content.Resources[Details ? "FileItem" : "GalleryItem"];
                 Get<Grid>("DetailsHeader").Visibility = Details ? Visibility.Visible : Visibility.Collapsed;
                 Filter();
             };
@@ -102,25 +102,35 @@ namespace Morror
                 Directory.CreateDirectory(path);
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
             };
-            window.PreviewDragOver += (s, e) => { e.Effects = !busy && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
-            window.Drop += async (s, e) =>
+            Content.PreviewDragOver += (s, e) =>
+            {
+                e.Effects = !busy && folderPicker == null && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+                e.Handled = true;
+            };
+            Content.Drop += async (s, e) =>
             {
                 e.Handled = true;
                 var files = e.Data.GetData(DataFormats.FileDrop) as string[];
-                if (files == null || busy) return;
+                if (files == null || busy || folderPicker != null) return;
                 await QueueUpload(files);
             };
-            window.Loaded += async (s, e) => { loaded = true; await Load(directory); };
-            window.Closed += (s, e) =>
+            Content.Loaded += async (s, e) =>
             {
-                closed = true;
-                lifetime.Cancel();
-                if (previews != null) previews.Cancel();
-                if (batch == null) ClearTemporaryUpload();
+                if (loaded || closed) return;
+                loaded = true;
+                await Load(directory);
             };
             UpdateButtons();
         }
-        public void Show() { window.ShowDialog(); }
+
+        internal void Close()
+        {
+            if (closed) return;
+            closed = true;
+            lifetime.Cancel();
+            if (folderPicker != null) folderPicker.Close();
+            if (batch == null) ClearTemporaryUpload();
+        }
         void Status(string value) { if (!closed) Get<TextBlock>("TransferStatus").Text = value; }
         void ResultTitle(string value, System.Windows.Media.Brush color)
         {
@@ -202,17 +212,32 @@ namespace Morror
 
         void ChooseDestination()
         {
-            if (busy || destinationKey == null) return;
-            string chosen = TransferFolderDialog.Choose(window, transfer, destinationFolder.Length == 0 ? directory : destinationFolder);
-            if (chosen == null) return;
-            destinationFolder = chosen;
-            TransferFolderDialog.Remember(destinationKey, chosen);
-            UpdateDestinationLabel();
+            if (busy || closed || folderPicker != null || destinationKey == null) return;
+            var host = Get<ContentControl>("TransferDestinationHost");
+            var gallery = Get<Grid>("TransferGallery");
+            folderPicker = new TransferFolderDialog(transfer, destinationFolder.Length == 0 ? directory : destinationFolder, chosen =>
+            {
+                folderPicker.Close();
+                folderPicker = null;
+                host.Content = null;
+                host.Visibility = Visibility.Collapsed;
+                gallery.Visibility = Visibility.Visible;
+                if (chosen != null)
+                {
+                    destinationFolder = chosen;
+                    TransferFolderDialog.Remember(destinationKey, chosen);
+                    UpdateDestinationLabel();
+                }
+                Get<Button>("ChooseDestination").Focus();
+            });
+            gallery.Visibility = Visibility.Collapsed;
+            host.Content = folderPicker.Content;
+            host.Visibility = Visibility.Visible;
         }
 
         void UpdateDestinationLabel()
         {
-            Get<TextBlock>("TransferDestination").Text = destinationFolder.Length == 0 ? TransferFolderDialog.Automatic : destinationFolder;
+            Get<TextBlock>("TransferDestination").Text = TransferFolderDialog.Describe(destinationFolder);
         }
 
         void Filter()
@@ -235,7 +260,7 @@ namespace Morror
         void UpdatePreview()
         {
             var selected = Selected;
-            Get<Border>("SelectionPreview").Visibility = Details || selection.Count > 1 ? Visibility.Collapsed : Visibility.Visible;
+            Get<Border>("SelectionPreview").Visibility = !Details && selected != null && selected.Preview != null ? Visibility.Visible : Visibility.Collapsed;
             Get<System.Windows.Controls.Image>("SelectedPreview").Source = selected == null ? null : selected.Preview;
             Get<TextBlock>("SelectedName").Text = selected != null ? selected.Name
                 : selection.Count == 0 ? "Выберите фото" : "Выбрано файлов: " + selection.Count(item => !item.IsDirectory);
@@ -340,7 +365,7 @@ namespace Morror
             else
             {
                 var save = new SaveFileDialog { FileName = FileTransfer.SafeName(item.Name), Filter = "Все файлы|*.*", OverwritePrompt = true };
-                if (save.ShowDialog(window) != true) return;
+                if (save.ShowDialog(owner) != true) return;
                 destination = save.FileName; replace = File.Exists(destination);
             }
             var queue = new TransferQueue(new[] { new TransferJob(item.Name, item.Bytes, async (token, report) =>
@@ -428,7 +453,7 @@ namespace Morror
         {
             if (busy || closed) return;
             var open = new OpenFileDialog { Title = "Выберите файлы для телефона", Filter = "Все файлы|*.*|Фото|*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.heic;*.avif", CheckFileExists = true, Multiselect = true };
-            if (open.ShowDialog(window) != true) return;
+            if (open.ShowDialog(owner) != true) return;
             await QueueUpload(open.FileNames);
         }
 
@@ -506,7 +531,7 @@ namespace Morror
                 var image = ClipboardTransfer.ReadImage(data);
                 if (image == null) throw new IOException("В буфере Windows нет картинки. В браузере выберите «Копировать изображение» или отправьте сохранённый файл.");
                 if ((long)image.PixelWidth * image.PixelHeight > 32L * 1024 * 1024) throw new IOException("Картинка слишком большая для буфера. Сохраните и отправьте её как файл.");
-                temporary = Path.Combine(Path.GetTempPath(), "Morror-" + Guid.NewGuid().ToString("N") + ".png");
+                temporary = Path.Combine(Path.GetTempPath(), "Karina-" + Guid.NewGuid().ToString("N") + ".png");
                 var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(image));
                 using (var file = new FileStream(temporary, FileMode.CreateNew)) encoder.Save(file);
                 source = temporary;

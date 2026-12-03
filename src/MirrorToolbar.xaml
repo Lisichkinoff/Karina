@@ -1,7 +1,7 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="Управление трансляцией Morror" Width="198" SizeToContent="Height"
+        Title="Управление трансляцией Karina" Width="198" SizeToContent="Height"
         WindowStyle="None" ResizeMode="NoResize"
         Background="#252632" ShowInTaskbar="False" ShowActivated="False"
         UseLayoutRounding="True" FontFamily="Segoe UI" Foreground="#F2EFFA">

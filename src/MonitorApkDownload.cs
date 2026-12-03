@@ -12,7 +12,7 @@ namespace Morror
     {
         readonly TcpListener listener;
         readonly byte[] apk;
-        readonly string route = "/" + SecondScreenProtocol.Token() + "/MorrorMonitor.apk";
+        readonly string route = "/" + SecondScreenProtocol.Token() + "/Karina.apk";
         readonly CancellationTokenSource lifetime;
         readonly CancellationTokenRegistration stopListener;
         int disposed;
@@ -22,7 +22,7 @@ namespace Morror
             using (var file = File.OpenRead(path))
             {
                 if (file.Length == 0 || file.Length > 8 * 1024 * 1024)
-                    throw new IOException("Файл MorrorMonitor.apk имеет недопустимый размер.");
+                    throw new IOException("Файл Karina.apk имеет недопустимый размер.");
                 apk = new byte[(int)file.Length];
                 using (var reader = new BinaryReader(file))
                     if (reader.Read(apk, 0, apk.Length) != apk.Length) throw new EndOfStreamException("Файл APK изменился во время чтения.");
@@ -88,7 +88,7 @@ namespace Morror
             bool valid = line.Length == 3 && (line[0] == "GET" || line[0] == "HEAD") && line[1] == route &&
                 (line[2] == "HTTP/1.1" || line[2] == "HTTP/1.0");
             string header = valid
-                ? "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.android.package-archive\r\nContent-Disposition: attachment; filename=\"MorrorMonitor.apk\"\r\nContent-Length: " + apk.Length + "\r\n"
+                ? "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.android.package-archive\r\nContent-Disposition: attachment; filename=\"Karina.apk\"\r\nContent-Length: " + apk.Length + "\r\n"
                 : "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n";
             var bytes = Encoding.ASCII.GetBytes(header + "Cache-Control: no-store\r\nConnection: close\r\n\r\n");
             await stream.WriteAsync(bytes, 0, bytes.Length, cancellation).ConfigureAwait(false);

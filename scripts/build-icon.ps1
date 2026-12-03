@@ -6,6 +6,6 @@ New-Item -ItemType Directory -Force -Path $temporary | Out-Null
 $generator = Join-Path $temporary 'IconBuilder.exe'
 & $compiler /nologo /target:exe ("/out:" + $generator) /reference:System.Drawing.dll (Join-Path $PSScriptRoot 'IconBuilder.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось собрать генератор иконки.' }
-& $generator (Join-Path $projectRoot 'assets')
+& $generator (Join-Path $projectRoot 'assets') (Join-Path $projectRoot 'android\res\drawable-nodpi\karina_launcher.png')
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось создать иконку.' }
-Write-Host 'Иконка Morror: 10 размеров, от 16 до 256 px.'
+Write-Host 'Иконка Karina: Windows и Android.'

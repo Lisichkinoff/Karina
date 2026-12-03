@@ -27,7 +27,7 @@ namespace Morror
                 }
                 if (!connected) return "Нет подключённой сети. Подключите ПК и iPhone к одному роутеру.";
                 if (!privateNetwork) return "Нет частной сети. Для домашней сети выберите в параметрах Windows профиль «Частная сеть», затем настройте сеть AirPlay.";
-                return "Частная сеть доступна. Если Morror не виден на iPhone, нажмите «Настроить сеть AirPlay».";
+                return "Частная сеть доступна. Если Karina не виден на iPhone, нажмите «Настроить сеть AirPlay».";
             }
             catch (Exception error) { Trace.WriteLine(error); return "Проверьте: сеть Windows должна быть частной, ПК и iPhone — в одной сети."; }
             finally { if (manager != null) Marshal.ReleaseComObject(manager); }
@@ -37,7 +37,7 @@ namespace Morror
         {
             try
             {
-                using (var process = Process.Start(new ProcessStartInfo(Path.Combine(directory, "Morror.iPhone.exe"), ConfigureSwitch)
+                using (var process = Process.Start(new ProcessStartInfo(Path.Combine(directory, "Karina.iPhone.exe"), ConfigureSwitch)
                 { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden }))
                 {
                     await Task.Run(() => process.WaitForExit());
@@ -90,8 +90,8 @@ namespace Morror
                     dynamic rule = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FWRule"));
                     try
                     {
-                        rule.Name = "Morror AirPlay " + id + (protocol == 6 ? " TCP" : " UDP");
-                        rule.Description = "AirPlay: Morror, private local network only";
+                        rule.Name = "Karina AirPlay " + id + (protocol == 6 ? " TCP" : " UDP");
+                        rule.Description = "AirPlay: Karina, private local network only";
                         rule.ApplicationName = host;
                         rule.Protocol = protocol;
                         rule.Direction = 1;

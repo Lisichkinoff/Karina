@@ -11,7 +11,7 @@
    <TextBlock x:Name="MonitorConnectionHint" Foreground="#9B9BAE" FontSize="13" Margin="0,9,0,12"/>
    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><ComboBox x:Name="MonitorDevices" DisplayMemberPath="Label" AutomationProperties.Name="Телефон для монитора"/><Button x:Name="MonitorRefresh" Grid.Column="1" Content="Обновить" Padding="12,8" Margin="8,0,0,0"/></Grid>
    <Button x:Name="MonitorQr" Content="Беспроводная отладка · QR или код" Margin="0,12,0,0"/>
-   <Expander x:Name="MonitorApk" Header="Скачать Morror Монитор на Android по QR-коду" Margin="0,12,0,0">
+   <Expander x:Name="MonitorApk" Header="Скачать Karina на Android по QR-коду" Margin="0,12,0,0">
     <StackPanel Margin="0,12,0,0">
      <TextBlock Text="Выберите Android в списке и нажмите «Установить» или отсканируйте код обычной камерой телефона. Для скачивания до сопряжения выберите адрес ПК в общей сети." Foreground="#C8BDDF" FontSize="13"/>
      <Grid Margin="0,10,0,0">
@@ -33,7 +33,7 @@
    <TextBlock x:Name="MonitorDriverStatus" Foreground="#9B9BAE" FontSize="13" Margin="0,9,0,12"/>
    <Button x:Name="MonitorInstallDriver" Content="Установить компонент монитора · права администратора"/>
    <Button x:Name="MonitorHideDriver" Content="Скрыть виртуальный монитор" Visibility="Collapsed" Margin="0,8,0,0"/>
-   <TextBlock Text="Подписанный Virtual Display Driver включён в сборку. При запуске второго экрана Morror также устанавливает Android-клиент на выбранный телефон через ADB." Foreground="#9B9BAE" FontSize="12" Margin="0,9,0,0"/>
+   <TextBlock Text="Подписанный Virtual Display Driver включён в сборку. При запуске второго экрана Karina также устанавливает Android-клиент на выбранный телефон через ADB." Foreground="#9B9BAE" FontSize="12" Margin="0,9,0,0"/>
   </StackPanel></Border>
   <Border Style="{DynamicResource Card}" Padding="18" Margin="0,14,0,0"><StackPanel>
    <TextBlock Text="Изображение и управление" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12"/>

@@ -23,6 +23,8 @@ namespace Morror
         MirrorToolbar mirrorToolbar;
         IPhoneMirrorDialog iPhone;
         SecondScreenDialog secondScreen;
+        TransferPage transferPage;
+        Device transferDevice;
         SetupTask setupTask;
         bool closingFeatures, featuresClosed;
         enum SetupTask { None, Android, IPhone, SecondScreen }
@@ -35,6 +37,8 @@ namespace Morror
         static readonly Regex ScrcpyFps = new Regex(@"^(?:INFO:\s*)?([0-9]+) fps(?: \(\+[0-9]+ frames skipped\))?$", RegexOptions.CultureInvariant);
         DispatcherTimer timer;
         TrayController tray;
+        AndroidShareReceiver androidShares;
+        bool enablingAndroidShare;
         EventWaitHandle restoreEvent;
         RegisteredWaitHandle restoreWait;
         WindowState lastWindowState = WindowState.Normal;
@@ -61,7 +65,10 @@ namespace Morror
         T Get<T>(string name) where T : class { return window.FindName(name) as T; }
         string Adb { get { return Path.Combine(runtime, "adb.exe"); } }
         bool Running { get { return mirror != null; } }
-        bool FeatureActive { get { return iPhone != null && iPhone.Active || secondScreen != null && secondScreen.Active; } }
+        bool FeatureActive
+        {
+            get { return iPhone != null && iPhone.Active || secondScreen != null && secondScreen.Active || transferPage != null && transferPage.IsTransferring; }
+        }
 
         [STAThread]
         public static void Main()
@@ -104,7 +111,7 @@ namespace Morror
             if (args.SequenceEqual(new[] { "--hide-idle-monitor" }))
             {
                 try { VirtualMonitorDriver.SetEnabled(false); }
-                catch (Exception error) { MessageBox.Show(error.Message, "Morror"); Environment.ExitCode = 1; }
+                catch (Exception error) { MessageBox.Show(error.Message, "Karina"); Environment.ExitCode = 1; }
                 return;
             }
             if(args.Length>0 && args[0]=="--configure-monitor-mode")
@@ -115,18 +122,18 @@ namespace Morror
                     if(args.Length!=4||!int.TryParse(args[1],out width)||!int.TryParse(args[2],out height)||!int.TryParse(args[3],out fps))throw new ArgumentException("Недопустимые параметры разрешения.");
                     VirtualMonitorDriver.ConfigureMode(width,height,fps);
                 }
-                catch(Exception error){MessageBox.Show("Не удалось добавить разрешение монитора.\n"+error.Message,"Morror");Environment.ExitCode=1;}
+                catch(Exception error){MessageBox.Show("Не удалось добавить разрешение монитора.\n"+error.Message,"Karina");Environment.ExitCode=1;}
                 return;
             }
             if (args.SequenceEqual(new[] { "--install-monitor-driver" }))
             {
                 try { VirtualMonitorDriver.InstallBundled(); }
-                catch (Exception error) { MessageBox.Show("Не удалось установить компонент монитора.\n" + error.Message, "Morror"); Environment.ExitCode = 1; }
+                catch (Exception error) { MessageBox.Show("Не удалось установить компонент монитора.\n" + error.Message, "Karina"); Environment.ExitCode = 1; }
                 return;
             }
             if (AppUpdate.IsInstalling())
             {
-                MessageBox.Show("Morror обновляется и откроется снова после установки.", "Обновление Morror");
+                MessageBox.Show("Karina обновляется и откроется снова после установки.", "Обновление Karina");
                 return;
             }
             if (args.Length > 0 && args[0] == SendFilesDialog.LaunchArgument)
@@ -139,14 +146,14 @@ namespace Morror
                 if (!mutex.WaitOne(0))
                 {
                     try { using (var signal = EventWaitHandle.OpenExisting("Local\\Morror.ShowSettings")) signal.Set(); }
-                    catch (WaitHandleCannotBeOpenedException) { MessageBox.Show("Morror уже запущен. Откройте его через значок рядом с часами или на панели задач.", "Morror"); }
+                    catch (WaitHandleCannotBeOpenedException) { MessageBox.Show("Karina уже запущен. Откройте его через значок рядом с часами или на панели задач.", "Karina"); }
                     return;
                 }
                 try
                 {
                     if (AppUpdate.IsInstalling()) return;
                     var application = new Application();
-                    application.DispatcherUnhandledException += (s, e) => { MessageBox.Show(e.Exception.Message, "Morror"); e.Handled = true; };
+                    application.DispatcherUnhandledException += (s, e) => { MessageBox.Show(e.Exception.Message, "Karina"); e.Handled = true; };
                     var app = new App("Local\\Morror.ShowSettings", !args.Contains(AppUpdate.SkipCheckArgument), StreamSettings.UserPath);
                     application.SessionEnding += (s, e) => { app.exitRequested = true; };
                     app.Initialize();
@@ -163,7 +170,7 @@ namespace Morror
                         catch (Exception error) { Trace.WriteLine(error); }
                     }
                 }
-                catch (Exception e) { MessageBox.Show("Не удалось открыть Morror.\n" + e.Message, "Morror"); }
+                catch (Exception e) { MessageBox.Show("Не удалось открыть Karina.\n" + e.Message, "Karina"); }
                 finally { mutex.ReleaseMutex(); }
             }
         }
@@ -192,7 +199,7 @@ namespace Morror
             Get<Button>("SettingsNav").Click += (s, e) => ShowPage("Settings");
             Get<Button>("OpenSettingsButton").Click += (s, e) => ShowPage("Settings");
             Get<Button>("LogNav").Click += (s, e) => ShowPage("Log");
-            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Morror.ico"))
+            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Karina.ico"))
             {
                 var decoder = new System.Windows.Media.Imaging.IconBitmapDecoder(stream, System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
                 window.Icon = decoder.Frames.OrderByDescending(frame => frame.PixelWidth).First();
@@ -200,7 +207,7 @@ namespace Morror
             }
             Get<Button>("DownloadUpdate").Click += async (s, e) => await DownloadUpdateAsync();
             Get<Button>("LaterUpdate").Click += (s, e) => Get<Border>("UpdateNotice").Visibility = Visibility.Collapsed;
-            Get<TextBlock>("SidebarVersion").Text = "Morror " + AppVersion.Number;
+            Get<TextBlock>("SidebarVersion").Text = "Karina " + AppVersion.Number;
             LoadStreamSettings();
             Get<ComboBox>("FrameRate").SelectionChanged += (s, e) => UpdateFrameRateSummary();
             Get<ComboBox>("Quality").SelectionChanged += (s, e) => VideoSettingChanged();
@@ -253,7 +260,10 @@ namespace Morror
             Get<Button>("StartButton").Click += async (s, e) => await Start();
             Get<Button>("ResumeButton").Click += async (s, e) => await Resume();
             Get<Button>("StopButton").Click += (s, e) => Stop();
-            Get<Button>("TransferButton").Click += (s, e) => OpenTransfer();
+            Get<Button>("TransferButton").Click += async (s, e) => await OpenTransfer();
+            Get<Button>("FilesConnect").Click += async (s, e) => { SelectSetup(SetupTask.Android); await Refresh(); };
+            Get<Button>("EnableAndroidShare").Click += async (s, e) => await EnableAndroidSharing();
+            Get<ComboBox>("AndroidShareDevices").SelectionChanged += (s, e) => UpdateAndroidShareButton();
             Get<Button>("SecondScreenButton").Click += async (s, e) => await OpenSecondScreen();
             Get<Button>("IPhoneButton").Click += (s, e) => OpenIPhone();
             Get<CheckBox>("Control").Checked += (s, e) => UpdateButtons();
@@ -270,7 +280,7 @@ namespace Morror
             window.Closing += async (s, e) =>
             {
                 if (!exitRequested && (Running || FeatureActive) && tray != null) { e.Cancel = true; HideToTray(); return; }
-                if (!featuresClosed && (iPhone != null || secondScreen != null))
+                if (!featuresClosed && (iPhone != null || secondScreen != null || androidShares != null))
                 {
                     e.Cancel = true;
                     if (closingFeatures) return;
@@ -285,6 +295,13 @@ namespace Morror
                             return;
                         }
                         if (iPhone != null) await iPhone.Shutdown();
+                        if (androidShares != null)
+                        {
+                            timer.Stop();
+                            var receiver = androidShares;
+                            androidShares = null;
+                            await receiver.Stop();
+                        }
                         featuresClosed = true;
                         await window.Dispatcher.InvokeAsync(new Action(window.Close));
                     }
@@ -293,6 +310,7 @@ namespace Morror
                     return;
                 }
                 closing = true; updateLifetime.Cancel(); profileLifetime.Cancel(); if (timer != null) timer.Stop(); Stop();
+                if (transferPage != null) transferPage.Close();
             };
             window.Closed += (s, e) =>
             {
@@ -313,12 +331,21 @@ namespace Morror
             window.Loaded += async (s, e) =>
             {
                 if (!File.Exists(Adb) || !File.Exists(Path.Combine(runtime, "scrcpy.exe")) || !File.Exists(Path.Combine(runtime, "scrcpy-server")))
-                { Notice("Не найдены компоненты трансляции. Распакуйте всю папку Morror из архива рядом с Morror.exe."); return; }
+                { Notice("Не найдены компоненты трансляции. Распакуйте всю папку Karina из архива рядом с Karina.exe."); return; }
                 await Refresh();
                 if (closing) return;
                 timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-                timer.Tick += async (ts, te) => { if (!Running) await Refresh(); };
+                string apk = Path.Combine(runtime, "Karina.apk");
+                if (File.Exists(apk))
+                    androidShares = new AndroidShareReceiver(Adb, FileTransfer.ReceiveFolder, AndroidFilesReceived, AddLog,
+                        RenderAndroidShareSetup, AndroidMonitorClient.BundledVersion(apk));
+                timer.Tick += async (ts, te) =>
+                {
+                    if (!Running) await Refresh();
+                    if (androidShares != null) await androidShares.Poll();
+                };
                 timer.Start();
+                if (androidShares != null) await androidShares.Poll();
             };
         }
 
@@ -417,17 +444,17 @@ namespace Morror
             }
             catch (Exception error)
             {
-                AddLog("Проверка обновлений Morror: " + error.Message);
+                AddLog("Проверка обновлений Karina: " + error.Message);
             }
         }
 
         void ShowUpdate(AppUpdate update)
         {
             availableUpdate = update;
-            Get<TextBlock>("UpdateTitle").Text = "Доступна новая версия Morror " + update.Version;
+            Get<TextBlock>("UpdateTitle").Text = "Доступна новая версия Karina " + update.Version;
             Get<TextBlock>("UpdateSummary").Text = update.ReleaseSummary;
             Get<StackPanel>("UpdateChanges").Visibility = update.ReleaseSummary.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-            Get<TextBlock>("UpdateStatus").Text = "После установки Morror перезапустится.";
+            Get<TextBlock>("UpdateStatus").Text = "После установки Karina перезапустится.";
             Get<Border>("UpdateNotice").Visibility = Visibility.Visible;
         }
 
@@ -453,7 +480,7 @@ namespace Morror
                 while (!closing && (window.OwnedWindows.Cast<Window>().Any(owned => owned.IsVisible) || FeatureActive || starting || networkBusy))
                     await Task.Delay(300, updateLifetime.Token);
                 if (closing) return;
-                status.Text = "Установка обновления. Morror откроется снова.";
+                status.Text = "Установка обновления. Karina откроется снова.";
                 window.IsEnabled = false;
                 try
                 {
@@ -473,7 +500,7 @@ namespace Morror
                 if (!closing)
                 {
                     status.Text = "Не удалось скачать или запустить обновление. Повторите попытку.";
-                    AddLog("Обновление Morror: " + error.Message);
+                    AddLog("Обновление Karina: " + error.Message);
                 }
             }
             finally
@@ -514,17 +541,20 @@ namespace Morror
         void ShowPage(string page)
         {
             if (page != "Dashboard" && setupTask == SetupTask.SecondScreen && secondScreen != null) secondScreen.Deactivate();
+            bool files = page == "Files";
+            Get<Grid>("FilesScreen").Visibility = files ? Visibility.Visible : Visibility.Collapsed;
+            Get<ScrollViewer>("MainScroll").Visibility = files ? Visibility.Collapsed : Visibility.Visible;
             foreach (string name in new[] { "Dashboard", "Settings", "Log" })
                 Get<StackPanel>(name + "Page").Visibility = name == page ? Visibility.Visible : Visibility.Collapsed;
-            Get<TextBlock>("PageTitle").Text = page == "Settings" ? "Настройки трансляции" : page == "Log" ? "Журнал подключения" : "Что хотите сделать?";
+            Get<TextBlock>("PageTitle").Text = files ? "Фото и файлы" : page == "Settings" ? "Настройки трансляции" : page == "Log" ? "Журнал подключения" : "Что хотите сделать?";
             Get<Border>("StatusPill").Visibility = page == "Dashboard" && (setupTask == SetupTask.IPhone || setupTask == SetupTask.SecondScreen)
                 ? Visibility.Collapsed : Visibility.Visible;
             Get<ContentControl>("IPhoneActions").Visibility = page == "Dashboard" && setupTask == SetupTask.IPhone ? Visibility.Visible : Visibility.Collapsed;
             Get<ContentControl>("SecondScreenActions").Visibility = page == "Dashboard" && setupTask == SetupTask.SecondScreen ? Visibility.Visible : Visibility.Collapsed;
-            string selectedNav = page != "Dashboard" ? page + "Nav" :
+            string selectedNav = files ? "TransferButton" : page != "Dashboard" ? page + "Nav" :
                 setupTask == SetupTask.IPhone ? "IPhoneButton" :
                 setupTask == SetupTask.SecondScreen ? "SecondScreenButton" : "OverviewNav";
-            foreach (string name in new[] { "OverviewNav", "SettingsNav", "LogNav", "IPhoneButton", "SecondScreenButton" })
+            foreach (string name in new[] { "OverviewNav", "SettingsNav", "LogNav", "IPhoneButton", "SecondScreenButton", "TransferButton" })
                 Get<Button>(name).Tag = name == selectedNav ? "Selected" : null;
             Get<ScrollViewer>("MainScroll").ScrollToTop();
         }
@@ -570,7 +600,8 @@ namespace Morror
         {
             try
             {
-                tray = new TrayController(RestoreFromTray, () => { Stop(); RestoreFromTray(); }, () => { exitRequested = true; window.Close(); }, pinned => { Get<CheckBox>("AlwaysOnTop").IsChecked = pinned; }, () => { RestoreFromTray(); OpenTransfer(); });
+                tray = new TrayController(RestoreFromTray, () => { Stop(); RestoreFromTray(); }, () => { exitRequested = true; window.Close(); }, pinned => { Get<CheckBox>("AlwaysOnTop").IsChecked = pinned; }, async () => { RestoreFromTray(); await OpenTransfer(); });
+                tray.SetTransferAvailable(true);
             }
             catch (Exception e)
             {
@@ -618,13 +649,101 @@ namespace Morror
             catch (System.ComponentModel.Win32Exception e) { Notice("Не удалось изменить закрепление окна. Повторите переключение."); AddLog(e.Message); }
         }
 
-        void OpenTransfer()
+        async Task OpenTransfer()
         {
-            var device = Get<ComboBox>("Devices").SelectedItem as Device;
-            if (Running) device = activeDevice;
-            if (closing || starting || device == null || !device.Ready) return;
-            var dialog = new TransferDialog(window, new FileTransfer(Adb, device.Serial), device.Model);
-            dialog.Show();
+            if (closing || closingFeatures) return;
+            ShowPage("Files");
+            UpdateFilesPage();
+            await Refresh();
+        }
+
+        void UpdateFilesPage()
+        {
+            if (closing || refreshing || Get<Grid>("FilesScreen").Visibility != Visibility.Visible) return;
+            var device = Running ? activeDevice : Get<ComboBox>("Devices").SelectedItem as Device;
+            var host = Get<ContentControl>("FilesHost");
+            bool ready = device != null && device.Ready;
+            bool transferring = transferPage != null && transferPage.IsTransferring;
+            if (ready && !transferring && (transferPage == null || !device.SameConnection(transferDevice)))
+            {
+                if (transferPage != null) transferPage.Close();
+                transferDevice = device;
+                transferPage = new TransferPage(window, new FileTransfer(Adb, device.Serial), device.Label);
+                host.Content = transferPage.Content;
+            }
+            bool showFiles = ready || transferring;
+            host.Visibility = showFiles ? Visibility.Visible : Visibility.Collapsed;
+            Get<Border>("FilesEmpty").Visibility = showFiles ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        void RenderAndroidShareSetup(List<Device> devices)
+        {
+            if (closing || enablingAndroidShare) return;
+            var selector = Get<ComboBox>("AndroidShareDevices");
+            var previous = selector.ItemsSource as List<Device>;
+            if (previous != null && previous.Select(device => device.Serial).SequenceEqual(devices.Select(device => device.Serial))) return;
+            var selected = selector.SelectedItem as Device;
+            selector.ItemsSource = devices;
+            selector.SelectedItem = devices.Count == 1 ? devices[0] : devices.FirstOrDefault(device => device.SameConnection(selected));
+            selector.Visibility = devices.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            Get<TextBlock>("AndroidShareDevice").Text = devices.Count == 1 ? devices[0].Label : "Выберите устройство.";
+            Get<TextBlock>("AndroidShareStatus").Visibility = Visibility.Collapsed;
+            Get<Border>("AndroidShareSetup").Visibility = devices.Count != 0 ? Visibility.Visible : Visibility.Collapsed;
+            UpdateAndroidShareButton();
+        }
+
+        void UpdateAndroidShareButton()
+        {
+            Get<Button>("EnableAndroidShare").IsEnabled = !enablingAndroidShare && Get<ComboBox>("AndroidShareDevices").SelectedItem is Device;
+        }
+
+        async Task EnableAndroidSharing()
+        {
+            var receiver = androidShares;
+            var selector = Get<ComboBox>("AndroidShareDevices");
+            var device = selector.SelectedItem as Device;
+            if (closing || enablingAndroidShare || receiver == null || device == null) return;
+            var status = Get<TextBlock>("AndroidShareStatus");
+            status.Text = "Проверяем компонент на Android…";
+            status.Visibility = Visibility.Visible;
+            enablingAndroidShare = true;
+            selector.IsEnabled = false;
+            UpdateAndroidShareButton();
+            try
+            {
+                await AndroidMonitorClient.EnsureInstalled(Adb, device.Serial, Path.Combine(runtime, "Karina.apk"), () =>
+                    status.Text = "Устанавливаем Karina. Если Android запросит подтверждение, примите его на телефоне.");
+            }
+            catch (Exception error)
+            {
+                status.Text = error.Message;
+                AddLog("Настройка отправки с Android: " + error.Message);
+                return;
+            }
+            finally
+            {
+                enablingAndroidShare = false;
+                selector.IsEnabled = true;
+                UpdateAndroidShareButton();
+            }
+            if (closing || androidShares != receiver) return;
+            receiver.SetupCompleted(device.Serial);
+            var remaining = ((List<Device>)selector.ItemsSource).Where(other => !other.SameConnection(device)).ToList();
+            RenderAndroidShareSetup(remaining);
+            Notice("Готово. На «" + device.Model + "» выберите файл и нажмите «Поделиться → Karina».");
+        }
+
+        void AndroidFilesReceived(List<string> paths)
+        {
+            string folder = Path.GetDirectoryName(paths[0]);
+            string message = paths.Count == 1 ? "Сохранено: " + Path.GetFileName(paths[0]) : "Сохранено файлов: " + paths.Count;
+            AddLog("Получено из Android. " + message + " · " + folder);
+            if (tray == null) { Notice(message + " · " + folder); return; }
+            tray.ReceivedFilesNotice(message + "\nНажмите, чтобы открыть папку.", () =>
+            {
+                try { Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true }); }
+                catch (Exception error) { RestoreFromTray(); Notice(error.Message); }
+            });
         }
 
         void SetMode(bool wireless)
@@ -763,7 +882,7 @@ namespace Morror
                 string address = Get<TextBox>(pairing ? "PairAddress" : "ConnectAddress").Text;
                 if (string.IsNullOrWhiteSpace(address)) throw new ArgumentException(pairing ? "На телефоне откройте «Беспроводная отладка → Подключить устройство с помощью кода сопряжения». Введите IP:порт из открывшегося окна." : "Введите IP:порт с главной страницы «Беспроводная отладка» на телефоне. Код для этого шага не нужен.");
                 string endpoint = Protocol.Endpoint(address);
-                if (pairing && string.IsNullOrWhiteSpace(Get<PasswordBox>("PairCode").Password)) throw new ArgumentException("Шестизначный код появится на телефоне: «Беспроводная отладка → Подключить устройство с помощью кода сопряжения». Оставьте это окно открытым и введите код в Morror.");
+                if (pairing && string.IsNullOrWhiteSpace(Get<PasswordBox>("PairCode").Password)) throw new ArgumentException("Шестизначный код появится на телефоне: «Беспроводная отладка → Подключить устройство с помощью кода сопряжения». Оставьте это окно открытым и введите код в Karina.");
                 string code = pairing ? Protocol.PairingCode(Get<PasswordBox>("PairCode").Password) : null;
                 networkBusy = true; UpdateButtons(); Notice(pairing ? "Ожидаем сопряжение с телефоном…" : "Подключаемся к телефону по Wi-Fi…");
                 var result = pairing ? await Commands.Run(Adb, 25000, "pair", endpoint, code) : await Commands.Run(Adb, 20000, "connect", endpoint);
@@ -948,7 +1067,7 @@ namespace Morror
                 launched.OutputDataReceived += OnOutput; launched.ErrorDataReceived += OnOutput;
                 var owned = launched;
                 launched.Exited += (s, e) => { if (!closing && !window.Dispatcher.HasShutdownStarted) window.Dispatcher.BeginInvoke(new Action(() => Ended(owned))); };
-                AddLog("Запуск трансляции: " + device.Label + (fps == 0 ? ", FPS устройства без ограничения Morror." : ", до " + fps + " FPS."));
+                AddLog("Запуск трансляции: " + device.Label + (fps == 0 ? ", FPS устройства без ограничения Karina." : ", до " + fps + " FPS."));
                 launched.Start(); mirror = launched; activeDevice = device;
                 actualFps = null;
                 launched.BeginOutputReadLine(); launched.BeginErrorReadLine();
@@ -1058,10 +1177,7 @@ namespace Morror
             var device = Get<ComboBox>("Devices").SelectedItem as Device;
             bool idle = !Running && !starting;
             if (tray != null) tray.SetRunning(Running);
-            bool canTransfer = !starting && !networkBusy && (Running || device != null && device.Ready);
-            Get<Button>("TransferButton").IsEnabled = canTransfer;
-            Get<Button>("TransferButton").ToolTip = canTransfer ? "Фото и буфер обмена" : "Фото и буфер обмена · подключите телефон";
-            if (tray != null) tray.SetTransferAvailable(canTransfer);
+            UpdateFilesPage();
             Get<CheckBox>("ClipboardSync").IsEnabled = idle && !networkBusy && Get<CheckBox>("Control").IsChecked == true;
             Get<Button>("StartButton").IsEnabled = idle && !networkBusy && !refreshing && device != null && device.Ready && device.Wireless == wifi;
             var resume = Get<Button>("ResumeButton");

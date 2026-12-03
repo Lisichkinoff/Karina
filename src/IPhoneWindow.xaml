@@ -1,7 +1,7 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="Morror — подключение iPhone" Width="590" SizeToContent="Height" MinWidth="420" MinHeight="315"
+        Title="Karina — подключение iPhone" Width="590" SizeToContent="Height" MinWidth="420" MinHeight="315"
         WindowStartupLocation="CenterScreen" Background="#1E1F29" Foreground="#F2EFFA"
         FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
   <shell:WindowChrome.WindowChrome>

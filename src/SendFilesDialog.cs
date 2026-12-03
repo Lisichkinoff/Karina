@@ -44,7 +44,7 @@ namespace Morror
                 window.Resources.MergedDictionaries.Add(theme.Resources);
                 theme.Close();
             }
-            using (var resource = assembly.GetManifestResourceStream("Morror.ico"))
+            using (var resource = assembly.GetManifestResourceStream("Karina.ico"))
                 window.Icon = new IconBitmapDecoder(resource, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad)
                     .Frames.OrderByDescending(frame => frame.PixelWidth).First();
             var area = SystemParameters.WorkArea;
@@ -85,7 +85,7 @@ namespace Morror
                 {
                     if (AppUpdate.IsInstalling())
                     {
-                        MessageBox.Show("Morror обновляется. Повторите отправку после установки.", "Morror");
+                        MessageBox.Show("Karina обновляется. Повторите отправку после установки.", "Karina");
                         return;
                     }
                     var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -96,7 +96,7 @@ namespace Morror
                 }
                 catch (Exception error)
                 {
-                    MessageBox.Show("Не удалось открыть отправку файлов.\n" + error.Message, "Morror");
+                    MessageBox.Show("Не удалось открыть отправку файлов.\n" + error.Message, "Karina");
                     Environment.ExitCode = 1;
                 }
             }
@@ -144,7 +144,7 @@ namespace Morror
         {
             var selector = Get<ComboBox>("SendDevice");
             Status(selector.Items.Count == 0
-                ? "Подключите Android к Morror и разрешите отладку. Затем нажмите «Обновить»."
+                ? "Подключите Android к Karina и разрешите отладку. Затем нажмите «Обновить»."
                 : selector.SelectedItem == null ? "Выберите телефон, на который нужно отправить файлы."
                 : "Выберите папку назначения и нажмите «Отправить».");
         }
@@ -163,7 +163,7 @@ namespace Morror
                     recipient.Folder = TransferFolderDialog.Read(recipient.FolderKey);
                 }
                 if (lifetime.IsCancellationRequested || selector.SelectedItem != recipient) return;
-                if (recipient != null) label.Text = recipient.Folder.Length == 0 ? TransferFolderDialog.Automatic : recipient.Folder;
+                if (recipient != null) label.Text = TransferFolderDialog.Describe(recipient.Folder);
                 if (!attempted) ShowRecipientHint();
             }
             catch (OperationCanceledException) { }
@@ -179,7 +179,7 @@ namespace Morror
             if (chosen == null) return;
             recipient.Folder = chosen;
             TransferFolderDialog.Remember(recipient.FolderKey, chosen);
-            Get<TextBlock>("SendDestination").Text = chosen.Length == 0 ? TransferFolderDialog.Automatic : chosen;
+            Get<TextBlock>("SendDestination").Text = TransferFolderDialog.Describe(chosen);
         }
 
         async Task Refresh()
@@ -238,7 +238,7 @@ namespace Morror
                         throw new IOException("Получатель недоступен. Переподключите его и нажмите «Обновить».");
                     await queue.Run(cancellation.Token, progress, Status);
                     Status("Отправлено " + queue.Summary + " на " + recipient.Device.Model + ". " +
-                        (recipient.Folder.Length == 0 ? "Фото и загрузки Morror." : recipient.Folder));
+                        TransferFolderDialog.Describe(recipient.Folder));
                 }
                 catch (OperationCanceledException)
                 {

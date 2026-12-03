@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -28,6 +30,56 @@ class TransferTests
         try { Run().GetAwaiter().GetResult(); Console.WriteLine(count + " transfer checks passed."); return 0; }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
     }
+
+    static async Task AndroidShares(string runtime, string storage, string target)
+    {
+        string inbox = Path.Combine(storage, "share-inbox");
+        string receive = Path.Combine(target, "android-shares");
+        Directory.CreateDirectory(inbox);
+        Directory.CreateDirectory(receive);
+        string item = Path.Combine(inbox, "item.txt");
+        string payload = Path.Combine(inbox, "payload");
+        string blockAck = Path.Combine(inbox, "block-ack");
+        string name = "Фото Android.jpg";
+        string original = Path.Combine(receive, name);
+        File.WriteAllText(original, "existing");
+        byte[] bytes = { 0, 13, 10, 128, 255 };
+        string id = "1730000000000-" + Guid.NewGuid().ToString("N") + "/000";
+        using (var hash = SHA256.Create())
+            File.WriteAllText(item, id + ":5:" + Convert.ToBase64String(Encoding.UTF8.GetBytes(name)) + ":" + Convert.ToBase64String(hash.ComputeHash(bytes)));
+        File.WriteAllBytes(payload, new byte[] { 0, 13, 10, 128, 0 });
+        var delivered = new List<string>();
+        var log = new List<string>();
+        var receiver = new AndroidShareReceiver(Path.Combine(runtime, "adb.exe"), () => receive, delivered.AddRange, log.Add);
+        try
+        {
+            await receiver.Poll();
+            Check(File.Exists(item) && delivered.Count == 0 && log.Count == 1 && Directory.GetFiles(receive).Length == 1,
+                "A corrupt Android share with the correct byte length is kept in the queue without publishing a partial file");
+
+            File.WriteAllBytes(payload, bytes);
+            File.WriteAllText(blockAck, "fixture");
+            receiver.CheckOnNextPoll("TEST-PHONE");
+            await receiver.Poll();
+            Check(File.Exists(item) && delivered.Count == 1 && Path.GetFileName(delivered[0]) == "Фото Android (1).jpg" &&
+                bytes.SequenceEqual(File.ReadAllBytes(delivered[0])) && File.ReadAllText(original) == "existing",
+                "Android shares preserve binary data and Unicode filenames without overwriting existing files");
+
+            File.Delete(blockAck);
+            receiver.CheckOnNextPoll("TEST-PHONE");
+            await receiver.Poll();
+            Check(!File.Exists(item) && delivered.Count == 1 && Directory.GetFiles(receive).Length == 2,
+                "A lost Android share acknowledgement is retried without saving the same file twice");
+        }
+        finally
+        {
+            receiver.Stop().GetAwaiter().GetResult();
+            File.Delete(item);
+            File.Delete(payload);
+            File.Delete(blockAck);
+        }
+    }
+
     static async Task Run()
     {
         string test = Guid.NewGuid().ToString("N");
@@ -40,6 +92,7 @@ class TransferTests
         File.Copy(original,Path.Combine(storage,"screenshot.png"),true);
         Directory.CreateDirectory(Path.Combine(sourceFolder,"Album"));
         var transfer = new FileTransfer(Path.Combine(runtime,"adb.exe"),"TEST-PHONE");
+        await AndroidShares(runtime, storage, targetFolder);
         Check(Reject(() => FileTransfer.SharedPath("/sdcard/../data")) && Reject(() => FileTransfer.SharedPath("/sdcardevil/file")) && Reject(() => FileTransfer.SharedPath("/sdcard/line\nfile")), "Remote paths stay in shared storage and reject traversal and control characters");
         Check(FileTransfer.ShellQuote("a'b") == "'a'\\''b'", "Android shell paths escape embedded quotes");
         var entries = await transfer.List(remoteFolder,CancellationToken.None);
@@ -63,25 +116,30 @@ class TransferTests
         try { await transfer.Pull(remoteFolder + "/fail.png",failed,CancellationToken.None); } catch (IOException) { partialFailed = true; }
         Check(partialFailed && !File.Exists(failed) && !Directory.GetFiles(targetFolder,"*.part").Any(), "Failed downloads remove their own partial file");
         var receipt = await transfer.Push(destination,CancellationToken.None);
+        var inboxReceipt = await transfer.Push(new LocalTransferItem(destination, ""), FileTransfer.AndroidInbox, CancellationToken.None, null);
+        string inboxFile = Path.Combine(storage, "Android", "media", "ru.morror.monitor", "KarinaInbox", Path.GetFileName(inboxReceipt.Path));
+        Check(inboxReceipt.Path.StartsWith("/storage/emulated/10/Android/media/ru.morror.monitor/KarinaInbox/", StringComparison.Ordinal) &&
+            inboxReceipt.MediaUri == null && File.ReadAllBytes(inboxFile).SequenceEqual(File.ReadAllBytes(destination)),
+            "The Karina inbox receives verified files without adding a gallery entry");
         string pushed = receipt.Path;
         string pushedLocal = Path.Combine(storage,pushed.Substring(8).Replace('/',Path.DirectorySeparatorChar));
-        Check(pushed.StartsWith("/sdcard/Pictures/Morror/") && File.ReadAllBytes(pushedLocal).SequenceEqual(File.ReadAllBytes(original)), "Photo upload lands in Pictures/Morror with exact bytes");
+        Check(pushed.StartsWith("/sdcard/Pictures/Karina/") && File.ReadAllBytes(pushedLocal).SequenceEqual(File.ReadAllBytes(original)), "Photo upload lands in Pictures/Karina with exact bytes");
         string pushedAgain = (await transfer.Push(destination,CancellationToken.None)).Path;
         Check(pushedAgain != pushed && File.Exists(pushedLocal), "Repeated uploads do not replace an existing phone file");
         string rejectedPhoto = Path.Combine(targetFolder,"fail-send-" + test + ".png"); File.Copy(original,rejectedPhoto);
-        int before = Directory.GetFiles(Path.Combine(storage,"Pictures","Morror")).Length;
+        int before = Directory.GetFiles(Path.Combine(storage,"Pictures","Karina")).Length;
         bool uploadFailed = false;
         try { await transfer.Push(rejectedPhoto,CancellationToken.None); } catch (IOException) { uploadFailed = true; }
-        Check(uploadFailed && Directory.GetFiles(Path.Combine(storage,"Pictures","Morror")).Length == before && File.Exists(pushedLocal), "Failed upload cleans only its newly created partial destination");
+        Check(uploadFailed && Directory.GetFiles(Path.Combine(storage,"Pictures","Karina")).Length == before && File.Exists(pushedLocal), "Failed upload cleans only its newly created partial destination");
         string textFile = Path.Combine(targetFolder,"notes.txt"); File.WriteAllText(textFile,"test");
-        Check((await transfer.Push(textFile,CancellationToken.None)).Path.StartsWith("/sdcard/Download/Morror/"), "Other file types land in Download/Morror");
+        Check((await transfer.Push(textFile,CancellationToken.None)).Path.StartsWith("/sdcard/Download/Karina/"), "Other file types land in Download/Karina");
         Check(receipt.Bytes == new FileInfo(original).Length && receipt.MediaUri == "content://media/external/file/42", "Verified upload reports actual size and an indexed Android media URI");
         await transfer.OpenOnPhone(receipt,CancellationToken.None);
         string shortPhoto = Path.Combine(targetFolder,"short-send-" + test + ".png"); File.Copy(original,shortPhoto);
-        before = Directory.GetFiles(Path.Combine(storage,"Pictures","Morror")).Length;
+        before = Directory.GetFiles(Path.Combine(storage,"Pictures","Karina")).Length;
         bool shortFailed = false;
         try { await transfer.Push(shortPhoto,CancellationToken.None); } catch (IOException) { shortFailed = true; }
-        Check(shortFailed && Directory.GetFiles(Path.Combine(storage,"Pictures","Morror")).Length == before, "An ADB success with an incomplete remote file is rejected and cleaned up");
+        Check(shortFailed && Directory.GetFiles(Path.Combine(storage,"Pictures","Karina")).Length == before, "An ADB success with an incomplete remote file is rejected and cleaned up");
         string noIndex = Path.Combine(targetFolder,"no-index-" + test + ".png"); File.Copy(original,noIndex);
         var noIndexReceipt = await transfer.Push(noIndex,CancellationToken.None);
         Check(noIndexReceipt.MediaUri == null && File.Exists(Path.Combine(storage,noIndexReceipt.Path.Substring(8).Replace('/',Path.DirectorySeparatorChar))), "Unavailable gallery indexing preserves the delivered file without claiming it can be opened automatically");
