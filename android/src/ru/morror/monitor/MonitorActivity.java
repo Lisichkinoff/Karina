@@ -154,7 +154,8 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
             MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();boolean first=true;
             long maxLagUs=Math.max(80000,3000000/videoFps);
             while(!closed && connected && decoder==codec) {
-                int output=codec.dequeueOutputBuffer(info,10000);
+                // Dequeue returns as soon as a frame is available. Wait longer between empty polls.
+                int output=codec.dequeueOutputBuffer(info,100000);
                 while(output>=0) {
                     long pts=info.presentationTimeUs;
                     int next=codec.dequeueOutputBuffer(info,0);
@@ -180,7 +181,17 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
         try {
             int mask=channels==1?AudioFormat.CHANNEL_OUT_MONO:AudioFormat.CHANNEL_OUT_STEREO,enc=floatAudio?AudioFormat.ENCODING_PCM_FLOAT:AudioFormat.ENCODING_PCM_16BIT;
             audio=new AudioTrack.Builder().setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build()).setAudioFormat(new AudioFormat.Builder().setSampleRate(sampleRate).setChannelMask(mask).setEncoding(enc).build()).setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(Math.max(AudioTrack.getMinBufferSize(sampleRate,mask,enc),sampleRate*channels*(floatAudio?4:2)/10)).build();audio.play();
-            while(!closed && connected) { byte[] data=audioQueue.take(); if(floatAudio) { FloatBuffer b=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer();float[] f=new float[b.remaining()];b.get(f);audio.write(f,0,f.length,AudioTrack.WRITE_BLOCKING); } else audio.write(data,0,data.length); }
+            float[] samples=new float[0];
+            while(!closed && connected) {
+                byte[] data=audioQueue.take();
+                if(floatAudio) {
+                    FloatBuffer buffer=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer();
+                    int count=buffer.remaining();
+                    if(samples.length<count) samples=new float[count];
+                    buffer.get(samples,0,count);
+                    audio.write(samples,0,count,AudioTrack.WRITE_BLOCKING);
+                } else audio.write(data,0,data.length);
+            }
         } catch(Exception ignored) { }
     }
     private boolean touch(MotionEvent event) {

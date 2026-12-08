@@ -5,41 +5,82 @@
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
-    <WrapPanel Margin="0,0,0,12">
-      <Button x:Name="Refresh" Content="Обновить" Margin="0,0,8,0"/>
-      <Button x:Name="Folder" Content="Папка записей"/>
-    </WrapPanel>
-    <Grid Grid.Row="1">
-      <Grid.ColumnDefinitions><ColumnDefinition Width="1.1*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-      <ListBox x:Name="Recordings" Background="#292837" BorderBrush="#4C465B" Foreground="#F2EFFA"
-               AutomationProperties.Name="Библиотека записей" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-        <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></ListBox.ItemContainerStyle>
-        <ListBox.ItemTemplate><DataTemplate>
-          <StackPanel Margin="7,5">
-            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
-            <TextBlock Text="{Binding Details}" Foreground="#C3B9D2" FontSize="12" Margin="0,3,0,0"/>
-          </StackPanel>
-        </DataTemplate></ListBox.ItemTemplate>
-      </ListBox>
-      <Grid Grid.Column="2">
-        <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-        <Border Background="#1B1C26" BorderBrush="#4C465B" BorderThickness="1" CornerRadius="10">
-          <Grid Margin="8">
-            <Image x:Name="Preview" Stretch="Uniform"/>
-            <TextBlock x:Name="PreviewStatus" Text="Выберите запись" Foreground="#C3B9D2" VerticalAlignment="Center" HorizontalAlignment="Center"/>
-          </Grid>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,12">
+      <Button x:Name="Refresh" Content="Обновить" Margin="0,0,8,0" Padding="12,7"/>
+      <Button x:Name="Folder" Content="Папка записей" Padding="12,7"/>
+    </StackPanel>
+    <Border x:Name="EmptyLibrary" Grid.Row="1" Style="{DynamicResource Card}" Visibility="Collapsed">
+      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="330" Margin="12">
+        <Border Background="#4D405F" Width="48" Height="48" CornerRadius="14" HorizontalAlignment="Center">
+          <TextBlock Text="&#xE714;" FontFamily="Segoe MDL2 Assets" FontSize="22" Foreground="{DynamicResource Accent}"
+                     HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Border>
-        <WrapPanel Grid.Row="1" Margin="0,10,0,0">
-          <Button x:Name="Play" Content="Воспроизвести" IsEnabled="False" Margin="0,0,8,6"/>
-          <Button x:Name="Reveal" Content="Показать в Проводнике" IsEnabled="False" Margin="0,0,0,6"/>
-        </WrapPanel>
-        <DockPanel Grid.Row="2" Margin="0,4,0,0">
-          <Button x:Name="Rename" DockPanel.Dock="Right" Content="Переименовать" IsEnabled="False" Margin="8,0,0,0"/>
-          <TextBox x:Name="RecordingName" IsEnabled="False" VerticalContentAlignment="Center"
-                   AutomationProperties.Name="Имя записи без расширения"/>
+        <TextBlock Text="Сохранённых записей пока нет." FontSize="19" FontWeight="SemiBold" Margin="0,14,0,6" TextAlignment="Center"/>
+        <TextBlock Text="Начните запись с панели трансляции Android. Сохранённое видео появится здесь."
+                   Foreground="{DynamicResource Muted}" TextAlignment="Center" TextWrapping="Wrap"/>
+      </StackPanel>
+    </Border>
+    <Grid x:Name="RecordingWorkspace" Grid.Row="1" Visibility="Collapsed">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
+      <Border Style="{DynamicResource Card}" Padding="12">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" Text="Записи" FontSize="15" FontWeight="SemiBold" Margin="4,1,0,10"/>
+          <ListBox x:Name="Recordings" Background="Transparent" BorderThickness="0" Foreground="#F2EFFA"
+                   AutomationProperties.Name="Библиотека записей" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.VirtualizationMode="Recycling">
+            <ListBox.ItemContainerStyle>
+              <Style TargetType="ListBoxItem">
+                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                <Setter Property="Template">
+                  <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                      <Border x:Name="ClipRow" Background="#302C40" BorderBrush="Transparent" BorderThickness="1" CornerRadius="9" Margin="0,0,0,5" Padding="9,8">
+                        <ContentPresenter/>
+                      </Border>
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ClipRow" Property="BorderBrush" Value="#8F7EA9"/></Trigger>
+                        <Trigger Property="IsSelected" Value="True"><Setter TargetName="ClipRow" Property="Background" Value="#483D60"/><Setter TargetName="ClipRow" Property="BorderBrush" Value="#B39BDC"/></Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="ClipRow" Property="BorderBrush" Value="#E0D6FF"/></Trigger>
+                      </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                  </Setter.Value>
+                </Setter>
+              </Style>
+            </ListBox.ItemContainerStyle>
+            <ListBox.ItemTemplate><DataTemplate>
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Left" Text="&#xE714;" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="{DynamicResource Accent}" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                <StackPanel>
+                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
+                  <TextBlock Text="{Binding Details}" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,3,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding Details}"/>
+                </StackPanel>
+              </DockPanel>
+            </DataTemplate></ListBox.ItemTemplate>
+          </ListBox>
         </DockPanel>
-      </Grid>
+      </Border>
+      <Border Grid.Column="2" Style="{DynamicResource Card}" Padding="14">
+        <Grid>
+          <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <Border Background="#1B1C26" BorderBrush="{DynamicResource PanelLine}" BorderThickness="1" CornerRadius="10">
+            <Grid Margin="8">
+              <Image x:Name="Preview" Stretch="Uniform"/>
+              <TextBlock x:Name="PreviewStatus" Text="Выберите запись" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+            </Grid>
+          </Border>
+          <WrapPanel Grid.Row="1" Margin="0,10,0,0">
+            <Button x:Name="Play" Content="Воспроизвести" Style="{DynamicResource PrimaryAction}" IsEnabled="False" Margin="0,0,8,6"/>
+            <Button x:Name="Reveal" Content="Показать в Проводнике" IsEnabled="False" Margin="0,0,0,6"/>
+          </WrapPanel>
+          <StackPanel Grid.Row="2" Margin="0,6,0,0">
+            <TextBlock Text="Имя записи" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,0,0,5"/>
+            <DockPanel>
+              <Button x:Name="Rename" DockPanel.Dock="Right" Content="Переименовать" IsEnabled="False" Margin="8,0,0,0"/>
+              <TextBox x:Name="RecordingName" IsEnabled="False" VerticalContentAlignment="Center" AutomationProperties.Name="Имя записи без расширения"/>
+            </DockPanel>
+          </StackPanel>
+        </Grid>
+      </Border>
     </Grid>
-    <TextBlock x:Name="Status" Grid.Row="2" Foreground="#C3B9D2" Margin="0,10,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+    <TextBlock x:Name="Status" Grid.Row="2" Foreground="{DynamicResource Muted}" Margin="0,10,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
   </Grid>
 </UserControl>

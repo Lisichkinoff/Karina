@@ -34,8 +34,21 @@ public final class ShareActivity extends Activity {
                 .setMessage(selection.size() == 1 ? getString(R.string.share_confirm_single)
                         : getString(R.string.share_confirm_multiple, selection.size()))
                 .setNegativeButton(getString(R.string.cancel), (dialog, button) -> finish())
+                .setNeutralButton(getString(R.string.send_by_qr), (dialog, button) -> sendByQr(selection))
                 .setPositiveButton(getString(R.string.send), (dialog, button) -> queue(selection))
                 .setOnCancelListener(dialog -> finish()).show();
+    }
+
+    private void sendByQr(Set<Uri> files) {
+        ClipData clips = null;
+        for (Uri file : files) {
+            if (clips == null) clips = ClipData.newRawUri(getString(R.string.file), file);
+            else clips.addItem(new ClipData.Item(file));
+        }
+        Intent send = new Intent(this, QrFileActivity.class).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        send.setClipData(clips);
+        startActivity(send);
+        finish();
     }
 
     private void queue(Set<Uri> files) {

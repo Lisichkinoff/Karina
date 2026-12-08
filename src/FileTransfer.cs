@@ -196,15 +196,15 @@ namespace Morror
         }
 
         internal Task<string> PullWithHistory(string remote, string destination, CancellationToken token, bool replaceExisting,
-            Action<long, long> progress, string operationId)
+            Action<long, long> progress, string operationId, long? listedBytes = null)
         {
             var entry = new TransferHistoryEntry { LocalPath = destination, RemotePath = remote,
                 OperationId = operationId ?? Guid.NewGuid().ToString("N") };
-            return Track(entry, () => PullFile(remote, destination, token, replaceExisting, progress), path => entry.LocalPath = path);
+            return Track(entry, () => PullFile(remote, destination, token, replaceExisting, progress, listedBytes), path => entry.LocalPath = path);
         }
 
         async Task<string> PullFile(string remote, string destination, CancellationToken token, bool replaceExisting,
-            Action<long, long> progress)
+            Action<long, long> progress, long? listedBytes)
         {
             token.ThrowIfCancellationRequested();
             remote = SharedPath(remote); destination = System.IO.Path.GetFullPath(destination);
@@ -213,16 +213,23 @@ namespace Morror
             string partial = destination + ".morror-" + Guid.NewGuid().ToString("N") + ".part";
             try
             {
-                long? expected = await RemoteSize(remote, token, 10000);
+                long? expected = listedBytes ?? await RemoteSize(remote, token, 10000);
                 if (!expected.HasValue) throw new IOException(Localization.Text("Не удалось определить размер файла на телефоне: ") + System.IO.Path.GetFileName(remote));
                 if (progress != null) progress(0, expected.Value);
                 var result = await CopyWithProgress(token, bytes => { if (progress != null) progress(bytes, expected.Value); },
                     ct => Task.FromResult(File.Exists(partial) ? (long?)new FileInfo(partial).Length : null), "pull", remote, partial);
                 token.ThrowIfCancellationRequested();
-                if (result.ExitCode != 0 || !File.Exists(partial) || new FileInfo(partial).Length != expected.Value)
+                if (result.ExitCode != 0 || !File.Exists(partial))
                     throw new IOException(Localization.Text("Файл с телефона не скопирован полностью. Проверьте подключение и повторите передачу."));
+                long actual = new FileInfo(partial).Length;
+                if (actual != expected.Value && listedBytes.HasValue)
+                    expected = await RemoteSize(remote, token, 10000);
+                if (actual != expected)
+                    throw new IOException(Localization.Text("Файл с телефона не скопирован полностью. Проверьте подключение и повторите передачу."));
+                token.ThrowIfCancellationRequested();
                 if (replaceExisting && File.Exists(destination)) File.Replace(partial, destination, null);
                 else File.Move(partial, destination);
+                if (progress != null) progress(actual, actual);
                 return destination;
             }
             finally { if (File.Exists(partial)) File.Delete(partial); }
@@ -273,13 +280,12 @@ namespace Morror
             }
         }
 
-        public async Task<byte[]> ReadPreview(string remote, CancellationToken token, long budget = 8 * 1024 * 1024)
+        public async Task<byte[]> ReadPreview(string remote, CancellationToken token, long budget = 8 * 1024 * 1024, long? listedBytes = null)
         {
             remote = SharedPath(remote);
             if (!IsImage(remote)) return null;
-            var size = await Run(token, "shell", "stat -c %s -- " + ShellQuote(remote));
-            long bytes;
-            if (size.ExitCode != 0 || !long.TryParse(size.Output.Trim(), out bytes) || bytes < 1 || bytes > Math.Min(budget, 8 * 1024 * 1024)) return null;
+            long? bytes = listedBytes ?? await RemoteSize(remote, token, 10000);
+            if (!bytes.HasValue || bytes < 1 || bytes > Math.Min(budget, 8 * 1024 * 1024)) return null;
             string temporary = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Morror-preview-" + Guid.NewGuid().ToString("N"));
             try
             {
@@ -388,18 +394,20 @@ namespace Morror
                     ct => RemoteSize(partial, ct, 3000), "push", source, partial);
                 token.ThrowIfCancellationRequested();
                 if (pushed.ExitCode != 0) throw new IOException(Localization.Text("Не удалось отправить файл. Проверьте подключение и свободное место на телефоне."));
-                if (await RemoteSize(partial, token, 10000) != expected)
-                    throw new IOException(Localization.Text("Телефон не подтвердил полный размер файла. Передача не завершена; повторите попытку."));
                 item.CommitAttempted = true;
                 string sourceArgument = ShellQuote(partial), targetArgument = ShellQuote(remote);
+                // Verify and rename in one shell call. A size mismatch must leave the partial uncommitted.
+                string verifySize = "test \"$(stat -c %s -- " + sourceArgument + ")\" = " + expected.ToString(CultureInfo.InvariantCulture) + " || exit 42; ";
                 string verify = " && test ! -e " + sourceArgument + " && test -f " + targetArgument;
-                var commit = await Run(token, "shell", "mv -nT -- " + sourceArgument + " " + targetArgument + verify);
+                var commit = await Run(token, "shell", verifySize + "mv -nT -- " + sourceArgument + " " + targetArgument + verify);
                 if (commit.ExitCode != 0 && Regex.IsMatch(commit.Combined, @"(?i)(unknown|invalid|unrecognized|bad) option[^\r\n]*\bT\b"))
-                    commit = await Run(token, "shell", "test ! -d " + targetArgument + " && mv -n -- " + sourceArgument + " " + targetArgument + verify);
+                    commit = await Run(token, "shell", verifySize + "test ! -d " + targetArgument + " && mv -n -- " + sourceArgument + " " + targetArgument + verify);
                 if (commit.ExitCode != 0)
                 {
                     item.CommitAttempted = false;
-                    throw new IOException(Localization.Text("Не удалось сохранить файл под выбранным именем. Повторите передачу."));
+                    throw new IOException(Localization.Text(commit.ExitCode == 42
+                        ? "Телефон не подтвердил полный размер файла. Передача не завершена; повторите попытку."
+                        : "Не удалось сохранить файл под выбранным именем. Повторите передачу."));
                 }
             }
             catch (Exception error) { transferError = error; }

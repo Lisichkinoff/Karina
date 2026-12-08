@@ -71,6 +71,16 @@ class DesktopTests
     }
     static void Check(bool condition, string message) { if (!condition) throw new Exception(message); count++; Console.WriteLine("PASS " + message); }
 
+    static byte[] ListBackground(System.Windows.Controls.ListBox list)
+    {
+        list.UpdateLayout();
+        var bitmap = new RenderTargetBitmap((int)list.ActualWidth, (int)list.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(list);
+        var pixel = new byte[4];
+        bitmap.CopyPixels(new Int32Rect(bitmap.PixelWidth / 2, bitmap.PixelHeight / 2, 1, 1), pixel, 4, 0);
+        return pixel;
+    }
+
     static async Task CheckToolbarFollowsMirror(IntPtr toolbar, IntPtr mirror)
     {
         RegionBounds originalMirror;
@@ -180,6 +190,18 @@ class DesktopTests
                 var startButton = (System.Windows.Controls.Button)window.FindName("StartButton");
                 var stopButton = (System.Windows.Controls.Button)window.FindName("StopButton");
                 await Until(() => startButton.IsEnabled);
+                var refreshedDevices = (ComboBox)window.FindName("Devices");
+                var selectionBeforeRefresh = refreshedDevices.SelectedItem;
+                bool startDisabled = false;
+                DependencyPropertyChangedEventHandler detectFlicker = (button, change) => startDisabled |= !(bool)change.NewValue;
+                startButton.IsEnabledChanged += detectFlicker;
+                try
+                {
+                    await (Task)controller.GetType().GetMethod("Refresh", Flags).Invoke(controller, new object[] { null });
+                    Check(startButton.IsEnabled && !startDisabled && ReferenceEquals(selectionBeforeRefresh, refreshedDevices.SelectedItem),
+                        "An unchanged device scan keeps the selected phone and Start enabled throughout");
+                }
+                finally { startButton.IsEnabledChanged -= detectFlicker; }
                 window.UpdateLayout();
                 Check(startButton.ActualHeight == 44 && stopButton.ActualHeight == startButton.ActualHeight,
                     "Start and Stop align at the same 44 DIP height even when Stop is disabled");
@@ -318,6 +340,19 @@ class DesktopTests
                     "Files opens in the main window and selects its sidebar tab");
                 await (Task)fileDialog.GetType().GetMethod("Load", Flags).Invoke(fileDialog, new object[] { "/sdcard/DCIM/Camera/" + gallery });
                 var galleryList = (System.Windows.Controls.ListBox)fileView.FindName("RemoteFiles");
+                var remotePath = (TextBlock)fileView.FindName("RemotePath");
+                string galleryRoot = remotePath.Text;
+                Action doubleClick = () => galleryList.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(
+                    System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
+                    { RoutedEvent = System.Windows.Controls.Control.MouseDoubleClickEvent });
+                galleryList.SelectedIndex = 0;
+                doubleClick();
+                await Until(() => remotePath.Text == galleryRoot + "/Альбом" && galleryList.IsEnabled);
+                var emptyBackground = ListBackground(galleryList);
+                ((System.Windows.Controls.Button)fileView.FindName("RemoteUp")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                Check(!galleryList.IsEnabled && ListBackground(galleryList).SequenceEqual(emptyBackground),
+                    "Navigating up keeps the gallery background dark while the file list is loading");
+                await Until(() => remotePath.Text == galleryRoot && galleryList.IsEnabled);
                 try { await Until(() => galleryList.Items.Count == 12 && Field<CancellationTokenSource>(fileDialog, "previews") == null && ((RemoteEntry)galleryList.Items[1]).Preview != null); }
                 catch
                 {
@@ -326,6 +361,8 @@ class DesktopTests
                     Snapshot(window, "gallery-failed.png"); throw;
                 }
                 galleryList.SelectedIndex = 1;
+                doubleClick();
+                Check(remotePath.Text == galleryRoot && galleryList.IsEnabled, "Double-clicking a file leaves the gallery enabled in the same folder");
                 Check(((RemoteEntry)galleryList.Items[1]).Preview.IsFrozen && ((System.Windows.Controls.Image)fileView.FindName("SelectedPreview")).Source != null && ((TextBlock)fileView.FindName("SelectedName")).Text == "Фото 01.png", "Gallery decodes thumbnails and shows the selected photo and Unicode filename");
                 Snapshot(window,"transfer-window.png");
                 double filesWidth = window.Width, filesHeight = window.Height;
@@ -737,6 +774,9 @@ class DesktopTests
             Check(russian.Title == "Karina — экран телефона на ПК" &&
                 ((ComboBox)russian.FindName("InterfaceLanguage")).SelectedValue.Equals("ru"),
                 "Existing settings default to Russian");
+            Check(System.Text.RegularExpressions.Regex.IsMatch(((TextBlock)russian.FindName("InstalledSummary")).Text, @"\p{IsCyrillic}") &&
+                ((Expander)russian.FindName("InstalledChanges")).Header.ToString().StartsWith("Что нового"),
+                "Installed release highlights are shown in Russian when Russian is selected");
             ApplyLanguage(russian, "en");
             Check(StreamSettings.LoadLanguage(path) == "en", "Applying English saves the language before restart");
 
@@ -749,6 +789,10 @@ class DesktopTests
                 ((TextBlock)english.FindName("PageTitle")).Text == "Settings" &&
                 ((ComboBox)english.FindName("Quality")).SelectedIndex == 3 && ((CheckBox)english.FindName("AutoTray")).IsChecked == false,
                 "Restart loads translated XAML and runtime labels without resetting other preferences");
+            string englishSummary = ((TextBlock)english.FindName("InstalledSummary")).Text;
+            Check(englishSummary.StartsWith("• ") && !System.Text.RegularExpressions.Regex.IsMatch(englishSummary, @"\p{IsCyrillic}") &&
+                ((Expander)english.FindName("InstalledChanges")).Header.ToString().StartsWith("What's new"),
+                "Installed release highlights switch to English with the interface");
             var files = LocalizedXaml.Load<UserControl>("TransferPage.xaml");
             var monitor = LocalizedXaml.Load<UserControl>("SecondScreenPage.xaml");
             var iphone = LocalizedXaml.Load<UserControl>("IPhonePage.xaml");
@@ -790,6 +834,11 @@ class DesktopTests
         {
             var files = (System.Windows.Controls.Button)fixture.FindName("TransferButton");
             files.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            var receiveQr = (System.Windows.Controls.Button)fixture.FindName("ShowQrFiles");
+            var qrWindow = LocalizedXaml.Load<Window>("QrFileWindow.xaml");
+            Check(receiveQr.Visibility == Visibility.Visible && receiveQr.IsEnabled && qrWindow.FindName("Code") is System.Windows.Controls.Image,
+                "Photos and files offers QR receiving and loads its dialog without an ADB device");
+            qrWindow.Close();
             var showHistory = (System.Windows.Controls.Button)fixture.FindName("ShowTransferHistory");
             showHistory.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
             Check(((Grid)fixture.FindName("HistoryScreen")).Visibility == Visibility.Visible &&
@@ -846,6 +895,8 @@ class DesktopTests
             int windowsBefore = System.Windows.Application.Current.Windows.Count;
             var navigation = (System.Windows.Controls.Button)window.FindName("ShowRecordings");
             navigation.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            Check(!((Border)window.FindName("AndroidShareHome")).IsVisible,
+                "The recording library leaves Android file sharing setup on Home");
             var files = (System.Windows.Controls.ListBox)library.Content.FindName("Recordings");
             await Until(() => files.Items.Count == 1 && files.SelectedIndex == 0);
             Check(library.Content.IsVisible && Window.GetWindow(library.Content) == window && Equals(navigation.Tag, "Selected") &&
@@ -901,6 +952,24 @@ class DesktopTests
             !excerpt.ReleaseSummary.Contains("Installer") && !excerpt.ReleaseSummary.Contains("code example") &&
             excerpt.ReleaseSummary.Split('\n')[1].Length <= 92 && excerpt.ReleaseSummary.EndsWith("…"),
             "The fallback skips downloads and code and bounds long release notes");
+        string githubBody = "## What's new\r\n- English release notes on GitHub.\r\n";
+        string localizedJson = serializer.Serialize(new Dictionary<string, string[]>
+        {
+            { "en", new[] { "English update highlights." } }, { "ru", new[] { "Описание обновления на русском." } }
+        });
+        string localizedBody = githubBody + "\r\n<!-- karina-app-notes:v1 " +
+            Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(localizedJson)) + " -->\r\n";
+        Check(withNotes(localizedBody).ReleaseSummary == "• Описание обновления на русском." && withNotes(githubBody).ReleaseSummary.Length == 0,
+            "Russian update notices select the Russian highlights and omit legacy English-only notes");
+        string previousLanguage = Morror.Localization.Language;
+        try
+        {
+            Morror.Localization.Language = Morror.Localization.English;
+            Check(withNotes(localizedBody).ReleaseSummary == "• English update highlights." &&
+                withNotes(githubBody + "\r\n<!-- karina-app-notes:v1 aaaa -->\r\n").ReleaseSummary == "• English release notes on GitHub.",
+                "English update notices select the English highlights and handle malformed metadata");
+        }
+        finally { Morror.Localization.Language = previousLanguage; }
 
         var notice = (Border)window.FindName("UpdateNotice");
         Check(!notice.IsVisible, "Update notice starts hidden");

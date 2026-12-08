@@ -11,3 +11,10 @@ foreach ($package in $packages) {
     Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $projectRoot ('tools\' + $package.Folder)) -Force
     Write-Host ($package.Id + ': SHA-256 проверен.')
 }
+$androidQr = Join-Path $projectRoot 'downloads\zxing-core-3.5.4.jar'
+if (!(Test-Path -LiteralPath $androidQr)) {
+    Invoke-WebRequest -Uri 'https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.4/core-3.5.4.jar' -OutFile $androidQr
+}
+if ((Get-FileHash -LiteralPath $androidQr -Algorithm SHA256).Hash -ne '71DE5D89341B5FCF5DD89DA7F44E84D825D0E084CDF3EC77C9ABE26B0F0CEB13') {
+    throw 'Контрольная сумма ZXing Core не совпадает.'
+}

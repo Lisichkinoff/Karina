@@ -23,7 +23,7 @@
           <Button x:Name="Choose" Grid.Column="2" Content="Выбрать эту папку" Style="{DynamicResource PrimaryAction}" IsEnabled="False"/>
         </Grid>
       </StackPanel>
-      <ListBox x:Name="Folders" DisplayMemberPath="Label" Background="#2B2D3A" BorderBrush="#454657" Foreground="#F2EFFA"
+      <ListBox x:Name="Folders" DisplayMemberPath="Label" Style="{DynamicResource FileBrowserList}" Background="#2B2D3A" BorderBrush="#454657" Foreground="#F2EFFA"
                AutomationProperties.Name="Папки телефона" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
     </DockPanel>
   </Border>

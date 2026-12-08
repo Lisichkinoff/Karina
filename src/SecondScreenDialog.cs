@@ -5,7 +5,6 @@ using System.Linq;
 using System.Net;
 using System.Reflection;
 using System.Security.AccessControl;
-using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -285,9 +284,9 @@ namespace Morror
             button.IsEnabled = false;
             try
             {
-                using (var ready = CreateDriverEvent(MonitorApkFirewall.ReadyPrefix + id, EventWaitHandleRights.Modify))
+                using (var ready = MonitorApkFirewall.CreateControlEvent(MonitorApkFirewall.ReadyPrefix + id, EventWaitHandleRights.Modify))
                 {
-                    apkFirewallStop = CreateDriverEvent(MonitorApkFirewall.StopPrefix + id, EventWaitHandleRights.Synchronize);
+                    apkFirewallStop = MonitorApkFirewall.CreateControlEvent(MonitorApkFirewall.StopPrefix + id, EventWaitHandleRights.Synchronize);
                     string arguments = Protocol.Arguments(new[] { "--allow-monitor-apk", id, download.Url.Host, download.Url.Port.ToString() });
                     using (var worker = Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, arguments)
                     { UseShellExecute = true, Verb = "runas" }))
@@ -404,10 +403,10 @@ namespace Morror
         async Task EnableSessionDriver()
         {
             string signal = Guid.NewGuid().ToString("N");
-            using (var ready = CreateDriverEvent(@"Local\Morror.MonitorReady." + signal, EventWaitHandleRights.Modify))
+            using (var ready = MonitorApkFirewall.CreateControlEvent(@"Local\Morror.MonitorReady." + signal, EventWaitHandleRights.Modify))
             using (var parent = Process.GetCurrentProcess())
             {
-                driverStop = CreateDriverEvent(@"Local\Morror.MonitorStopped." + signal, EventWaitHandleRights.Synchronize);
+                driverStop = MonitorApkFirewall.CreateControlEvent(@"Local\Morror.MonitorStopped." + signal, EventWaitHandleRights.Synchronize);
                 string arguments = Protocol.Arguments(new[] { "--monitor-driver-session", parent.Id.ToString(),
                     parent.StartTime.ToUniversalTime().Ticks.ToString(), signal });
                 driverWorker = Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, arguments)
@@ -421,17 +420,6 @@ namespace Morror
                 });
                 if (!enabled) throw new IOException(Localization.Text("Windows не включила драйвер виртуального монитора."));
             }
-        }
-
-        static EventWaitHandle CreateDriverEvent(string name, EventWaitHandleRights workerRights)
-        {
-            var security = new EventWaitHandleSecurity();
-            var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-            security.AddAccessRule(new EventWaitHandleAccessRule(admins, workerRights, AccessControlType.Allow));
-            using (var identity = WindowsIdentity.GetCurrent())
-                security.AddAccessRule(new EventWaitHandleAccessRule(identity.User, EventWaitHandleRights.FullControl, AccessControlType.Allow));
-            bool created;
-            return new EventWaitHandle(false, EventResetMode.ManualReset, name, out created, security);
         }
 
         async Task DisableSessionDriver()

@@ -1,0 +1,12 @@
+{
+  "en": [
+    "Send files and folders both ways over Wi-Fi with one QR code and no debugging.",
+    "Resume interrupted QR transfers and choose where received files are saved.",
+    "Updated gallery and recordings, smoother navigation, and faster ADB transfers."
+  ],
+  "ru": [
+    "Передавайте файлы и папки в обе стороны по одному QR-коду без отладки.",
+    "Продолжайте передачу после обрыва и выбирайте папку для сохранения файлов.",
+    "Обновили галерею и записи, убрали мигание и ускорили передачу через ADB."
+  ]
+}

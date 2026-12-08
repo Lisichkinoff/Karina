@@ -3,7 +3,8 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $framework = Split-Path $compiler
-if (!$OutputDirectory) { $OutputDirectory = 'dist\Karina-' + (& (Join-Path $projectRoot 'scripts\get-app-version.ps1')) }
+$version = & (Join-Path $projectRoot 'scripts\get-app-version.ps1')
+if (!$OutputDirectory) { $OutputDirectory = 'dist\Karina-' + $version }
 $output = if ([System.IO.Path]::IsPathRooted($OutputDirectory)) { $OutputDirectory } else { Join-Path $projectRoot $OutputDirectory }
 if (!(Test-Path -LiteralPath $compiler)) { throw 'Нужен .NET Framework 4.8 (встроен в Windows 10/11).' }
 New-Item -ItemType Directory -Force -Path $output | Out-Null
@@ -16,11 +17,15 @@ $localizedWindows = @('LocalizedXaml.cs','StreamSettings.cs','ScreenshotEditor.c
 $sources = @('Core.cs','App.cs','TrayController.cs','WirelessPairing.cs','QrPairingDialog.cs','MirrorWindow.cs','DeviceCapabilities.cs','FileTransfer.cs','ClipboardTransfer.cs','TransferPage.cs','SecondScreenProtocol.cs','MonitorResolution.cs','ScreenTouchInjection.cs','NativeMonitor.cs','DisplayTopology.cs','VirtualMonitorDriver.cs','WasapiMonitorAudio.cs','AndroidMonitorClient.cs','SecondScreenDialog.cs','AssemblyInfo.cs') | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
 $sources += 'AppUpdate.cs','MonitorCapture.cs','MonitorApkDownload.cs','MonitorApkFirewall.cs','SendFilesDialog.cs','WindowFrame.cs','MirrorToolbar.cs','MirrorRecording.cs','MirrorSession.cs','RecordingLibrary.cs','TransferQueue.cs','TransferFolderDialog.cs','AndroidShareReceiver.cs','TransferHistory.cs' | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
 $sources += $localization + $localizedWindows
+$sources += 'QrFileReceiver.cs','QrFileDialog.cs','QrFileProtocol.cs','QrIncomingBatch.cs' | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
 $iphoneShared = @('IPhoneMirrorDialog.cs','IPhoneStreamWindow.cs','IPhoneMirrorEngine.cs','IPhoneNetwork.cs') | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
 $sources += $iphoneShared
 $iphoneWindows = @('IPhoneWindow.xaml','IPhonePage.xaml','IPhoneStreamWindow.xaml','ScreenshotEditor.xaml') | ForEach-Object { '/resource:' + (Join-Path $projectRoot ('src\' + $_)) + ',' + $_ }
 $resources = @('MainWindow.xaml','QrWindow.xaml','TransferPage.xaml','SecondScreenWindow.xaml','SecondScreenPage.xaml','SendFilesWindow.xaml','MirrorToolbar.xaml','TransferFolderWindow.xaml','TransferFolderPage.xaml','RecordingLibrary.xaml') | ForEach-Object { '/resource:' + (Join-Path $projectRoot ('src\' + $_)) + ',' + $_ }
 $resources += $iphoneWindows
+$resources += '/resource:' + (Join-Path $projectRoot 'src\QrFileWindow.xaml') + ',QrFileWindow.xaml'
+$releaseHighlights = Join-Path $projectRoot "docs\releases\$version-app.json"
+if (Test-Path -LiteralPath $releaseHighlights) { $resources += '/resource:' + $releaseHighlights + ',ReleaseHighlights.json' }
 $icon = Join-Path $projectRoot 'assets\karina.ico'
 $mirrorIcon = Join-Path $projectRoot 'assets\karina.png'
 if (!(Test-Path -LiteralPath $icon) -or !(Test-Path -LiteralPath $mirrorIcon)) { & (Join-Path $projectRoot 'scripts\build-icon.ps1') }
@@ -102,6 +107,7 @@ $scrcpyChanges = 'scrcpy-windows-live-resize.patch','scrcpy-recording.patch','sc
     ForEach-Object { Join-Path $projectRoot ('scripts\' + $_) }
 Copy-Item -LiteralPath $scrcpyChanges -Destination $licenses -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot 'licenses\VDD-LICENSE.txt'),(Join-Path $projectRoot 'licenses\FFmpeg-LICENSE.txt'),(Join-Path $projectRoot 'licenses\FFmpeg-GPLv3.txt') -Destination $licenses -Force
+Copy-Item -LiteralPath (Join-Path $projectRoot 'licenses\ZXing-LICENSE.txt'),(Join-Path $projectRoot 'licenses\ZXing-NOTICE.txt') -Destination $licenses -Force
 Copy-Item -LiteralPath $qrLibrary -Destination $output -Force
 Copy-Item -LiteralPath $icon -Destination $output -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot 'tools\qrcoder-1.8.1\LICENSE.txt') -Destination (Join-Path $output 'LICENSE-QRCoder.txt') -Force

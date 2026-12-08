@@ -150,6 +150,14 @@ class FakeDevice
                     string path = Local(LastShellArgument(command));
                     return File.Exists(path) || Directory.Exists(path) ? 1 : 0;
                 }
+                if (command.StartsWith("test \"$(stat -c %s -- "))
+                {
+                    var sizeCheck = Regex.Match(command, "^test \"\\$\\(stat -c %s -- (?<path>'(?:[^']|'\\\\'')*')\\)\" = (?<size>[0-9]+) \\|\\| exit 42; (?<commit>.*)$");
+                    if (!sizeCheck.Success) return 1;
+                    string partial = Local(LastShellArgument(sizeCheck.Groups["path"].Value));
+                    if (!File.Exists(partial) || new FileInfo(partial).Length != long.Parse(sizeCheck.Groups["size"].Value)) return 42;
+                    command = sizeCheck.Groups["commit"].Value;
+                }
                 if (command.StartsWith("mv -nT -- "))
                 {
                     var paths = Regex.Matches(command, @"'((?:[^']|'\\'')*)'").Cast<Match>()
@@ -162,6 +170,8 @@ class FakeDevice
                 if (command.StartsWith("stat -c %s -- "))
                 {
                     var file = new FileInfo(Local(LastShellArgument(command)));
+                    string log = Path.Combine(file.DirectoryName, "track-stat");
+                    if (File.Exists(log)) File.AppendAllText(log, file.Name + "\n");
                     if (!file.Exists) return 1;
                     Console.WriteLine(file.Length);
                     return 0;

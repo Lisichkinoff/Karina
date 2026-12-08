@@ -2,13 +2,13 @@
  Foreground="#F4F3FA" FontSize="14" UseLayoutRounding="True" AllowDrop="True">
   <UserControl.Resources>
     <Style x:Key="FileItem" TargetType="ListBoxItem"><Setter Property="Foreground" Value="#E6E4F2"/><Setter Property="Padding" Value="8"/><Setter Property="Margin" Value="3"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><Border x:Name="Item" CornerRadius="9" BorderBrush="#383A49" BorderThickness="1" Background="#30313F" Padding="{TemplateBinding Padding}"><ContentPresenter/></Border><ControlTemplate.Triggers><Trigger Property="IsSelected" Value="True"><Setter TargetName="Item" Property="BorderBrush" Value="#A99AFF"/><Setter TargetName="Item" Property="Background" Value="#443957"/></Trigger><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Item" Property="BorderBrush" Value="#A590D5"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
-    <Style x:Key="GalleryItem" TargetType="ListBoxItem" BasedOn="{StaticResource FileItem}"><Setter Property="Width" Value="150"/></Style>
+    <Style x:Key="GalleryItem" TargetType="ListBoxItem" BasedOn="{StaticResource FileItem}"><Setter Property="Width" Value="128"/><Setter Property="Padding" Value="6"/></Style>
     <ItemsPanelTemplate x:Key="GalleryPanel"><WrapPanel/></ItemsPanelTemplate>
     <ItemsPanelTemplate x:Key="DetailsPanel"><VirtualizingStackPanel/></ItemsPanelTemplate>
     <DataTemplate x:Key="GalleryFile"><StackPanel>
-      <Grid Height="96" Background="#252631"><TextBlock Text="{Binding Icon}" FontSize="32" Foreground="#A590D5" HorizontalAlignment="Center" VerticalAlignment="Center"/><Image Source="{Binding Preview}" Stretch="Uniform" RenderOptions.BitmapScalingMode="LowQuality"/></Grid>
-      <TextBlock Text="{Binding Name}" FontSize="12" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,7,0,0" ToolTip="{Binding Name}"/>
-      <TextBlock Text="{Binding PreviewHint}" FontSize="10" Foreground="#AAA3BB" Height="16" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/>
+      <Grid Height="78" Background="#252631"><TextBlock Text="{Binding Icon}" FontSize="28" Foreground="#A590D5" HorizontalAlignment="Center" VerticalAlignment="Center"/><Image Source="{Binding Preview}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/></Grid>
+      <TextBlock Text="{Binding Name}" FontSize="12" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,5,0,0" ToolTip="{Binding Name}"/>
+      <TextBlock Text="{Binding PreviewHint}" FontSize="10" Foreground="#AAA3BB" Height="14" TextTrimming="CharacterEllipsis" ToolTip="{Binding PreviewHint}" Margin="0,2,0,0"/>
     </StackPanel></DataTemplate>
     <DataTemplate x:Key="DetailsFile">
       <Grid>
@@ -22,14 +22,19 @@
   </UserControl.Resources>
   <Grid>
   <Grid x:Name="TransferGallery"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-    <Grid Margin="0,0,0,10"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock x:Name="TransferDevice" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" VerticalAlignment="Center"/><TextBlock Grid.Column="1" Text="Перетащите файлы или папки для отправки" FontSize="12" Foreground="{DynamicResource Muted}" TextAlignment="Right" VerticalAlignment="Center" MaxWidth="232" Margin="10,0,0,0"/></Grid>
-    <Grid Grid.Row="1"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="220"/></Grid.ColumnDefinitions>
-      <Border Style="{DynamicResource Card}" Padding="12"><Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-        <ComboBox x:Name="RemoteFolder" SelectedIndex="0" AutomationProperties.Name="Папка на телефоне"><ComboBoxItem Content="Камера" Tag="/sdcard/DCIM/Camera"/><ComboBoxItem Content="Фотографии" Tag="/sdcard/Pictures"/><ComboBoxItem Content="Загрузки" Tag="/sdcard/Download"/><ComboBoxItem Content="Фото Karina" Tag="/sdcard/Pictures/Karina"/><ComboBoxItem Content="Память телефона" Tag="/sdcard"/></ComboBox>
-        <Grid Grid.Row="1" Margin="0,10"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Button x:Name="RemoteUp" Content="↑" Padding="12,6" ToolTip="На папку выше"/><TextBlock x:Name="RemotePath" Grid.Column="1" Foreground="#AAA3BB" FontSize="12" Margin="8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/><Button x:Name="RemoteRefresh" Grid.Column="2" Content="↻" Padding="12,6" ToolTip="Обновить файлы"/></Grid>
+    <TextBlock x:Name="TransferDevice" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" Margin="2,0,0,10" TextTrimming="CharacterEllipsis"/>
+    <Grid Grid.Row="1"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="204"/></Grid.ColumnDefinitions>
+      <Border Style="{DynamicResource Card}" Padding="14"><Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <Button x:Name="RemoteUp" Content="↑" Padding="12,6" Margin="0,0,8,0" ToolTip="На папку выше" AutomationProperties.Name="На папку выше"/>
+          <ComboBox x:Name="RemoteFolder" Grid.Column="1" SelectedIndex="0" AutomationProperties.Name="Папка на телефоне"><ComboBoxItem Content="Камера" Tag="/sdcard/DCIM/Camera"/><ComboBoxItem Content="Фотографии" Tag="/sdcard/Pictures"/><ComboBoxItem Content="Загрузки" Tag="/sdcard/Download"/><ComboBoxItem Content="Фото Karina" Tag="/sdcard/Pictures/Karina"/><ComboBoxItem Content="Память телефона" Tag="/sdcard"/></ComboBox>
+          <Button x:Name="RemoteRefresh" Grid.Column="2" Content="↻" Padding="12,6" Margin="8,0,0,0" ToolTip="Обновить файлы" AutomationProperties.Name="Обновить файлы"/>
+        </Grid>
+        <TextBlock x:Name="RemotePath" Grid.Row="1" Foreground="{DynamicResource Muted}" FontSize="12" Margin="2,6,0,10" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
         <StackPanel Grid.Row="2">
           <Grid Margin="0,0,0,8">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="134"/><ColumnDefinition Width="114"/></Grid.ColumnDefinitions>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="114"/><ColumnDefinition Width="98"/></Grid.ColumnDefinitions>
             <TextBlock Text="Поиск" VerticalAlignment="Center" Foreground="#B4B1C6" Margin="0,0,7,0"/>
             <TextBox x:Name="RemoteSearch" Grid.Column="1" VerticalContentAlignment="Center" AutomationProperties.Name="Поиск файлов по имени"/>
             <ComboBox x:Name="RemoteSort" Grid.Column="2" SelectedIndex="0" Margin="8,0,0,0" AutomationProperties.Name="Сортировка файлов">
@@ -44,24 +49,33 @@
             <TextBlock Text="Название"/><TextBlock Grid.Column="1" Text="Размер"/><TextBlock Grid.Column="2" Text="Изменён"/>
           </Grid>
         </StackPanel>
-        <ListBox x:Name="RemoteFiles" Grid.Row="3" SelectionMode="Extended" Background="Transparent" BorderThickness="0"
+        <ListBox x:Name="RemoteFiles" Grid.Row="3" SelectionMode="Extended" Style="{DynamicResource FileBrowserList}" Background="#60201E2C" BorderThickness="0" Padding="2"
                  ItemsPanel="{StaticResource GalleryPanel}" ItemTemplate="{StaticResource GalleryFile}" ItemContainerStyle="{StaticResource GalleryItem}"
-                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Visible"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
                  AutomationProperties.Name="Файлы телефона" AutomationProperties.HelpText="Ctrl или Shift для выбора нескольких файлов. Выбор сохраняется между страницами."/>
         <Grid Grid.Row="4" Margin="0,8"><Button x:Name="PreviousPage" Content="←" Padding="10,5" HorizontalAlignment="Left" AutomationProperties.Name="Предыдущая страница"/><TextBlock x:Name="PageLabel" FontSize="12" Foreground="#AAA3BB" HorizontalAlignment="Center" VerticalAlignment="Center"/><Button x:Name="NextPage" Content="→" Padding="10,5" HorizontalAlignment="Right" AutomationProperties.Name="Следующая страница"/></Grid>
-        <Grid Grid.Row="5"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Button x:Name="ReceiveClipboard" Content="Копировать в буфер ПК" Background="#A99AFF" BorderBrush="#A99AFF" Foreground="#272139" Padding="10,12"/><Button x:Name="ReceiveSave" Grid.Column="1" Content="Сохранить…" Margin="8,0,0,0" Padding="10,12"/></Grid>
+        <Grid Grid.Row="5" Margin="0,2,0,0">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <DockPanel VerticalAlignment="Center" Margin="0,0,8,0">
+            <Border x:Name="SelectionPreview" DockPanel.Dock="Left" Background="#252631" CornerRadius="5" Width="28" Height="28" Margin="0,0,7,0" Visibility="Collapsed"><Image x:Name="SelectedPreview" Stretch="Uniform"/></Border>
+            <Button x:Name="ClearSelection" DockPanel.Dock="Right" Content="×" Visibility="Collapsed" Padding="8,4" Margin="4,0,0,0" ToolTip="Сбросить выбор" AutomationProperties.Name="Сбросить выбор"/>
+            <TextBlock x:Name="SelectedName" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+          </DockPanel>
+          <StackPanel Grid.Column="1" Orientation="Horizontal">
+            <Button x:Name="ReceiveClipboard" Content="В буфер ПК" Padding="10,8" Margin="0,0,8,0" ToolTip="Копировать в буфер ПК" AutomationProperties.Name="Копировать в буфер ПК"/>
+            <Button x:Name="ReceiveSave" Style="{DynamicResource PrimaryAction}" Content="Сохранить…" Padding="10,8"/>
+          </StackPanel>
+        </Grid>
       </Grid></Border>
       <Border Grid.Column="2" Style="{DynamicResource Card}" Padding="14"><ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel>
-        <Border x:Name="SelectionPreview" Background="#252631" CornerRadius="8" Height="104" Visibility="Collapsed"><Image x:Name="SelectedPreview" Stretch="Uniform"/></Border>
-        <TextBlock x:Name="SelectedName" Text="Выберите фото" FontSize="13" Foreground="#B7A9CB" Margin="0,8,0,16" TextWrapping="Wrap"/>
-        <Button x:Name="ClearSelection" Content="Сбросить выбор" Visibility="Collapsed" Padding="8,7" Margin="0,0,0,16"/>
-        <TextBlock Text="На телефон" FontSize="17" FontWeight="SemiBold" Margin="0,0,0,10"/>
-        <TextBlock x:Name="TransferDestination" Text="Фото и загрузки Karina" Foreground="#B7A9CB" FontSize="12" Margin="0,0,0,5"/>
-        <Button x:Name="ChooseDestination" Content="Папка назначения…" Padding="8,7" Margin="0,0,0,8"/>
-        <Button x:Name="SendFile" Content="Выбрать файлы…" Padding="8,11" Margin="0,0,0,8"/>
-        <Button x:Name="SendFolder" Content="Отправить папку…" Padding="8,11" Margin="0,0,0,8"/>
-        <Button x:Name="SendClipboardImage" Content="Изображение из буфера" Padding="8,11" Margin="0,0,0,8"/>
-        <Button x:Name="OpenSentFile" Content="Открыть на телефоне" Padding="8,11" IsEnabled="False"/>
+        <TextBlock Text="На телефон" FontSize="17" FontWeight="SemiBold"/>
+        <TextBlock Text="Перетащите файлы или папки для отправки" FontSize="12" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,4,0,12"/>
+        <Button x:Name="SendFile" Content="Выбрать файлы…" Style="{DynamicResource PrimaryAction}" Padding="8,8" Margin="0,0,0,7"/>
+        <Button x:Name="SendFolder" Content="Отправить папку…" Padding="8,8" Margin="0,0,0,7"/>
+        <Button x:Name="SendClipboardImage" Content="Изображение из буфера" FontSize="13" Padding="6,8"/>
+        <TextBlock x:Name="TransferDestination" Text="Фото и загрузки Karina" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,14,0,5"/>
+        <Button x:Name="ChooseDestination" Content="Папка назначения…" FontSize="13" Padding="8,6"/>
+        <Button x:Name="OpenSentFile" Content="Открыть на телефоне" Padding="8,7" Margin="0,7,0,0" Visibility="Collapsed" IsEnabled="False"/>
         <Expander x:Name="TransferQueue" Header="Очередь передач" Visibility="Collapsed" Foreground="#D0BFFF" Margin="0,12,0,0">
           <ListBox x:Name="TransferQueueItems" MaxHeight="155" Margin="0,6,0,0" Background="#252631" BorderThickness="0"
                    ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Состояние файлов в очереди">
@@ -73,16 +87,18 @@
             </DataTemplate></ListBox.ItemTemplate>
           </ListBox>
         </Expander>
-        <Border Height="1" Background="#383A49" Margin="0,18"/>
-        <Button x:Name="ReceiveScreen" Content="Снимок экрана в буфер" Padding="8,11"/>
+        <Border Height="1" Background="{DynamicResource PanelLine}" Margin="0,12"/>
+        <Button x:Name="ReceiveScreen" Content="Снимок экрана в буфер" FontSize="13" Padding="6,7"/>
       </StackPanel></ScrollViewer></Border>
     </Grid>
-    <Border Grid.Row="2" Style="{DynamicResource Card}" Padding="12" Margin="0,10,0,0">
+    <Border Grid.Row="2" Style="{DynamicResource Card}" Padding="12,8" Margin="0,10,0,0">
       <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <StackPanel>
-          <TextBlock x:Name="TransferResultTitle" Text="Подключение" FontWeight="SemiBold" Foreground="#A99AFF" Margin="0,0,0,4"/>
-          <TextBlock x:Name="TransferStatus" Text="Открываем файлы телефона…" Foreground="#CFC3E1" FontSize="13" TextWrapping="Wrap"/>
+          <DockPanel Margin="0,4,0,0">
+            <TextBlock x:Name="TransferResultTitle" DockPanel.Dock="Left" Text="Подключение" FontSize="13" FontWeight="SemiBold" Foreground="#A99AFF" Margin="0,0,9,0"/>
+            <TextBlock x:Name="TransferStatus" Text="Открываем файлы телефона…" Foreground="#CFC3E1" FontSize="13" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+          </DockPanel>
           <ProgressBar x:Name="BatchProgress" Height="6" Margin="0,8,0,0" Visibility="Collapsed" Foreground="#A99AFF" Background="#252631" AutomationProperties.Name="Ход сохранения файлов"/>
         </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="12,0,0,0">

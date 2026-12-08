@@ -6,6 +6,7 @@ using System.IO;
 using System.Net;
 using System.Security;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -22,6 +23,8 @@ namespace Morror
         const string WorkerName = "Morror.Updater.exe";
         const string StagingPrefix = "Morror-update-";
         const string UpdateMutex = "Local\\Morror.Update";
+        const string ReleaseHighlightsResource = "ReleaseHighlights.json";
+        const int SummaryItems = 3;
         const string WorkerReadyPrefix = "Local\\Morror.UpdateReady.";
         const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{DF58DC88-4346-493F-BCCE-9BCA671D2387}_is1";
         internal const string ApplyArgument = "--apply-update";
@@ -87,9 +90,20 @@ namespace Morror
         {
             if (string.IsNullOrWhiteSpace(body)) return "";
 
-            const int maxItems = 3;
-            var highlights = new List<string>(maxItems);
-            var excerpt = new List<string>(maxItems);
+            // GitHub renders the English Markdown and hides the ASCII metadata comment.
+            var metadata = Regex.Match(body, @"(?m)^<!-- karina-app-notes:v1 (?<data>[A-Za-z0-9+/=]{4,16384}) -->\r?$");
+            if (metadata.Success)
+            {
+                try
+                {
+                    var localized = LocalizedSummary(Encoding.UTF8.GetString(Convert.FromBase64String(metadata.Groups["data"].Value)));
+                    if (localized.Length != 0) return localized;
+                }
+                catch (FormatException) { }
+            }
+
+            var highlights = new List<string>(SummaryItems);
+            var excerpt = new List<string>(SummaryItems);
             bool highlightSection = false, skipSection = false;
             char fence = '\0';
             string notes = Regex.Replace(body, @"(?s)<!--.*?-->", "");
@@ -116,14 +130,47 @@ namespace Morror
                 if (skipSection) continue;
 
                 var items = highlightSection ? highlights : excerpt;
-                if (items.Count == maxItems) continue;
+                if (items.Count == SummaryItems) continue;
                 line = PlainReleaseLine(line);
-                if (!Regex.IsMatch(line, @"\p{L}") || items.Contains(line)) continue;
+                if (!Regex.IsMatch(line, @"\p{L}") || items.Contains(line) ||
+                    Regex.IsMatch(line, @"\p{IsCyrillic}") != (Localization.Language == Localization.Russian)) continue;
                 items.Add(line);
-                if (highlights.Count == maxItems) break;
+                if (highlights.Count == SummaryItems) break;
             }
             var summary = highlights.Count > 0 ? highlights : excerpt;
             return summary.Count == 0 ? "" : "• " + string.Join("\n• ", summary);
+        }
+
+        internal static string InstalledReleaseSummary()
+        {
+            using (var stream = typeof(AppUpdate).Assembly.GetManifestResourceStream(ReleaseHighlightsResource))
+            {
+                if (stream == null) return "";
+                using (var reader = new StreamReader(stream)) return LocalizedSummary(reader.ReadToEnd());
+            }
+        }
+
+        static string LocalizedSummary(string json)
+        {
+            try
+            {
+                var serializer = new JavaScriptSerializer { MaxJsonLength = 8192, RecursionLimit = 6 };
+                var translations = serializer.Deserialize<Dictionary<string, string[]>>(json);
+                string[] notes;
+                if (translations == null || !translations.TryGetValue(Localization.Language, out notes) || notes == null) return "";
+                var summary = new List<string>(SummaryItems);
+                foreach (string note in notes)
+                {
+                    if (string.IsNullOrWhiteSpace(note)) continue;
+                    string line = PlainReleaseLine(note);
+                    if (!Regex.IsMatch(line, @"\p{L}") || summary.Contains(line)) continue;
+                    summary.Add(line);
+                    if (summary.Count == SummaryItems) break;
+                }
+                return summary.Count == 0 ? "" : "• " + string.Join("\n• ", summary);
+            }
+            catch (ArgumentException) { return ""; }
+            catch (InvalidOperationException) { return ""; }
         }
 
         static string PlainReleaseLine(string line)

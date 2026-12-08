@@ -81,6 +81,12 @@ public final class KarinaActivity extends Activity {
         send.setBackgroundTintList(null);
         send.setOnClickListener(v -> chooseFiles());
         layout.addView(send);
+        Button qr = new Button(this);
+        qr.setText(R.string.qr_exchange);
+        qr.setAllCaps(false);
+        qr.setBackgroundTintList(ColorStateList.valueOf(0xff473950));
+        qr.setOnClickListener(v -> startActivity(new Intent(this, QrFileActivity.class)));
+        layout.addView(qr);
 
         LinearLayout header = new LinearLayout(this);
         header.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -215,6 +221,7 @@ public final class KarinaActivity extends Activity {
         };
         watcher.startWatching();
     }
+
 
     private void stopWatching() {
         if (watcher == null) return;

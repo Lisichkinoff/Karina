@@ -118,7 +118,13 @@ namespace Morror
                 loaded = true;
                 await Load(directory);
             };
+            Content.IsVisibleChanged += (s, e) =>
+            {
+                if (Content.IsVisible) StartPreviews();
+                else if (previews != null) previews.Cancel();
+            };
             UpdateButtons();
+            UpdatePreview();
         }
 
         internal void Close()
@@ -147,27 +153,16 @@ namespace Morror
             var save = Get<Button>("ReceiveSave");
             save.IsEnabled = !busy && fileCount > 0;
             save.Content = multiple ? Localization.Text("Сохранить файлы (") + fileCount + ")…" : Localization.Text("Сохранить…");
-            Grid.SetColumn(save, multiple ? 0 : 1);
-            save.Margin = multiple ? new Thickness(0) : new Thickness(8, 0, 0, 0);
-            if (multiple)
-            {
-                save.Background = copy.Background;
-                save.BorderBrush = copy.BorderBrush;
-                save.Foreground = copy.Foreground;
-            }
-            else
-            {
-                save.ClearValue(Control.BackgroundProperty);
-                save.ClearValue(Control.BorderBrushProperty);
-                save.ClearValue(Control.ForegroundProperty);
-            }
             Get<Button>("ClearSelection").Visibility = selection.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             Get<Button>("ClearSelection").IsEnabled = !busy;
             foreach (string name in new[] { "RemoteFolder", "RemoteFiles", "RemoteRefresh", "RemoteSearch", "RemoteSort", "RemoteView",
                 "SendFile", "SendFolder", "SendClipboardImage", "ReceiveScreen", "RetryBatch" }) Get<Control>(name).IsEnabled = !busy;
             Get<Button>("ChooseDestination").IsEnabled = !busy && destinationKey != null;
             Get<Button>("RemoteUp").IsEnabled = !busy && directory != "/sdcard";
-            Get<Button>("OpenSentFile").IsEnabled = !busy && lastSent != null && !string.IsNullOrEmpty(lastSent.MediaUri);
+            var openSent = Get<Button>("OpenSentFile");
+            bool canOpen = lastSent != null && !string.IsNullOrEmpty(lastSent.MediaUri);
+            openSent.Visibility = canOpen ? Visibility.Visible : Visibility.Collapsed;
+            openSent.IsEnabled = !busy && canOpen;
             Get<Button>("PreviousPage").IsEnabled = !busy && page > 0;
             Get<Button>("NextPage").IsEnabled = !busy && (page + 1) * ItemsPerPage < filtered.Count;
             Get<Button>("RetryBatch").Visibility = retryTransfer == null ? Visibility.Collapsed : Visibility.Visible;
@@ -185,6 +180,7 @@ namespace Morror
             {
                 if (!closed && Get<TextBlock>("TransferResultTitle").Text == Localization.Text("Выполняем…")) ResultTitle(Localization.Text("Готово"), System.Windows.Media.Brushes.LightGreen);
                 busy = false; UpdateButtons();
+                StartPreviews();
             }
         }
         async Task Load(string path)
@@ -289,11 +285,18 @@ namespace Morror
             RestorePageSelection(visible);
             Get<TextBlock>("PageLabel").Text = filtered.Count == 0 ? Localization.Text("Ничего не найдено") :
                 (page + 1) + " / " + ((filtered.Count + ItemsPerPage - 1) / ItemsPerPage) + Localization.Text(" · Показано ") + filtered.Count + Localization.Text(" из ") + entries.Count;
-            if (!Details)
-            {
-                previews = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-                LoadPreviews(visible, previews);
-            }
+            StartPreviews();
+        }
+
+        void StartPreviews()
+        {
+            if (closed || busy || Details || !Content.IsVisible || previews != null && !previews.IsCancellationRequested) return;
+            var pending = Get<ListBox>("RemoteFiles").Items.Cast<RemoteEntry>().Where(item => !item.IsDirectory &&
+                item.Preview == null && FileTransfer.IsImage(item.Name) &&
+                item.PreviewHint == Localization.Text("Загрузка превью…")).ToList();
+            if (pending.Count == 0) return;
+            previews = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            LoadPreviews(pending, previews);
         }
 
         async void LoadPreviews(List<RemoteEntry> visible, CancellationTokenSource source)
@@ -301,7 +304,7 @@ namespace Morror
             long budget = 24 * 1024 * 1024;
             try
             {
-                foreach (var entry in visible.Where(item => !item.IsDirectory && FileTransfer.IsImage(item.Name)))
+                foreach (var entry in visible)
                 {
                     source.Token.ThrowIfCancellationRequested();
                     if (entry.Preview != null) continue;
@@ -310,7 +313,7 @@ namespace Morror
                         using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(source.Token))
                         {
                             timeout.CancelAfter(8000);
-                            byte[] bytes = await transfer.ReadPreview(entry.Path, timeout.Token, budget);
+                            byte[] bytes = await transfer.ReadPreview(entry.Path, timeout.Token, budget, entry.Bytes);
                             if (bytes == null) { entry.PreviewHint = Localization.Text("Без превью · доступен оригинал"); continue; }
                             budget -= bytes.Length;
                             var image = await Task.Run(() =>
@@ -338,8 +341,6 @@ namespace Morror
             catch (OperationCanceledException) { }
             finally
             {
-                foreach (var item in visible.Where(item => item.Preview == null && FileTransfer.IsImage(item.Name)))
-                    if (item.PreviewHint == Localization.Text("Загрузка превью…")) item.PreviewHint = Localization.Text("Обновите для превью");
                 if (previews == source) previews = null; source.Dispose();
             }
         }
@@ -369,7 +370,7 @@ namespace Morror
             string operationId = Guid.NewGuid().ToString("N");
             var queue = new TransferQueue(new[] { new TransferJob(item.Name, item.Bytes, async (token, report) =>
             {
-                await transfer.PullWithHistory(item.Path, destination, token, replace, report, operationId);
+                await transfer.PullWithHistory(item.Path, destination, token, replace, report, operationId, item.Bytes);
                 lastReceivedFolder = Path.GetDirectoryName(destination);
             }) });
             ClearTemporaryUpload();
@@ -390,7 +391,7 @@ namespace Morror
                 string operationId = Guid.NewGuid().ToString("N");
                 return new TransferJob(item.Name, item.Bytes, async (token, report) =>
                 {
-                    await transfer.PullWithHistory(item.Path, FileTransfer.NewLocalPath(folder, item.Name), token, false, report, operationId);
+                    await transfer.PullWithHistory(item.Path, FileTransfer.NewLocalPath(folder, item.Name), token, false, report, operationId, item.Bytes);
                     lastReceivedFolder = folder;
                     selection.Remove(item);
                 });

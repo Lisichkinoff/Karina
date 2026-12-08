@@ -55,6 +55,24 @@
       </Setter>
     </Style>
     <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/></Style>
+    <Style x:Key="FileBrowserList" TargetType="ListBox">
+      <Setter Property="ScrollViewer.CanContentScroll" Value="True"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBox">
+            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}" SnapsToDevicePixels="True">
+              <ScrollViewer Focusable="False" Padding="{TemplateBinding Padding}"
+                            CanContentScroll="{TemplateBinding ScrollViewer.CanContentScroll}"
+                            HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                            VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}">
+                <ItemsPresenter SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
+              </ScrollViewer>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style TargetType="Button">
       <Setter Property="Background" Value="#383247"/><Setter Property="Foreground" Value="#F2EFFA"/>
       <Setter Property="Padding" Value="16,11"/><Setter Property="Cursor" Value="Hand"/>
@@ -282,7 +300,7 @@
       <StackPanel Orientation="Horizontal" Margin="9,0,0,22"><Image x:Name="BrandIcon" Width="32" Height="32"/><TextBlock x:Name="BrandLabel" Text="karina." Foreground="#F3E9FD" FontSize="22" FontWeight="SemiBold" Margin="8,0,0,0" VerticalAlignment="Center"/></StackPanel>
       <StackPanel Grid.Row="1">
         <Button x:Name="OverviewNav" Style="{StaticResource NavButton}" Tag="Selected" ToolTip="Главная" AutomationProperties.Name="Главная"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE80F;" Style="{StaticResource Icon}" Width="20" VerticalAlignment="Center"/><TextBlock x:Name="OverviewLabel" Text="Главная" Margin="8,0,0,0"/></StackPanel></Button>
-        <Button x:Name="TransferButton" Style="{StaticResource NavButton}" ToolTip="Фото и файлы" AutomationProperties.Name="Фото и файлы"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xEB9F;" Style="{StaticResource Icon}" Width="20" VerticalAlignment="Center"/><TextBlock x:Name="TransferLabel" Text="Фото и файлы" Margin="12,0,0,0"/></StackPanel></Button>
+        <Button x:Name="TransferButton" Style="{StaticResource NavButton}" ToolTip="Фото и файлы" AutomationProperties.Name="Фото и файлы"><DockPanel><TextBlock DockPanel.Dock="Left" Text="&#xEB9F;" Style="{StaticResource Icon}" Width="20" VerticalAlignment="Center"/><TextBlock x:Name="TransferLabel" Text="Фото и файлы" Margin="8,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/></DockPanel></Button>
         <Button x:Name="ShowRecordings" Style="{StaticResource NavButton}" ToolTip="Библиотека записей" AutomationProperties.Name="Библиотека записей"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE714;" Style="{StaticResource Icon}" Width="20" VerticalAlignment="Center"/><TextBlock x:Name="RecordingsLabel" Text="Записи" Margin="12,0,0,0"/></StackPanel></Button>
         <Button x:Name="SecondScreenButton" Style="{StaticResource NavButton}" ToolTip="Телефон как дополнительный монитор" AutomationProperties.Name="Дополнительный монитор"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7F4;" Style="{StaticResource Icon}" Width="20" VerticalAlignment="Center"/><TextBlock x:Name="SecondScreenLabel" Text="Второй экран" Margin="12,0,0,0"/></StackPanel></Button>
         <Button x:Name="IPhoneButton" Style="{StaticResource NavButton}" ToolTip="Трансляция iPhone" AutomationProperties.Name="Трансляция iPhone"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8EA;" Style="{StaticResource Icon}" Width="20" VerticalAlignment="Center"/><TextBlock x:Name="IPhoneLabel" Text="iPhone" Margin="12,0,0,0"/></StackPanel></Button>
@@ -296,7 +314,10 @@
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <Grid Margin="22,10,22,17"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <TextBlock x:Name="PageTitle" Text="Что хотите сделать?" FontSize="28" FontWeight="SemiBold" Foreground="#FAF3FF" VerticalAlignment="Center"/>
-        <Button x:Name="ShowTransferHistory" Grid.Column="1" Content="История передач" Visibility="Collapsed" Margin="12,0,0,0"/>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="12,0,0,0">
+          <Button x:Name="ShowQrFiles" Content="Обмен по QR-коду" Visibility="Collapsed" Margin="0,0,8,0"/>
+          <Button x:Name="ShowTransferHistory" Content="История передач" Visibility="Collapsed"/>
+        </StackPanel>
         <Border x:Name="StatusPill" Grid.Column="2" CornerRadius="16" MinWidth="138" Padding="10,6" VerticalAlignment="Center" Margin="12,0,0,0" BorderThickness="1">
           <Border.Style><Style TargetType="Border">
             <Setter Property="Background" Value="#BC3A324A"/><Setter Property="BorderBrush" Value="#655475"/><Setter Property="TextElement.Foreground" Value="#E7D7FC"/>
@@ -325,6 +346,7 @@
           </StackPanel>
         </Grid>
       </Border>
+      <Border x:Name="AndroidShareHome">
       <Border x:Name="AndroidShareSetup" Style="{StaticResource Card}" Visibility="Collapsed" Margin="22,0,22,12" Padding="14,10">
         <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -336,6 +358,7 @@
           </StackPanel>
           <Button x:Name="EnableAndroidShare" Grid.Column="1" Content="Включить" AutomationProperties.Name="Включить отправку файлов с Android" Style="{StaticResource PrimaryAction}" VerticalAlignment="Center"/>
         </Grid>
+      </Border>
       </Border>
       </StackPanel>
       <ScrollViewer x:Name="MainScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -459,7 +482,8 @@
                 <TextBlock Text="Частота кадров" Style="{StaticResource Label}" Margin="0,12,0,8"/>
                 <ComboBox x:Name="FrameRate" SelectedIndex="2" AutomationProperties.Name="Частота кадров"><ComboBoxItem Content="Без ограничения" Tag="0"/><ComboBoxItem Content="30 FPS" Tag="30"/><ComboBoxItem Content="60 FPS" Tag="60"/><ComboBoxItem Content="90 FPS" Tag="90"/><ComboBoxItem Content="120 FPS" Tag="120"/><ComboBoxItem Content="144 FPS" Tag="144"/><ComboBoxItem Content="165 FPS" Tag="165"/><ComboBoxItem Content="180 FPS" Tag="180"/><ComboBoxItem Content="240 FPS" Tag="240"/></ComboBox>
                 <TextBlock x:Name="FpsHint" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,7,0,14"/>
-                <CheckBox x:Name="ScreenOff" Content="Гасить экран телефона при старте" IsChecked="False" ToolTip="Уменьшает расход экрана. Alt+Shift+O включает его обратно." Margin="0,0,0,14"/>
+                <CheckBox x:Name="ScreenOff" Content="Гасить экран телефона при старте" IsChecked="False" Margin="0,0,0,14"
+                          ToolTip="Уменьшает нагрузку от экрана телефона. Разрешение, битрейт и лимит кадров сохраняются. Alt+Shift+O включает экран обратно."/>
                 <CheckBox x:Name="Control" Content="Мышь и клавиатура" IsChecked="True" Margin="0,0,0,14"/>
                 <ComboBox x:Name="KeyboardMode" SelectedIndex="0" AutomationProperties.Name="Режим клавиатуры"><ComboBoxItem Content="Физическая клавиатура · все языки"/><ComboBoxItem Content="Совместимость · SDK"/></ComboBox>
                 <Button x:Name="KeyboardSettings" Content="Языки клавиатуры на телефоне" Margin="0,8,0,0"/>
@@ -470,7 +494,12 @@
 
             </StackPanel></Border>
             <Border Style="{StaticResource Card}" Padding="24,16" Margin="0,12,0,0">
-              <Button x:Name="OpenRecordings" Content="Папка записей" HorizontalAlignment="Left"/>
+              <StackPanel>
+                <Button x:Name="OpenRecordings" Content="Папка записей" HorizontalAlignment="Left"/>
+                <Expander x:Name="InstalledChanges" Visibility="Collapsed" Margin="0,10,0,0">
+                  <TextBlock x:Name="InstalledSummary" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                </Expander>
+              </StackPanel>
             </Border>
           </StackPanel>
           <StackPanel x:Name="LogPage" Visibility="Collapsed"><Border Style="{StaticResource Card}"><StackPanel>
@@ -485,7 +514,7 @@
         <Border x:Name="FilesEmpty" Style="{StaticResource Card}" VerticalAlignment="Top" Visibility="Collapsed">
           <StackPanel>
             <TextBlock Text="Подключите Android" FontSize="20" FontWeight="SemiBold"/>
-            <TextBlock Text="Для доступа к фото и файлам подключите телефон по USB или Wi-Fi и разрешите отладку."
+            <TextBlock Text="Для обмена файлами по QR-коду подключите устройства к одной сети. Для просмотра памяти телефона подключитесь по USB или Wi-Fi с отладкой."
                        Foreground="{StaticResource Muted}" Margin="0,6,0,14"/>
             <Button x:Name="FilesConnect" Style="{StaticResource PrimaryAction}" Content="Настроить подключение" HorizontalAlignment="Left"/>
           </StackPanel>
@@ -546,7 +575,10 @@
         <StackPanel>
         <TextBlock x:Name="Notice" Visibility="Collapsed" FontSize="12" Foreground="#C8BDDF" Margin="0,0,0,12" TextWrapping="Wrap"/>
         <Grid x:Name="StreamActions" Visibility="Collapsed"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-          <StackPanel VerticalAlignment="Center" Margin="0,0,12,0"><TextBlock Text="Трансляция Android" FontSize="13" FontWeight="SemiBold"/><TextBlock x:Name="SessionHint" Text="Alt+F · полный экран" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,3,0,0"/></StackPanel>
+          <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+            <TextBlock Text="Трансляция Android" FontSize="13" FontWeight="SemiBold"/>
+            <TextBlock x:Name="SessionHint" Text="Alt+F · полный экран" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,3,0,0"/>
+          </StackPanel>
           <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
             <Button x:Name="StartButton" Style="{StaticResource PrimaryAction}" IsEnabled="False" AutomationProperties.Name="Начать трансляцию">
               <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE768;" Style="{StaticResource Icon}" Margin="0,0,8,0" VerticalAlignment="Center"/><TextBlock Text="Начать трансляцию"/></StackPanel>

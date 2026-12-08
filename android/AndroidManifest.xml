@@ -1,11 +1,15 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ru.morror.monitor" android:versionCode="27" android:versionName="0.9.9">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ru.morror.monitor" android:versionCode="31" android:versionName="0.10.0">
  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
  <uses-permission android:name="android.permission.INTERNET"/>
+ <uses-permission android:name="android.permission.CAMERA"/>
+ <uses-feature android:name="android.hardware.camera" android:required="false"/>
+ <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
  <application android:label="Karina" android:icon="@mipmap/ic_monitor" android:roundIcon="@mipmap/ic_monitor" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:supportsRtl="true" android:localeConfig="@xml/locales">
   <activity android:name=".KarinaActivity" android:exported="true">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   </activity>
   <activity android:name=".MonitorActivity" android:exported="true" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden" android:launchMode="singleTask"/>
+  <activity android:name=".QrFileActivity" android:exported="false" android:screenOrientation="portrait"/>
   <activity android:name=".ShareActivity" android:label="Karina" android:exported="true" android:excludeFromRecents="true" android:configChanges="orientation|screenSize|keyboardHidden" android:theme="@android:style/Theme.Material.Light.Dialog.Alert">
    <intent-filter>
     <action android:name="android.intent.action.SEND"/>

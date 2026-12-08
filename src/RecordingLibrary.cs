@@ -82,9 +82,11 @@ namespace Morror
                 items.ItemsSource = clips.OrderByDescending(clip => clip.Modified).ToArray();
                 items.SelectedItem = clips.FirstOrDefault(clip => string.Equals(clip.Path, selectedPath, StringComparison.OrdinalIgnoreCase));
                 if (items.SelectedIndex < 0 && items.Items.Count != 0) items.SelectedIndex = 0;
-                Get<TextBlock>("Status").Text = clips.Length == 0 ? Localization.Text("Сохранённых записей пока нет.") : "";
+                Get<Border>("EmptyLibrary").Visibility = clips.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+                Get<Grid>("RecordingWorkspace").Visibility = clips.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+                Get<TextBlock>("Status").Text = "";
             }
-            catch (Exception error) { if (!disposed) Get<TextBlock>("Status").Text = error.Message; }
+            catch (Exception error) { if (!disposed && version == loadVersion) Get<TextBlock>("Status").Text = error.Message; }
         }
 
         static Clip ReadClip(string path)

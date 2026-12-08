@@ -4,6 +4,11 @@ $toolRoot = Join-Path $projectRoot 'tools\native-monitor'
 $jdk = Get-ChildItem -LiteralPath (Join-Path $toolRoot 'jdk') -Directory | Select-Object -First 1 -ExpandProperty FullName
 $androidTools = Get-ChildItem -LiteralPath (Join-Path $toolRoot 'android-tools') -Directory | Select-Object -First 1 -ExpandProperty FullName
 $androidJar = Get-ChildItem -LiteralPath (Join-Path $toolRoot 'platform') -Filter android.jar -Recurse -File | Select-Object -First 1 -ExpandProperty FullName
+$androidQr = Join-Path $projectRoot 'downloads\zxing-core-3.5.4.jar'
+if (!(Test-Path -LiteralPath $androidQr) -or
+    (Get-FileHash -LiteralPath $androidQr -Algorithm SHA256).Hash -ne '71DE5D89341B5FCF5DD89DA7F44E84D825D0E084CDF3EC77C9ABE26B0F0CEB13') {
+    throw 'Выполните scripts/get-qr-dependencies.ps1 для установки ZXing Core.'
+}
 $nativeSdkCache = Join-Path ([IO.Path]::GetTempPath()) 'Morror-Android-SDK35'
 New-Item -ItemType Directory -Force -Path $nativeSdkCache | Out-Null
 $nativeAndroidJar = Join-Path $nativeSdkCache 'android.jar'
@@ -24,14 +29,18 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Ошибка упаковки APK.' }
 } finally { Pop-Location }
 $sources = Get-ChildItem -LiteralPath (Join-Path $projectRoot 'android\src'),$generatedJava -Filter '*.java' -Recurse -File | ForEach-Object FullName
-& (Join-Path $jdk 'bin\javac.exe') -encoding UTF-8 -source 8 -target 8 -classpath $androidJar -d $classes $sources
+& (Join-Path $jdk 'bin\javac.exe') -encoding UTF-8 -source 8 -target 8 -classpath "$androidJar;$androidQr" -d $classes $sources
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции Android-клиента.' }
 $classFiles = Get-ChildItem -LiteralPath $classes -Filter '*.class' -Recurse -File | ForEach-Object FullName
-& (Join-Path $jdk 'bin\java.exe') -cp (Join-Path $androidTools 'lib\d8.jar') com.android.tools.r8.D8 --lib $androidJar --min-api 26 --output $dex $classFiles
+& (Join-Path $jdk 'bin\java.exe') -cp (Join-Path $androidTools 'lib\d8.jar') com.android.tools.r8.D8 --lib $androidJar --min-api 26 --output $dex $classFiles $androidQr
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка D8.' }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [System.IO.Compression.ZipFile]::Open($unsigned,[System.IO.Compression.ZipArchiveMode]::Update)
-try { [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,(Join-Path $dex 'classes.dex'),'classes.dex') | Out-Null } finally { $archive.Dispose() }
+try {
+    [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,(Join-Path $dex 'classes.dex'),'classes.dex') | Out-Null
+    [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,(Join-Path $projectRoot 'licenses\ZXing-LICENSE.txt'),'META-INF/ZXing-LICENSE.txt') | Out-Null
+    [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,(Join-Path $projectRoot 'licenses\ZXing-NOTICE.txt'),'META-INF/ZXing-NOTICE.txt') | Out-Null
+} finally { $archive.Dispose() }
 $aligned = Join-Path $buildDir 'aligned.apk'
 & (Join-Path $androidTools 'zipalign.exe') -f 4 $unsigned $aligned
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка zipalign.' }

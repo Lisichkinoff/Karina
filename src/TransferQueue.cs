@@ -39,18 +39,19 @@ namespace Morror
             catch (UnauthorizedAccessException) { return null; }
         }
 
-        internal static List<LocalTransferItem> Expand(IEnumerable<string> paths, CancellationToken token, out int skipped)
+        internal static List<LocalTransferItem> Expand(IEnumerable<string> paths, CancellationToken token, out int skipped, bool preserveFolderNames = false)
         {
             var items = new List<LocalTransferItem>();
             var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var rootNames = preserveFolderNames ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : null;
             skipped = 0;
             foreach (string path in paths.OrderBy(path => path.Length))
-                AddPath(path, "", items, visited, token, ref skipped);
+                AddPath(path, "", items, visited, token, ref skipped, rootNames);
             return items;
         }
 
         static void AddPath(string path, string parent, List<LocalTransferItem> items, HashSet<string> visited,
-            CancellationToken token, ref int skipped)
+            CancellationToken token, ref int skipped, HashSet<string> rootNames)
         {
             token.ThrowIfCancellationRequested();
             string full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
@@ -65,10 +66,14 @@ namespace Morror
                     items.Add(new LocalTransferItem(full, parent));
                     return;
                 }
-                string folder = (parent.Length == 0 ? "" : parent + "/") + FileTransfer.SafeName(Path.GetFileName(full));
+                string original = Path.GetFileName(full);
+                string name = rootNames == null ? FileTransfer.SafeName(original) : original;
+                if (parent.Length == 0 && rootNames != null)
+                    for (int suffix = 2; !rootNames.Add(name); suffix++) name = original + " (" + suffix + ")";
+                string folder = parent.Length == 0 ? name : parent + "/" + name;
                 items.Add(new LocalTransferItem(full, folder, true));
                 foreach (string child in Directory.EnumerateFileSystemEntries(full))
-                    AddPath(child, folder, items, visited, token, ref skipped);
+                    AddPath(child, folder, items, visited, token, ref skipped, rootNames);
             }
             catch (IOException) { skipped++; }
             catch (UnauthorizedAccessException) { skipped++; }

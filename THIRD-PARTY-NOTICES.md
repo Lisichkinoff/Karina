@@ -45,6 +45,8 @@ SHA-256: `b12a2c4ee8be317422451fc7dcf8ee20a71b5ea7ef9ad73ddd825a25316227a5`.
 
 Только для разработки и тестов используется **ZXing.Net 0.16.11** (https://www.nuget.org/packages/ZXing.Net/0.16.11). Он проверяет считывание QR независимым декодером и не поставляется с Morror. SHA-256 тестового пакета: `7d39234d668e558b3d374d18116ed57021d7c0df482801f1e1db4f1db9314ec3`.
 
+Android-клиент считывает QR-коды с помощью [ZXing Core 3.5.4](https://github.com/zxing/zxing/tree/zxing-3.5.4), Apache License 2.0. [Лицензия](licenses/ZXing-LICENSE.txt) и [уведомления](licenses/ZXing-NOTICE.txt) включены в APK. SHA-256 [пакета Maven Central](https://central.sonatype.com/artifact/com.google.zxing/core/3.5.4): `71de5d89341b5fcf5dd89da7f44e84d825d0e084cdf3ec77c9abe26b0f0ceb13`.
+
 ## Трансляция iPhone
 
 `runtime/iphone` содержит неизменённые компоненты [iPhoneMirror v1.8.3](https://github.com/RayrenSX/iPhoneMirror/releases/tag/v1.8.3), извлечённые из `iPhoneMirror-v1.8.3-win-x64.zip` с SHA‑256 `97c5ded39a9437069cb24fd4ee59fe9775c1ebcf2700e3fd6305c9e424396bf0`. Отдельный процесс `Morror.iPhone.exe` использует C API движка. Код этой оболочки (`src/IPhoneApp.cs`, `src/IPhoneMirrorDialog.cs`, `src/IPhoneMirrorEngine.cs`, `src/IPhoneWindow.xaml`) распространяется по GPL‑3.0-only вместе с её условиями сборки.

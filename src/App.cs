@@ -17,7 +17,7 @@ namespace Morror
     {
         Window window;
         string runtime = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runtime");
-        bool wifi, refreshing, networkBusy, starting, closing, exitRequested, hiddenToTray, trayHintShown, applyingPreset;
+        bool wifi, refreshing, replacingDevices, networkBusy, starting, closing, exitRequested, hiddenToTray, trayHintShown, applyingPreset;
         readonly Dictionary<string, MirrorSession> mirrors = new Dictionary<string, MirrorSession>(StringComparer.Ordinal);
         RecordingLibrary recordingLibrary;
         IPhoneMirrorDialog iPhone;
@@ -101,17 +101,18 @@ namespace Morror
                 AppUpdate.Apply(args);
                 return;
             }
-            if (args.Length == 4 && args[0] == "--allow-monitor-apk")
+            if (args.Length == 4 && (args[0] == "--allow-monitor-apk" || args[0] == "--allow-qr-files"))
             {
                 try
                 {
+                    bool fileTransfer = args[0] == "--allow-qr-files";
                     Guid id;
                     System.Net.IPAddress address;
                     int port;
                     if (!Guid.TryParseExact(args[1], "N", out id) || !System.Net.IPAddress.TryParse(args[2], out address) ||
                         !int.TryParse(args[3], out port))
-                        throw new ArgumentException(Localization.Text("Недопустимые параметры скачивания APK."));
-                    MonitorApkFirewall.Allow(id.ToString("N"), address, port);
+                        throw new ArgumentException(Localization.Text(fileTransfer ? "Недопустимый адрес для приёма файлов." : "Недопустимые параметры скачивания APK."));
+                    MonitorApkFirewall.Allow(id.ToString("N"), address, port, fileTransfer);
                 }
                 catch (Exception error) { Trace.WriteLine(error); Environment.ExitCode = 1; }
                 return;
@@ -220,6 +221,14 @@ namespace Morror
             if (settingsPath != null) Localization.Language = StreamSettings.LoadLanguage(settingsPath);
             preferredLanguage = Localization.Normalize(Localization.Language);
             window = LocalizedXaml.Load<Window>("MainWindow.xaml");
+            string releaseSummary = AppUpdate.InstalledReleaseSummary();
+            if (releaseSummary.Length != 0)
+            {
+                var installedChanges = Get<Expander>("InstalledChanges");
+                installedChanges.Header = Localization.Text("Что нового") + " · " + AppVersion.Number;
+                Get<TextBlock>("InstalledSummary").Text = releaseSummary;
+                installedChanges.Visibility = Visibility.Visible;
+            }
             var area = SystemParameters.WorkArea;
             window.MinWidth = Math.Min(window.MinWidth, area.Width);
             window.MinHeight = Math.Min(window.MinHeight, area.Height);
@@ -324,6 +333,7 @@ namespace Morror
                 catch (Exception error) { Notice(error.Message); AddLog(error.Message); }
             };
             Get<Button>("TransferButton").Click += async (s, e) => await OpenTransfer();
+            Get<Button>("ShowQrFiles").Click += (s, e) => new QrFileDialog(window, transferHistory, AndroidFilesReceived).Show();
             Get<Button>("ShowTransferHistory").Click += (s, e) => { ShowPage("History"); LoadTransferHistory(); };
             Get<Button>("HistoryBack").Click += async (s, e) => await OpenTransfer();
             Get<Button>("HistoryRefresh").Click += (s, e) => LoadTransferHistory();
@@ -339,7 +349,13 @@ namespace Morror
             Get<CheckBox>("Control").Unchecked += (s, e) => UpdateButtons();
             Get<CheckBox>("AlwaysOnTop").Checked += (s, e) => ApplyPin();
             Get<CheckBox>("AlwaysOnTop").Unchecked += (s, e) => ApplyPin();
-            Get<ComboBox>("Devices").SelectionChanged += async (s, e) => { UpdateDeviceSelection(); UpdateButtons(); await UpdateDeviceProfile(); };
+            Get<ComboBox>("Devices").SelectionChanged += async (s, e) =>
+            {
+                if (replacingDevices) return;
+                UpdateDeviceSelection();
+                UpdateButtons();
+                await UpdateDeviceProfile();
+            };
             window.StateChanged += (s, e) =>
             {
                 if (closing) return;
@@ -650,8 +666,11 @@ namespace Morror
             bool history = page == "History";
             bool recordings = page == "Recordings";
             bool fullPage = files || history || recordings;
+            Get<Border>("AndroidShareHome").Visibility = page == "Dashboard" && (setupTask == SetupTask.None || setupTask == SetupTask.Android)
+                ? Visibility.Visible : Visibility.Collapsed;
             Get<Grid>("HistoryScreen").Visibility = history ? Visibility.Visible : Visibility.Collapsed;
             Get<Button>("ShowTransferHistory").Visibility = files ? Visibility.Visible : Visibility.Collapsed;
+            Get<Button>("ShowQrFiles").Visibility = files ? Visibility.Visible : Visibility.Collapsed;
             Get<Grid>("FilesScreen").Visibility = files ? Visibility.Visible : Visibility.Collapsed;
             Get<ContentControl>("RecordingsScreen").Visibility = recordings ? Visibility.Visible : Visibility.Collapsed;
             Get<ScrollViewer>("MainScroll").Visibility = fullPage ? Visibility.Collapsed : Visibility.Visible;
@@ -1043,7 +1062,8 @@ namespace Morror
         async Task Refresh(string preferredSerial = null)
         {
             if (refreshing || networkBusy || starting || closing || Running && hiddenToTray || !File.Exists(Adb)) return;
-            refreshing = true; Get<Button>("RefreshButton").IsEnabled = false; UpdateButtons();
+            refreshing = true;
+            Get<Button>("RefreshButton").IsEnabled = false;
             try
             {
                 var all = await Commands.ListDevices(Adb, profileLifetime.Token);
@@ -1073,9 +1093,18 @@ namespace Morror
                 : (usbReady.Count == 1 ? usbReady[0] : null);
             var devices = all.Where(d => d.Wireless == wifi).ToList();
             var serial = preferredSerial ?? (previous != null ? previous.Serial : wifi ? null : preferredUsbSerial);
-            selector.ItemsSource = devices;
-            selector.SelectedItem = devices.FirstOrDefault(d => d.Serial == serial)
-                ?? devices.FirstOrDefault(d => d.Ready) ?? devices.FirstOrDefault();
+            var displayed = selector.ItemsSource as List<Device>;
+            if (displayed != null && displayed.Count == devices.Count &&
+                displayed.Zip(devices, (old, next) => old.SameConnection(next) && old.Model == next.Model && old.State == next.State).All(same => same))
+                devices = displayed;
+            replacingDevices = true;
+            try
+            {
+                if (devices != displayed) selector.ItemsSource = devices;
+                selector.SelectedItem = devices.FirstOrDefault(d => d.Serial == serial)
+                    ?? devices.FirstOrDefault(d => d.Ready) ?? devices.FirstOrDefault();
+            }
+            finally { replacingDevices = false; }
             UpdateDeviceSelection();
         }
 
@@ -1255,7 +1284,7 @@ namespace Morror
 
         async Task StartMirror(bool resume)
         {
-            if (closing || starting || networkBusy || refreshing) return;
+            if (closing || starting || networkBusy) return;
             var interrupted = resume ? InterruptedMirror : null;
             var device = resume ? (interrupted == null ? null : interrupted.Device) : Get<ComboBox>("Devices").SelectedItem as Device;
             if (device == null || !device.Ready || mirrors.ContainsKey(device.Serial) || !resume && device.Wireless != wifi) return;
@@ -1528,10 +1557,10 @@ namespace Morror
             if (tray != null) tray.SetRunning(mirrors.Count);
             UpdateFilesPage();
             Get<CheckBox>("ClipboardSync").IsEnabled = idle && !networkBusy && Get<CheckBox>("Control").IsChecked == true;
-            Get<Button>("StartButton").IsEnabled = idle && !networkBusy && !refreshing && device != null && device.Ready && device.Wireless == wifi;
+            Get<Button>("StartButton").IsEnabled = idle && !networkBusy && device != null && device.Ready && device.Wireless == wifi;
             var resume = Get<Button>("ResumeButton");
             resume.Visibility = InterruptedMirror != null ? Visibility.Visible : Visibility.Collapsed;
-            resume.IsEnabled = idle && !networkBusy && !refreshing;
+            resume.IsEnabled = idle && !networkBusy;
             Get<Button>("StopButton").IsEnabled = SelectedMirror != null;
             foreach (string name in new[] { "PairButton", "ConnectButton", "QrButton", "Devices", "UsbButton", "WifiButton" }) Get<Control>(name).IsEnabled = !starting && !networkBusy;
             Get<Button>("UsbWifiButton").IsEnabled = !Running && !starting && !networkBusy;

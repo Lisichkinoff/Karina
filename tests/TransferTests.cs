@@ -2,6 +2,10 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -29,6 +33,208 @@ class TransferTests
     {
         try { Run().GetAwaiter().GetResult(); Console.WriteLine(count + " transfer checks passed."); return 0; }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+    }
+
+    static SslStream OpenQrClient(TcpClient client, string[] code, bool wrongPin = false)
+    {
+        client.ReceiveTimeout = client.SendTimeout = 4000;
+        client.Connect(code[1], int.Parse(code[2]));
+        var stream = new SslStream(client.GetStream(), false, (sender, certificate, chain, errors) =>
+        {
+            using (var hash = SHA256.Create())
+                return !wrongPin && BitConverter.ToString(hash.ComputeHash(certificate.GetRawCertData())).Replace("-", "") == code[3];
+        });
+        try { stream.AuthenticateAsClient("Karina", null, SslProtocols.Tls12, false); return stream; }
+        catch { stream.Dispose(); throw; }
+    }
+
+    static void QrHeader(Stream stream, string name, long size)
+    {
+        QrFileProtocol.WriteText(stream, name);
+        QrFileProtocol.WriteLong(stream, size);
+        stream.Flush();
+    }
+
+    static int QrAuthorize(Stream stream, string credential, int operation, string pairSecret = null)
+    {
+        QrFileProtocol.WriteAscii(stream, QrFileProtocol.Version + credential);
+        stream.WriteByte((byte)operation);
+        if (pairSecret != null) QrFileProtocol.WriteAscii(stream, pairSecret);
+        stream.Flush();
+        return QrFileProtocol.ReadByte(stream);
+    }
+
+    static void QrBatch(Stream stream, string id, int count)
+    {
+        QrFileProtocol.WriteAscii(stream, id);
+        QrFileProtocol.WriteInt(stream, count);
+    }
+
+    static void QrData(Stream stream, byte[] bytes)
+    {
+        QrFileProtocol.WriteInt(stream, bytes.Length);
+        QrFileProtocol.Write(stream, bytes);
+        stream.Flush();
+    }
+
+    static void QrTransfers(string root)
+    {
+        string folder = Path.Combine(root, "qr-default"), chosen = Path.Combine(root, "qr-chosen");
+        Directory.CreateDirectory(Path.Combine(chosen, "Album"));
+        string original = Path.Combine(chosen, "Album", "Фото.bin");
+        File.WriteAllText(original, "existing photo");
+        var history = new TransferHistory(Path.Combine(root, "qr-history.jsonl"));
+        using (var receiver = new QrFileReceiver(IPAddress.Loopback, folder, history, null, null))
+        {
+            string[] code = receiver.Code.Split('|');
+            string secret = new string('a', 64), other = new string('b', 64), batch = Guid.NewGuid().ToString("N");
+            bool pinRejected = false;
+            using (var wrong = new TcpClient())
+                try { using (OpenQrClient(wrong, code, true)) { } }
+                catch (AuthenticationException) { pinRejected = true; }
+            Check(pinRejected, "The QR transfer rejects a TLS certificate that does not match the scanned code");
+            using (var wrong = new TcpClient())
+            using (var stream = OpenQrClient(wrong, code))
+            {
+                Check(QrAuthorize(stream, other, QrFileProtocol.Pair, secret) == 0,
+                    "A QR transfer with the wrong token is rejected without using the invitation");
+            }
+            using (var client = new TcpClient())
+            using (var stream = OpenQrClient(client, code))
+            {
+                Check(QrAuthorize(stream, code[4], QrFileProtocol.Pair, secret) == 1, "The QR code pairs a phone over TLS without ADB");
+            }
+            using (var replay = new TcpClient())
+            using (var stream = OpenQrClient(replay, code))
+                Check(QrAuthorize(stream, code[4], QrFileProtocol.Pair, other) == 0, "A used QR invitation cannot pair another phone");
+            receiver.SetDestination(chosen);
+            using (var first = new TcpClient())
+            using (var stream = OpenQrClient(first, code))
+            {
+                Check(QrAuthorize(stream, secret, QrFileProtocol.Upload) == 1, "The paired phone can send files without scanning again");
+                QrBatch(stream, batch, 3);
+                QrHeader(stream, "Album", QrFileProtocol.DirectoryEntry);
+                if (QrFileProtocol.ReadByte(stream) != 1) throw new IOException();
+            }
+            using (var interrupted = new TcpClient())
+            using (var stream = OpenQrClient(interrupted, code))
+            {
+                if (QrAuthorize(stream, secret, QrFileProtocol.Upload) != 1) throw new IOException();
+                QrBatch(stream, batch, 3);
+                QrHeader(stream, "Album", QrFileProtocol.DirectoryEntry);
+                Check(QrFileProtocol.ReadByte(stream) == 1, "A reconnect acknowledges folders already saved in the batch");
+                QrHeader(stream, "Album/Empty", QrFileProtocol.DirectoryEntry);
+                Check(QrFileProtocol.ReadByte(stream) == 1, "A QR upload creates empty folders");
+                QrHeader(stream, "Album/Фото.bin", -1);
+                if (QrFileProtocol.ReadByte(stream) != 0 || QrFileProtocol.ReadLong(stream) != 0) throw new IOException();
+                stream.WriteByte(0);
+                QrData(stream, new byte[] { 1, 2, 3 });
+                QrFileProtocol.WriteInt(stream, 2);
+                stream.WriteByte(4);
+                stream.Flush();
+            }
+            receiver.SetDestination(folder);
+            using (var resumed = new TcpClient())
+            using (var stream = OpenQrClient(resumed, code))
+            using (var hash = SHA256.Create())
+            {
+                if (QrAuthorize(stream, secret, QrFileProtocol.Upload) != 1) throw new IOException();
+                QrBatch(stream, batch, 3);
+                QrHeader(stream, "Album", QrFileProtocol.DirectoryEntry);
+                if (QrFileProtocol.ReadByte(stream) != 1) throw new IOException();
+                QrHeader(stream, "Album/Empty", QrFileProtocol.DirectoryEntry);
+                if (QrFileProtocol.ReadByte(stream) != 1) throw new IOException();
+                QrHeader(stream, "Album/Фото.bin", -1);
+                Check(QrFileProtocol.ReadByte(stream) == 0 && QrFileProtocol.ReadLong(stream) == 3 &&
+                    QrFileProtocol.Read(stream, 32).SequenceEqual(hash.ComputeHash(new byte[] { 1, 2, 3 })),
+                    "QR upload resumes at the last complete chunk with an exact checksum");
+                Check(!File.Exists(Path.Combine(chosen, "Album (1)", "Фото.bin")), "Incomplete QR files are not visible at the destination");
+                stream.WriteByte(1);
+                QrData(stream, new byte[] { 4, 5 });
+                QrFileProtocol.WriteInt(stream, 0);
+                stream.Flush();
+                if (QrFileProtocol.ReadByte(stream) != 1) throw new IOException();
+            }
+            var completed = history.Load().Single();
+            Check(File.ReadAllText(original) == "existing photo" && Directory.Exists(Path.Combine(chosen, "Album (1)", "Empty")) &&
+                completed.LocalPath == Path.Combine(chosen, "Album (1)", "Фото.bin") &&
+                File.ReadAllBytes(completed.LocalPath).SequenceEqual(new byte[] { 1, 2, 3, 4, 5 }) && !Directory.Exists(folder),
+                "A resumed upload preserves Unicode, folder structure, existing files and the original chosen destination");
+            using (var repeated = new TcpClient())
+            using (var stream = OpenQrClient(repeated, code))
+            {
+                if (QrAuthorize(stream, secret, QrFileProtocol.Upload) != 1) throw new IOException();
+                QrBatch(stream, batch, 3);
+                QrHeader(stream, "Album", QrFileProtocol.DirectoryEntry);
+                if (QrFileProtocol.ReadByte(stream) != 1) throw new IOException();
+                QrHeader(stream, "Album/Empty", QrFileProtocol.DirectoryEntry);
+                if (QrFileProtocol.ReadByte(stream) != 1) throw new IOException();
+                QrHeader(stream, "Album/Фото.bin", -1);
+                Check(QrFileProtocol.ReadByte(stream) == 1 && history.Load().Length == 1 &&
+                    Directory.GetFiles(Path.Combine(chosen, "Album (1)")).Length == 1,
+                    "Retry after a lost final acknowledgement does not duplicate a saved QR file");
+            }
+            using (var invalid = new TcpClient())
+            using (var stream = OpenQrClient(invalid, code))
+            {
+                if (QrAuthorize(stream, secret, QrFileProtocol.Upload) != 1) throw new IOException();
+                QrBatch(stream, Guid.NewGuid().ToString("N"), 1);
+                QrHeader(stream, "../escape.bin", 3);
+                bool refused;
+                try { refused = stream.ReadByte() == -1; }
+                catch (IOException) { refused = true; }
+                Check(refused && !File.Exists(Path.Combine(root, "escape.bin")), "QR upload refuses paths outside the chosen folder");
+            }
+
+            string source = Path.Combine(root, "Outgoing");
+            Directory.CreateDirectory(source);
+            string fromPc = Path.Combine(source, "source.bin");
+            File.WriteAllBytes(fromPc, new byte[] { 11, 12, 13, 14, 15 });
+            int skipped;
+            Check(receiver.Queue(LocalTransferItem.Expand(new[] { source }, CancellationToken.None, out skipped, true)) && skipped == 0,
+                "The same QR session queues files and folders from Windows");
+            string outgoingId;
+            using (var first = new TcpClient())
+            using (var stream = OpenQrClient(first, code))
+            {
+                if (QrAuthorize(stream, secret, QrFileProtocol.Download) != 1 || QrFileProtocol.ReadByte(stream) != 1) throw new IOException();
+                outgoingId = QrFileProtocol.ReadAscii(stream, 32);
+                Check(QrFileProtocol.ReadInt(stream) == 2 && QrFileProtocol.ReadText(stream) == "Outgoing" &&
+                    QrFileProtocol.ReadLong(stream) == QrFileProtocol.DirectoryEntry, "PC-to-Android download announces the root directory");
+                QrFileProtocol.Ack(stream, true);
+                if (QrFileProtocol.ReadText(stream) != "Outgoing/source.bin" || QrFileProtocol.ReadLong(stream) != 5) throw new IOException();
+                stream.WriteByte(0);
+                QrFileProtocol.WriteLong(stream, 0);
+                stream.Flush();
+                if (QrFileProtocol.ReadByte(stream) != 0 || QrFileProtocol.ReadInt(stream) != 5) throw new IOException();
+                QrFileProtocol.Read(stream, 2);
+            }
+            using (var retry = new TcpClient())
+            using (var stream = OpenQrClient(retry, code))
+            using (var hash = SHA256.Create())
+            {
+                if (QrAuthorize(stream, secret, QrFileProtocol.Download) != 1 || QrFileProtocol.ReadByte(stream) != 1) throw new IOException();
+                Check(QrFileProtocol.ReadAscii(stream, 32) == outgoingId && QrFileProtocol.ReadInt(stream) == 2,
+                    "Interrupted PC-to-Android transfers keep their batch identity");
+                QrFileProtocol.ReadText(stream);
+                QrFileProtocol.ReadLong(stream);
+                QrFileProtocol.Ack(stream, true);
+                QrFileProtocol.ReadText(stream);
+                QrFileProtocol.ReadLong(stream);
+                stream.WriteByte(0);
+                QrFileProtocol.WriteLong(stream, 2);
+                QrFileProtocol.Write(stream, hash.ComputeHash(new byte[] { 11, 12 }));
+                stream.Flush();
+                Check(QrFileProtocol.ReadByte(stream) == 1 && QrFileProtocol.ReadInt(stream) == 3 &&
+                    QrFileProtocol.Read(stream, 3).SequenceEqual(new byte[] { 13, 14, 15 }) && QrFileProtocol.ReadInt(stream) == 0,
+                    "PC-to-Android retry sends only the suffix after the verified prefix");
+                QrFileProtocol.Ack(stream, true);
+            }
+            using (var idle = new TcpClient())
+            using (var stream = OpenQrClient(idle, code))
+                Check(QrAuthorize(stream, secret, QrFileProtocol.Download) == 1 && QrFileProtocol.ReadByte(stream) == 0,
+                    "A received PC batch is removed from the queue and the QR session stays open");
+        }
     }
 
     static async Task AndroidShares(string runtime, string storage, string target)
@@ -92,6 +298,7 @@ class TransferTests
         File.Copy(original,Path.Combine(storage,"screenshot.png"),true);
         Directory.CreateDirectory(Path.Combine(sourceFolder,"Album"));
         var transfer = new FileTransfer(Path.Combine(runtime,"adb.exe"),"TEST-PHONE");
+        QrTransfers(targetFolder);
         await AndroidShares(runtime, storage, targetFolder);
         Check(Reject(() => FileTransfer.SharedPath("/sdcard/../data")) && Reject(() => FileTransfer.SharedPath("/sdcardevil/file")) && Reject(() => FileTransfer.SharedPath("/sdcard/line\nfile")), "Remote paths stay in shared storage and reject traversal and control characters");
         Check(FileTransfer.ShellQuote("a'b") == "'a'\\''b'", "Android shell paths escape embedded quotes");
@@ -106,6 +313,17 @@ class TransferTests
         string destination = FileTransfer.NewLocalPath(targetFolder,entries[1].Name);
         await transfer.Pull(entries[1].Path,destination,CancellationToken.None);
         Check(File.ReadAllBytes(original).SequenceEqual(File.ReadAllBytes(destination)) && File.Exists(original), "Photo download preserves original bytes and leaves the phone source in place");
+        string quickTarget = Path.Combine(targetFolder, "quick.png"), staleTarget = Path.Combine(targetFolder, "stale.png");
+        string statLog = Path.Combine(sourceFolder, "track-stat");
+        File.WriteAllText(statLog, "");
+        await transfer.ReadPreview(entries[1].Path, CancellationToken.None, 8 * 1024 * 1024, entries[1].Bytes);
+        await transfer.PullWithHistory(entries[1].Path, quickTarget, CancellationToken.None, false, null, null, entries[1].Bytes);
+        Check(new FileInfo(statLog).Length == 0 && File.ReadAllBytes(quickTarget).SequenceEqual(File.ReadAllBytes(original)),
+            "Gallery previews and downloads skip the ADB stat when the listing size is current");
+        await transfer.PullWithHistory(entries[1].Path, staleTarget, CancellationToken.None, false, null, null, 1);
+        Check(File.ReadAllLines(statLog).Length == 1 && File.ReadAllBytes(staleTarget).SequenceEqual(File.ReadAllBytes(original)),
+            "A stale listing size triggers a size verification before saving a download");
+        File.Delete(statLog);
         string next = FileTransfer.NewLocalPath(targetFolder,entries[1].Name);
         Check(next != destination && Path.GetFileName(next).Contains("(1)"), "Repeated clipboard copies receive a new local filename");
         bool existing = false;

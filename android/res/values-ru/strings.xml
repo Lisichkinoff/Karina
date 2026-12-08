@@ -7,7 +7,7 @@
     <string name="parent_folder">На уровень выше</string>
     <string name="file">Файл</string>
     <string name="storage_unavailable">Хранилище недоступно. Разблокируйте устройство и попробуйте ещё раз.</string>
-    <string name="inbox_empty">На ПК выберите папку назначения «Входящие Karina».</string>
+    <string name="inbox_empty">Отправьте файлы с ПК по QR-коду или выберите «Входящие Karina» как папку назначения.</string>
     <string name="inbox_instructions">Нажмите на файл, чтобы сохранить его.</string>
     <string name="file_saved">Файл сохранён</string>
     <string name="file_save_failed">Не удалось сохранить файл. Повторите попытку.</string>
@@ -34,4 +34,22 @@
     <string name="queued">В очереди на отправку в Karina</string>
     <string name="close">Закрыть</string>
     <string name="share_confirm_multiple">Выбрано файлов: %1$d. Они будут отправлены при подключении к Karina по USB или Wi-Fi.</string>
+    <string name="send_by_qr">Отправить по QR-коду</string>
+    <string name="qr_exchange">Обмен по QR-коду</string>
+    <string name="qr_scan_instructions">На ПК в Karina откройте «Фото и файлы → Обмен по QR-коду» и наведите камеру на код.</string>
+    <string name="qr_camera_permission">Разрешите доступ к камере для сканирования QR-кода.</string>
+    <string name="qr_camera_unavailable">Камера недоступна. Закройте другие приложения, использующие камеру, и откройте сканер снова.</string>
+    <string name="qr_choose_files">Выбрать файлы для отправки</string>
+    <string name="qr_choose_folder">Выбрать папку для отправки</string>
+    <string name="qr_send_selection">Отправить выбранные файлы (%1$d)</string>
+    <string name="qr_scan_again">Сканировать новый код</string>
+    <string name="qr_connecting">Устанавливаем защищённое соединение с ПК…</string>
+    <string name="qr_sending">Отправляем файл %1$d из %2$d · %3$s</string>
+    <string name="qr_sent">На ПК сохранено элементов: %1$d</string>
+    <string name="qr_connected">Подключено. Можно отправлять и получать файлы.</string>
+    <string name="qr_reconnecting">Связь прервалась. Karina продолжит передачу, когда ПК снова станет доступен.</string>
+    <string name="qr_pair_rejected">Подключение больше недоступно. Создайте новый код на ПК и отсканируйте его.</string>
+    <string name="qr_received">Сохранено %1$d из %2$d во «Входящих с ПК».</string>
+    <string name="qr_queued">Готово к отправке. Оставьте Karina открытой на обоих устройствах.</string>
+    <string name="qr_prepare_failed">Не удалось прочитать выбранные элементы. Проверьте доступ и выберите до 1000 файлов и папок.</string>
 </resources>
