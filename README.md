@@ -4,7 +4,7 @@ Karina mirrors your Android or iPhone screen on Windows, turns an Android device
 
 [Windows installer](https://github.com/Lisichkinoff/Karina/releases/download/v0.9.9/Karina-0.9.9-Setup-win64.exe) · [Portable version](https://github.com/Lisichkinoff/Karina/releases/download/v0.9.9/Karina-0.9.9-win64.zip) · [Android APK](https://github.com/Lisichkinoff/Karina/releases/download/v0.9.9/Karina-0.9.9.apk) · [All releases](https://github.com/Lisichkinoff/Karina/releases) · [SHA-256](https://github.com/Lisichkinoff/Karina/releases/download/v0.9.9/SHA256SUMS.txt)
 
-![Karina 0.9.8 home screen and setup for sending files from Android](docs/images/overview.png)
+![Karina home screen in English with a connected Android device](docs/images/overview.png)
 
 ## What Karina can do
 
@@ -44,14 +44,18 @@ Open **Second screen**, install the bundled virtual display driver, and select y
 
 ## Photos and files
 
-![Built-in Android gallery and file transfer panel in Karina 0.9.8](docs/images/files-and-clipboard.png)
+![Photos and files in English, with the Android gallery and transfer controls](docs/images/files-and-clipboard.png)
 
 - **From PC to Android.** Open **Photos and files**, choose a destination folder, and add files or drag them onto the page. To receive files in the Android app, select **Karina inbox** on your PC and open **Inbox from PC** on your phone.
 - **From Android to PC.** On your phone, tap **Share → Karina** or choose **Send files to PC** in the app. Once connected, Karina saves the files to **Downloads → Karina**. You can also use the gallery on your PC to save selected files or copy a single file to the clipboard.
 - The installer adds a **Karina to phone** shortcut to the **Send to** menu in Windows File Explorer. If a transfer is interrupted, select **Retry remaining files** in Karina.
 
 <details>
-<summary>More screenshots of Karina 0.9.8</summary>
+<summary>More screenshots</summary>
+
+**Recording library**
+
+![Recording library with a selected clip, preview, and playback controls](docs/images/recordings.png)
 
 **Second screen**
 
@@ -67,7 +71,7 @@ Open **Second screen**, install the bundled virtual display driver, and select y
 
 </details>
 
-The screenshots show the Windows build of Karina 0.9.8 using a test device and sample files.
+The screenshots show an English-language development build of Karina for Windows with a test device and sample files.
 
 ## Building from source
 
