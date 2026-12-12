@@ -121,7 +121,11 @@ class FakeDevice
             {
                 string command = args[3];
                 if (command == "ip -o -4 addr show") { Console.WriteLine("1: lo inet 127.0.0.1/8\n4: wlan0 inet 192.168.1.20/24 brd 192.168.1.255"); return 0; }
-                if (command == "getprop ro.serialno") { Console.WriteLine(args[1]); return 0; }
+                if (command == "getprop ro.serialno")
+                {
+                    Console.WriteLine(args[1] == "192.168.1.20:5555" ? "TEST-PHONE" : args[1]);
+                    return 0;
+                }
                 if (command.StartsWith("find "))
                 {
                     string remote = LastShellArgument(command.Substring(0, command.IndexOf(" -mindepth ", StringComparison.Ordinal)));
@@ -201,6 +205,19 @@ class FakeDevice
             else if (Array.IndexOf(args, "dumpsys") >= 0) Console.WriteLine("mDisplayInfo=DisplayInfo{displayId 0, renderFrameRate 120.0, modes [{fps=60.0}, {fps=120.0}]}");
             return 0;
         }
+        if (args.Contains("--list-encoders"))
+        {
+            Console.WriteLine("[server] INFO: List of video encoders:");
+            Console.WriteLine("    --video-codec=h264 --video-encoder=c2.vendor.avc.encoder (hw) [vendor]");
+            Console.WriteLine("    --video-codec=h265 --video-encoder=c2.vendor.hevc.encoder (hw) [vendor]");
+            Console.WriteLine("    --video-codec=h265 --video-encoder=c2.android.hevc.encoder (sw)");
+            return 0;
+        }
+        if (args.Contains("--video-encoder=c2.vendor.hevc.encoder") && File.Exists(Path.Combine(Storage, "reject-hevc")))
+        {
+            Console.Error.WriteLine("ERROR: Fixture H.265 encoder refused configuration");
+            return 1;
+        }
         Console.WriteLine("INFO: KARINA_REC ready");
         Console.WriteLine("INFO: 43 fps (+2 frames skipped)");
         var application = new Application();
@@ -208,12 +225,18 @@ class FakeDevice
         window.SourceInitialized += (s, e) =>
         {
             uint privacy = RegisterWindowMessageW("Karina.Scrcpy.SetPrivacy");
+            uint screenOff = RegisterWindowMessageW("Karina.Scrcpy.TurnScreenOff");
             var source = (System.Windows.Interop.HwndSource)System.Windows.PresentationSource.FromVisual(window);
             source.AddHook(delegate(IntPtr handle, int message, IntPtr value, IntPtr data, ref bool handled)
             {
                 if (message == privacy)
                 {
                     Console.WriteLine(value != IntPtr.Zero ? "INFO: KARINA_REC paused" : "INFO: KARINA_REC resumed");
+                    handled = true;
+                }
+                if (message == screenOff)
+                {
+                    Console.WriteLine("INFO: Test phone display turned off");
                     handled = true;
                 }
                 return IntPtr.Zero;

@@ -474,7 +474,8 @@
             </Border>
             <Border Style="{StaticResource Card}" Padding="24"><StackPanel>
               <TextBlock Text="Качество и управление" FontSize="21" FontWeight="SemiBold"/>
-              <TextBlock Text="Изменения сохраняются автоматически. Качество видео применяется при следующем запуске трансляции." Foreground="{StaticResource Muted}" Margin="0,7,0,12"/>
+              <TextBlock x:Name="StreamProfileLabel" Text="Профиль по умолчанию" Foreground="#CDBBFF" Margin="0,7,0,4" TextWrapping="Wrap"/>
+              <TextBlock Text="Изменения сохраняются автоматически. Качество видео применяется при следующем запуске трансляции." Foreground="{StaticResource Muted}" Margin="0,0,0,12" TextWrapping="Wrap"/>
               <TextBlock x:Name="SettingsSaveStatus" Text="Не удалось сохранить настройки. Подробности в журнале." Foreground="#F7AFBD" Visibility="Collapsed" Margin="0,0,0,12"/>
 
                 <TextBlock Text="Разрешение" Style="{StaticResource Label}"/>
@@ -482,8 +483,17 @@
                 <TextBlock Text="Частота кадров" Style="{StaticResource Label}" Margin="0,12,0,8"/>
                 <ComboBox x:Name="FrameRate" SelectedIndex="2" AutomationProperties.Name="Частота кадров"><ComboBoxItem Content="Без ограничения" Tag="0"/><ComboBoxItem Content="30 FPS" Tag="30"/><ComboBoxItem Content="60 FPS" Tag="60"/><ComboBoxItem Content="90 FPS" Tag="90"/><ComboBoxItem Content="120 FPS" Tag="120"/><ComboBoxItem Content="144 FPS" Tag="144"/><ComboBoxItem Content="165 FPS" Tag="165"/><ComboBoxItem Content="180 FPS" Tag="180"/><ComboBoxItem Content="240 FPS" Tag="240"/></ComboBox>
                 <TextBlock x:Name="FpsHint" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,7,0,14"/>
+                <TextBlock Text="Видеокодировщик" Style="{StaticResource Label}" Margin="0,0,0,8"/>
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <ComboBox x:Name="VideoEncoder" AutomationProperties.Name="Видеокодировщик"/>
+                  <Button x:Name="FindVideoEncoders" Grid.Column="1" Content="Найти кодировщики" Margin="8,0,0,0"
+                          ToolTip="Показывает аппаратные H.264 и H.265, которые сообщает подключённый Android."/>
+                </Grid>
+                <TextBlock x:Name="VideoEncoderHint" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,7,0,14" TextWrapping="Wrap"
+                           AutomationProperties.LiveSetting="Polite"/>
                 <CheckBox x:Name="ScreenOff" Content="Гасить экран телефона при старте" IsChecked="False" Margin="0,0,0,14"
-                          ToolTip="Уменьшает нагрузку от экрана телефона. Разрешение, битрейт и лимит кадров сохраняются. Alt+Shift+O включает экран обратно."/>
+                          ToolTip="Во время трансляции Alt+O гасит экран телефона, а Alt+Shift+O включает его обратно."/>
                 <CheckBox x:Name="Control" Content="Мышь и клавиатура" IsChecked="True" Margin="0,0,0,14"/>
                 <ComboBox x:Name="KeyboardMode" SelectedIndex="0" AutomationProperties.Name="Режим клавиатуры"><ComboBoxItem Content="Физическая клавиатура · все языки"/><ComboBoxItem Content="Совместимость · SDK"/></ComboBox>
                 <Button x:Name="KeyboardSettings" Content="Языки клавиатуры на телефоне" Margin="0,8,0,0"/>

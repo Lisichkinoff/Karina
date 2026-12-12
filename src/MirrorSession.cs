@@ -11,20 +11,22 @@ namespace Morror
         internal readonly Process Process;
         internal readonly Dictionary<string, object> Settings;
         internal readonly int FpsLimit;
+        internal readonly bool ExplicitEncoder;
         internal MirrorToolbar Toolbar;
         internal MirrorRecording Recording;
         internal int? ActualFps;
-        internal bool Started, StopRequested, Pinned;
+        internal bool Started, StopRequested, Pinned, EncoderStartupFailed;
 
         public string Name { get { return Device.Label + " · " + Device.Serial; } }
 
-        internal MirrorSession(Device device, string identity, Process process, Dictionary<string, object> settings, int fpsLimit)
+        internal MirrorSession(Device device, string identity, Process process, Dictionary<string, object> settings, int fpsLimit, bool explicitEncoder)
         {
             Device = device;
             Identity = identity;
             Process = process;
             Settings = settings;
             FpsLimit = fpsLimit;
+            ExplicitEncoder = explicitEncoder;
             Pinned = (bool)settings["AlwaysOnTop"];
         }
 

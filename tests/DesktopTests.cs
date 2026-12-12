@@ -13,8 +13,11 @@ using System.Windows.Controls;
 using System.Windows.Forms;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Button = System.Windows.Controls.Button;
 using CheckBox = System.Windows.Controls.CheckBox;
 using ComboBox = System.Windows.Controls.ComboBox;
+using Panel = System.Windows.Controls.Panel;
+using TextBox = System.Windows.Controls.TextBox;
 using UserControl = System.Windows.Controls.UserControl;
 using Morror;
 
@@ -153,6 +156,7 @@ class DesktopTests
                 Check(((CheckBox)window.FindName("AutoTray")).IsChecked == true, "Auto-hide is enabled in the shipped XAML");
                 Check(((CheckBox)window.FindName("ClipboardSync")).IsChecked == true, "Shared text clipboard is enabled in the shipped UI");
                 CheckSettingsPersistence();
+                await CheckStreamProfiles(runtime);
                 CheckLanguagePersistence();
                 CheckTransferHistoryWithoutDevice();
                 CheckAnnotatedScreenshot();
@@ -257,8 +261,8 @@ class DesktopTests
                     File.Delete(Path.Combine(storage, "wifi-enabled"));
                 }
                 ((System.Windows.Controls.Button)window.FindName("RefreshButton")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-                await Until(() => !Field<bool>(controller, "refreshing"));
                 var devicePreset = (System.Windows.Controls.Button)window.FindName("DevicePresetButton");
+                await Until(() => !Field<bool>(controller, "refreshing") && devicePreset.IsEnabled);
                 devicePreset.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 Check(((System.Windows.Controls.ComboBox)window.FindName("Quality")).SelectedIndex == Protocol.NativeQuality && ((System.Windows.Controls.ComboBox)window.FindName("FrameRate")).SelectedIndex == 0, "Device preset selects native resolution and unbounded device FPS");
                 var fps = (System.Windows.Controls.ComboBox)window.FindName("FrameRate");
@@ -470,6 +474,23 @@ class DesktopTests
                     "The toolbar belongs to the mirror HWND");
                 await CheckToolbarFollowsMirror(toolbarHandle, mirror.MainWindowHandle);
                 var toolbarWindow = Field<Window>(toolbar, "window");
+                var toolbarToggle = (Button)toolbarWindow.FindName("MirrorToggleToolbar");
+                RegionBounds toolbarBounds;
+                Check(GetWindowRect(toolbarHandle, out toolbarBounds), "The expanded toolbar has native bounds");
+                int expandedWidth = toolbarBounds.Right - toolbarBounds.Left;
+                toolbarToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(() => GetWindowRect(toolbarHandle, out toolbarBounds) && toolbarBounds.Right - toolbarBounds.Left < expandedWidth / 2);
+                Check(((Panel)toolbarWindow.FindName("MirrorCommands")).Visibility == Visibility.Collapsed
+                    && ((Panel)toolbarWindow.FindName("MirrorDetails")).Visibility == Visibility.Collapsed && !mirror.HasExited,
+                    "Collapsing the toolbar leaves its restore button and keeps mirroring");
+                toolbarToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(() => GetWindowRect(toolbarHandle, out toolbarBounds) && toolbarBounds.Right - toolbarBounds.Left >= expandedWidth);
+                Check(((Panel)toolbarWindow.FindName("MirrorCommands")).Visibility == Visibility.Visible,
+                    "Expanding the toolbar restores its full controls");
+                ((Button)toolbarWindow.FindName("MirrorScreenOff")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(() => ((TextBox)window.FindName("Log")).Text.Contains("Test phone display turned off"));
+                Check(((Panel)toolbarWindow.FindName("MirrorCommands")).Visibility == Visibility.Visible && !mirror.HasExited,
+                    "The expanded toolbar can turn off the phone screen again without stopping the stream");
                 int toolbarStyle = GetWindowLong(toolbarHandle, -20);
                 Check((toolbarStyle & 0x08000000) != 0 && (toolbarStyle & 0x00080020) == 0,
                     "The toolbar is an opaque input window that does not activate");
@@ -757,6 +778,80 @@ class DesktopTests
         finally { File.Delete(path); }
     }
 
+    static async Task CheckStreamProfiles(string runtime)
+    {
+        string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "profiles-" + Guid.NewGuid().ToString("N") + ".json");
+        string reject = Path.Combine(runtime, "Storage", "reject-hevc");
+        var devices = Protocol.ParseDevices("TEST-PHONE device model:Fixture\nSECOND-PHONE device model:Second\n192.168.1.20:5555 device model:Fixture");
+        Window window = null;
+        Morror.App controller = null;
+        try
+        {
+            for (int launch = 0; launch < 2; launch++)
+            {
+                controller = new Morror.App("Local\\Morror.Tests." + Guid.NewGuid().ToString("N"), false, path);
+                Set(controller, "runtime", runtime);
+                Invoke(controller, "Initialize");
+                window = Field<Window>(controller, "window");
+                var selectDevices = controller.GetType().GetMethod("SelectDevices", Flags);
+                var setMode = controller.GetType().GetMethod("SetMode", Flags);
+                var quality = (ComboBox)window.FindName("Quality");
+                var fps = (ComboBox)window.FindName("FrameRate");
+                var encoder = (ComboBox)window.FindName("VideoEncoder");
+                var screenOff = (CheckBox)window.FindName("ScreenOff");
+                selectDevices.Invoke(controller, new object[] { devices, "TEST-PHONE" });
+                await (Task)Field<Task<string>>(controller, "streamProfileLookup");
+                if (launch == 0)
+                {
+                    await (Task)Invoke(controller, "FindVideoEncoders");
+                    Check(encoder.Items.Count == 3, "The selected phone lists automatic H.264 and only its hardware encoders");
+                    quality.SelectedIndex = 2;
+                    fps.SelectedIndex = 1;
+                    screenOff.IsChecked = true;
+                    encoder.SelectedIndex = 2;
+                    ((CheckBox)window.FindName("AutoTray")).IsChecked = false;
+
+                    File.WriteAllText(reject, "test only");
+                    await (Task)Invoke(controller, "Start");
+                    var session = CurrentMirror(controller);
+                    Check(session != null && session.Started && session.Process.StartInfo.Arguments.Contains("--video-codec=h264")
+                        && !session.Process.StartInfo.Arguments.Contains("--video-encoder=")
+                        && session.Process.StartInfo.Arguments.Contains("--max-size=1920")
+                        && ((ComboBoxItem)encoder.SelectedItem).Tag is VideoEncoder,
+                        "A failed hardware encoder falls back to automatic H.264 without changing the saved selection or resolution");
+                    ((Button)window.FindName("StopButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await Until(() => CurrentMirror(controller) == null);
+                }
+                else
+                    Check(quality.SelectedIndex == 2 && fps.SelectedIndex == 1 && screenOff.IsChecked == true
+                        && ((VideoEncoder)((ComboBoxItem)encoder.SelectedItem).Tag).Codec == "h265",
+                        "Restart restores the phone's resolution, FPS, screen power preference and hardware encoder");
+
+                selectDevices.Invoke(controller, new object[] { devices, "SECOND-PHONE" });
+                await (Task)Field<Task<string>>(controller, "streamProfileLookup");
+                Check(quality.SelectedIndex == 1 && fps.SelectedIndex == 2 && encoder.SelectedIndex == 0 && screenOff.IsChecked == false,
+                    "A second phone inherits the default video settings");
+                setMode.Invoke(controller, new object[] { true });
+                selectDevices.Invoke(controller, new object[] { devices, "192.168.1.20:5555" });
+                await (Task)Field<Task<string>>(controller, "streamProfileLookup");
+                Check(quality.SelectedIndex == 2 && fps.SelectedIndex == 1 && ((ComboBoxItem)encoder.SelectedItem).Tag is VideoEncoder,
+                    "USB and Wi-Fi select the same physical phone profile");
+                window.Close();
+                window = null;
+            }
+        }
+        finally
+        {
+            if (window != null)
+            {
+                Set(controller, "exitRequested", true);
+                window.Close();
+            }
+            File.Delete(reject);
+            File.Delete(path);
+        }
+    }
+
     static Window OpenSettingsFixture(string path)
     {
         var controller = new Morror.App("Local\\Morror.Tests." + Guid.NewGuid().ToString("N"), false, path);
@@ -953,6 +1048,7 @@ class DesktopTests
             excerpt.ReleaseSummary.Split('\n')[1].Length <= 92 && excerpt.ReleaseSummary.EndsWith("…"),
             "The fallback skips downloads and code and bounds long release notes");
         string githubBody = "## What's new\r\n- English release notes on GitHub.\r\n";
+        const string bilingualBody = "## What's new\n- Updated the ‘Галерея’ button.\n## Что нового\n- Обновили контролы Karina.\n- H.264 / H.265";
         string localizedJson = serializer.Serialize(new Dictionary<string, string[]>
         {
             { "en", new[] { "English update highlights." } }, { "ru", new[] { "Описание обновления на русском." } }
@@ -961,6 +1057,8 @@ class DesktopTests
             Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(localizedJson)) + " -->\r\n";
         Check(withNotes(localizedBody).ReleaseSummary == "• Описание обновления на русском." && withNotes(githubBody).ReleaseSummary.Length == 0,
             "Russian update notices select the Russian highlights and omit legacy English-only notes");
+        Check(withNotes(bilingualBody).ReleaseSummary == "• Обновили контролы Karina.\n• H.264 / H.265",
+            "Russian Markdown highlights follow the section language even for a technical name");
         string previousLanguage = Morror.Localization.Language;
         try
         {
@@ -968,6 +1066,8 @@ class DesktopTests
             Check(withNotes(localizedBody).ReleaseSummary == "• English update highlights." &&
                 withNotes(githubBody + "\r\n<!-- karina-app-notes:v1 aaaa -->\r\n").ReleaseSummary == "• English release notes on GitHub.",
                 "English update notices select the English highlights and handle malformed metadata");
+            Check(withNotes(bilingualBody).ReleaseSummary == "• Updated the ‘Галерея’ button.",
+                "English Markdown highlights keep Russian UI labels and skip the Russian section");
         }
         finally { Morror.Localization.Language = previousLanguage; }
 

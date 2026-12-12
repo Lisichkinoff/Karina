@@ -8,6 +8,9 @@ namespace Morror
 {
     internal static class StreamSettings
     {
+        internal const string DeviceProfilesKey = "DeviceProfiles";
+        const int MaxSettingsJsonLength = 1024 * 1024;
+
         internal static string UserPath
         {
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Morror", "settings.json"); }
@@ -16,7 +19,7 @@ namespace Morror
         internal static Dictionary<string, object> Load(string path)
         {
             if (!File.Exists(path)) return new Dictionary<string, object>();
-            var values = new JavaScriptSerializer { MaxJsonLength = 16384 }.Deserialize<Dictionary<string, object>>(File.ReadAllText(path));
+            var values = new JavaScriptSerializer { MaxJsonLength = MaxSettingsJsonLength }.Deserialize<Dictionary<string, object>>(File.ReadAllText(path));
             return values ?? new Dictionary<string, object>();
         }
 
@@ -42,7 +45,7 @@ namespace Morror
             string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                File.WriteAllText(temporary, new JavaScriptSerializer().Serialize(values));
+                File.WriteAllText(temporary, new JavaScriptSerializer { MaxJsonLength = MaxSettingsJsonLength }.Serialize(values));
                 if (!File.Exists(path))
                 {
                     try { File.Move(temporary, path); return; }

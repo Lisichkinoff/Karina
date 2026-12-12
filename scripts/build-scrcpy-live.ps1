@@ -6,11 +6,12 @@ $stage = Join-Path $projectRoot 'tools\scrcpy-live'
 $patch = Join-Path $PSScriptRoot 'scrcpy-windows-live-resize.patch'
 $recordingPatch = Join-Path $PSScriptRoot 'scrcpy-recording.patch'
 $privacyPatch = Join-Path $PSScriptRoot 'scrcpy-privacy.patch'
+$screenOffPatch = Join-Path $PSScriptRoot 'scrcpy-screen-off.patch'
 $recordingSource = Join-Path $PSScriptRoot 'scrcpy-recording.c'
 $recordingHeader = Join-Path $PSScriptRoot 'scrcpy-recording.h'
 $output = Join-Path $stage 'scrcpy.exe'
 $stamp = Join-Path $stage 'build.sha256'
-$fingerprint = (Get-FileHash -LiteralPath $patch,$recordingPatch,$privacyPatch,$recordingSource,$recordingHeader,$PSCommandPath).Hash -join ''
+$fingerprint = (Get-FileHash -LiteralPath $patch,$recordingPatch,$privacyPatch,$screenOffPatch,$recordingSource,$recordingHeader,$PSCommandPath).Hash -join ''
 if (!$Test -and (Test-Path -LiteralPath $output) -and (Test-Path -LiteralPath $stamp) -and
     ([IO.File]::ReadAllText($stamp) -eq $fingerprint)) {
     return $output
@@ -62,6 +63,8 @@ $source = Join-Path $projectRoot $relativeSource
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось применить исправление scrcpy.' }
 & git.exe -C $projectRoot apply "--directory=$relativeSource" --whitespace=nowarn $privacyPatch
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось применить паузу трансляции scrcpy.' }
+& git.exe -C $projectRoot apply "--directory=$relativeSource" --whitespace=nowarn $screenOffPatch
+if ($LASTEXITCODE -ne 0) { throw 'Не удалось добавить управление экраном телефона в scrcpy.' }
 
 $include = Join-Path $stage 'include'
 $usbInclude = Join-Path $include 'libusb-1.0'

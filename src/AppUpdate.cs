@@ -122,8 +122,11 @@ namespace Morror
                 if (heading.Success)
                 {
                     string title = PlainReleaseLine(heading.Groups[1].Value).TrimEnd(':', '!');
-                    highlightSection = Regex.IsMatch(title, @"^(Коротко|Что нового|Highlights|What['’]s new)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-                    skipSection = Regex.IsMatch(title, @"^(Скачать|Загрузки|Установка|Контрольные суммы|Downloads?|Installation|Checksums?|Assets)\b",
+                    bool russianHeading = Regex.IsMatch(title, @"^(Коротко|Что нового)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                    bool englishHeading = Regex.IsMatch(title, @"^(Highlights|What['’]s new)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                    highlightSection = Localization.Language == Localization.Russian ? russianHeading : englishHeading;
+                    skipSection = !highlightSection && (russianHeading || englishHeading) ||
+                        Regex.IsMatch(title, @"^(Скачать|Загрузки|Установка|Контрольные суммы|Downloads?|Installation|Checksums?|Assets)\b",
                         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
                     continue;
                 }
@@ -133,7 +136,7 @@ namespace Morror
                 if (items.Count == SummaryItems) continue;
                 line = PlainReleaseLine(line);
                 if (!Regex.IsMatch(line, @"\p{L}") || items.Contains(line) ||
-                    Regex.IsMatch(line, @"\p{IsCyrillic}") != (Localization.Language == Localization.Russian)) continue;
+                    !highlightSection && Regex.IsMatch(line, @"\p{IsCyrillic}") != (Localization.Language == Localization.Russian)) continue;
                 items.Add(line);
                 if (highlights.Count == SummaryItems) break;
             }

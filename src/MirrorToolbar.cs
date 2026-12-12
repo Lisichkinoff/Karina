@@ -27,7 +27,9 @@ namespace Morror
         const uint KeepSizeOrderAndFocus = 0x0001 | 0x0004 | 0x0010;
         const int FullWidth = 294;
         const int CompactWidth = 248;
+        const int CollapsedWidth = 35;
         readonly Window window;
+        readonly Border surface;
         readonly IntPtr mirror;
         readonly IntPtr handle;
         readonly DispatcherTimer feedbackTimer;
@@ -42,14 +44,14 @@ namespace Morror
         DispatcherOperation pendingPlacement;
         CancellationTokenSource captureRequest;
         string feedback;
-        bool pinned, capturing, disposed;
+        bool pinned, capturing, disposed, collapsed;
 
         Button Button(string name) { return (Button)window.FindName(name); }
         TextBlock Text(string name) { return (TextBlock)window.FindName(name); }
 
         internal MirrorToolbar(Window settings, IntPtr mirror, Action<bool> pin, Action stop,
             Func<CancellationToken, Task<string>> capture, Func<CancellationToken, Task<string>> annotate,
-            Action openRecordings, Action<string> logError, MirrorRecording recording)
+            Action openRecordings, Action<string> logError, MirrorRecording recording, bool controlEnabled)
         {
             this.mirror = mirror;
             this.capture = capture;
@@ -61,14 +63,23 @@ namespace Morror
             if (threadId == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
             window = LocalizedXaml.Load<Window>("MirrorToolbar.xaml");
             window.Resources.MergedDictionaries.Add(settings.Resources);
+            surface = (Border)window.FindName("ToolbarSurface");
             var interop = new WindowInteropHelper(window) { Owner = mirror };
             handle = interop.EnsureHandle();
             SetWindowLongW(handle, ExtendedStyle, GetWindowLongW(handle, ExtendedStyle) | NoActivate);
             HwndSource.FromHwnd(handle).AddHook(KeepMirrorFocused);
+            Button("MirrorToggleToolbar").Click += (sender, args) => SetCollapsed(!collapsed);
+            SetCollapsed(false);
             Button("MirrorPin").Click += (sender, args) => pin(!pinned);
             Button("MirrorFullscreen").Click += (sender, args) =>
             {
                 if (!MirrorWindow.ToggleFullscreen(mirror)) ShowFeedback(Localization.Text("Не удалось переключить полный экран."));
+            };
+            Button("MirrorScreenOff").IsEnabled = controlEnabled;
+            Button("MirrorScreenOff").Click += (sender, args) =>
+            {
+                if (!controlEnabled) return;
+                if (!MirrorWindow.TurnScreenOff(mirror)) ShowFeedback(Localization.Text("Не удалось погасить экран телефона."));
             };
             Button("MirrorScreenshot").Click += async (sender, args) => await TakeScreenshot(this.capture);
             Button("MirrorAnnotate").Click += async (sender, args) => await TakeScreenshot(this.annotate);
@@ -117,6 +128,21 @@ namespace Morror
             button.Content = pinned ? "\uE77A" : "\uE718";
             button.ToolTip = label;
             AutomationProperties.SetName(button, label);
+        }
+
+        void SetCollapsed(bool value)
+        {
+            collapsed = value;
+            var visibility = value ? Visibility.Collapsed : Visibility.Visible;
+            ((Panel)window.FindName("MirrorCommands")).Visibility = visibility;
+            ((Panel)window.FindName("MirrorDetails")).Visibility = visibility;
+            var button = Button("MirrorToggleToolbar");
+            string label = Localization.Text(value ? "Раскрыть панель трансляции" : "Свернуть панель трансляции");
+            button.Content = value ? "\uE70D" : "\uE70E";
+            button.ToolTip = label;
+            AutomationProperties.SetName(button, label);
+            surface.Width = value ? CollapsedWidth : CompactWidth;
+            QueuePlacement();
         }
 
         internal void SetFps(int? framesPerSecond)
@@ -267,9 +293,9 @@ namespace Morror
             if (scale == 0) scale = 1;
             const int margin = 8;
             bool compact = client.Right < (FullWidth + 2 * margin) * scale;
-            int width = compact ? CompactWidth : FullWidth;
+            int width = collapsed ? CollapsedWidth : compact ? CompactWidth : FullWidth;
             Text("MirrorFps").Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-            window.Width = width;
+            surface.Width = width;
             int x = origin.X + Math.Max(0, client.Right - (int)Math.Ceiling((width + margin) * scale));
             int y = origin.Y + (int)Math.Ceiling(margin * scale);
             if (show && !window.IsVisible)

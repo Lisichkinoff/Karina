@@ -22,6 +22,41 @@ namespace Morror
         internal bool SameConnection(Device other) { return other != null && Serial == other.Serial && Wireless == other.Wireless; }
     }
 
+    internal sealed class VideoEncoder
+    {
+        static readonly Regex HardwareEncoder = new Regex(
+            @"^[ \t]*--video-codec=(h264|h265)[ \t]+--video-encoder=([A-Za-z0-9._-]{1,128})[ \t]+\(hw\)(?=\s|$)",
+            RegexOptions.Multiline | RegexOptions.CultureInvariant);
+        static readonly Regex EncoderName = new Regex(@"\A[A-Za-z0-9._-]{1,128}\z", RegexOptions.CultureInvariant);
+
+        internal readonly string Codec, Name;
+        internal string Label { get { return (Codec == "h265" ? "H.265" : "H.264") + " · " + Name; } }
+
+        VideoEncoder(string codec, string name) { Codec = codec; Name = name; }
+
+        internal static bool ValidCodec(string codec) { return codec == "h264" || codec == "h265"; }
+        internal static bool ValidName(string name) { return name != null && EncoderName.IsMatch(name); }
+
+        internal static VideoEncoder FromSettings(Dictionary<string, object> values)
+        {
+            object codec, name;
+            return values.TryGetValue("VideoCodec", out codec) && ValidCodec(codec as string) &&
+                values.TryGetValue("VideoEncoder", out name) && ValidName(name as string)
+                ? new VideoEncoder((string)codec, (string)name) : null;
+        }
+
+        internal bool Matches(VideoEncoder other) { return other != null && Codec == other.Codec && Name == other.Name; }
+
+        internal static VideoEncoder[] ParseHardware(string output)
+        {
+            return HardwareEncoder.Matches(output).Cast<Match>()
+                .Select(match => new { Codec = match.Groups[1].Value, Name = match.Groups[2].Value })
+                .Distinct()
+                .Select(encoder => new VideoEncoder(encoder.Codec, encoder.Name))
+                .ToArray();
+        }
+    }
+
     public static class Protocol
     {
         public const int NativeQuality = 6;
@@ -82,10 +117,17 @@ namespace Morror
             return null;
         }
 
-        public static string[] MirrorArguments(string serial, int quality, int fps, bool audio, bool control, bool alwaysOnTop = false, bool clipboardSync = true, bool physicalKeyboard = true, bool screenOff = false, bool wireless = false)
+        public static string[] MirrorArguments(string serial, int quality, int fps, bool audio, bool control, bool alwaysOnTop = false, bool clipboardSync = true, bool physicalKeyboard = true, bool screenOff = false, bool wireless = false, string videoCodec = "h264", string videoEncoder = null)
         {
             if (quality < 0 || quality >= MaxEdges.Length || !new[] { 0, 30, 60, 90, 120, 144, 165, 180, 240 }.Contains(fps)) throw new ArgumentException(Localization.Text("Некорректные параметры трансляции."));
-            var result = new List<string> { "--serial=" + serial, "--window-title=Karina — Android", "--print-fps", "--video-codec=h264", "--video-bit-rate=" + VideoRates[quality] };
+            if (!VideoEncoder.ValidCodec(videoCodec) || videoEncoder != null && !VideoEncoder.ValidName(videoEncoder))
+                throw new ArgumentException(Localization.Text("Некорректные параметры трансляции."));
+            var result = new List<string> { "--serial=" + serial, "--window-title=Karina — Android", "--print-fps", "--video-codec=" + videoCodec, "--video-bit-rate=" + VideoRates[quality] };
+            if (videoEncoder != null)
+            {
+                result.Add("--video-encoder=" + videoEncoder);
+                result.Add("--no-downsize-on-error");
+            }
             if (fps != 0) result.Add("--max-fps=" + fps);
             if (MaxEdges[quality] != 0) result.Add("--max-size=" + MaxEdges[quality]);
             if (!audio) result.Add("--no-audio");
@@ -128,10 +170,15 @@ namespace Morror
             return await RunCancellable(exe, timeout, CancellationToken.None, args);
         }
 
-        public static async Task<CommandResult> RunCancellable(string exe, int timeout, CancellationToken cancellation, params string[] args)
+        public static Task<CommandResult> RunCancellable(string exe, int timeout, CancellationToken cancellation, params string[] args)
+        {
+            return RunCancellable(StartInfo(exe, args), timeout, cancellation);
+        }
+
+        internal static async Task<CommandResult> RunCancellable(ProcessStartInfo startInfo, int timeout, CancellationToken cancellation)
         {
             cancellation.ThrowIfCancellationRequested();
-            using (var process = new Process { StartInfo = StartInfo(exe, args) })
+            using (var process = new Process { StartInfo = startInfo })
             {
                 process.Start();
                 using (cancellation.Register(() => { try { if (!process.HasExited) process.Kill(); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { } }))

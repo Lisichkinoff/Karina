@@ -98,6 +98,41 @@ change_privacy_from_toolbar(struct sc_screen *screen, HWND hwnd, bool expected) 
     return false;
 }
 
+static void
+controller_ended(struct sc_controller *controller, bool error, void *userdata) {
+    (void) controller;
+    (void) error;
+    (void) userdata;
+}
+
+static bool
+turn_screen_off_twice(struct sc_screen *screen, HWND hwnd) {
+    static const struct sc_controller_callbacks callbacks = {
+        .on_ended = controller_ended,
+    };
+    struct sc_controller controller;
+    if (!sc_controller_init(&controller, SC_SOCKET_NONE, &callbacks, NULL))
+        return false;
+    screen->im.controller = &controller;
+
+    UINT message = RegisterWindowMessageW(L"Karina.Scrcpy.TurnScreenOff");
+    bool ok = message && PostMessageW(hwnd, message, 0, 0)
+                      && PostMessageW(hwnd, message, 0, 0);
+    SDL_Event event;
+    while (SDL_PollEvent(&event)) sc_screen_handle_event(screen, &event);
+    ok = ok && sc_vecdeque_size(&controller.queue) == 2;
+    for (unsigned i = 0; ok && i < 2; ++i) {
+        struct sc_control_msg request = sc_vecdeque_pop(&controller.queue);
+        ok = request.type == SC_CONTROL_MSG_TYPE_SET_DISPLAY_POWER
+          && !request.set_display_power.on;
+        sc_control_msg_destroy(&request);
+    }
+
+    screen->im.controller = NULL;
+    sc_controller_destroy(&controller);
+    return ok;
+}
+
 static bool
 exercise_privacy(struct sc_screen *screen, AVFrame *frame, HWND hwnd) {
     wchar_t event_name[64];
@@ -292,6 +327,7 @@ main(void) {
     int moving = exercise_modal_loop(&screen, frame, hwnd, false);
     int resizing = exercise_modal_loop(&screen, frame, hwnd, true);
     bool privacy = exercise_privacy(&screen, frame, hwnd);
+    bool screen_off = turn_screen_off_twice(&screen, hwnd);
     sc_screen_set_paused(&screen, true);
     int paused = exercise_modal_loop(&screen, frame, hwnd, false);
     while (SDL_PollEvent(&event)) sc_screen_handle_event(&screen, &event);
@@ -312,6 +348,7 @@ main(void) {
     printf("Fullscreen via toolbar message: %s\n", fullscreen ? "PASS" : "FAIL");
     printf("Pinning after a pinned launch: %s\n", pinning ? "PASS" : "FAIL");
     printf("Privacy pause and resume through the window message: %s\n", privacy ? "PASS" : "FAIL");
+    printf("Turn off the phone screen twice via the toolbar: %s\n", screen_off ? "PASS" : "FAIL");
     return moving < 25 || resizing < 25 || paused != 0 || !fullscreen || !pinning
-        || !video_upload || !privacy;
+        || !video_upload || !privacy || !screen_off;
 }

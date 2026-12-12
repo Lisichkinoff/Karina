@@ -31,3 +31,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Не удалось собрать устан�
 if ($Test) { & (Join-Path $projectRoot 'tests\InstallerTests.ps1') -Compiler $compiler -Payload $payload -Recipe $recipe -Manifest $manifest -AppVersion $version }
 $setup = Join-Path $output "Karina-$version-Setup-win64.exe"
 Write-Host "Готово: $setup"
+if (Test-Path -LiteralPath (Join-Path $projectRoot "docs\releases\$version-app.json")) {
+    $notes = & (Join-Path $PSScriptRoot 'prepare-release-notes.ps1') -Version $version
+    $notesPath = Join-Path $output "Karina-$version-release-notes.md"
+    [IO.File]::WriteAllText($notesPath, $notes + [Environment]::NewLine)
+    Write-Host "Описание для GitHub Releases: $notesPath"
+}

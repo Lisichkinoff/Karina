@@ -28,6 +28,24 @@ class CoreTests
             Check(Reject(() => Protocol.Endpoint("999.1.1.1:42")) && Reject(() => Protocol.Endpoint("192.168.1.2:42 & calc")), "Reject invalid addresses and shell input");
             Check(Protocol.PairingCode("012345") == "012345" && Reject(() => Protocol.PairingCode("12345x")), "Pairing code preserves leading zero");
             var mirror = Protocol.MirrorArguments("ABC", 1, 60, false, false);
+            Check(mirror.Contains("--video-codec=h264") && !mirror.Any(arg => arg.StartsWith("--video-encoder=")),
+                "Existing profiles keep automatic H.264");
+            var hardware = VideoEncoder.ParseHardware(
+                "[server] INFO: List of video encoders:\r\n" +
+                "    --video-codec=h264 --video-encoder=c2.vendor.avc.encoder  (hw) [vendor]\r\n" +
+                "    --video-codec=h264 --video-encoder=c2.android.avc.encoder (sw)\r\n" +
+                "    --video-codec=h265 --video-encoder=c2.vendor.hevc.encoder (hw) [vendor]\r\n" +
+                "    --video-codec=h265 --video-encoder=c2.vendor.hevc.encoder    (hw)\r\n" +
+                "    --video-codec=h265 --video-encoder=OMX.legacy.encoder\r\n" +
+                "    --video-codec=h265 --video-encoder=vendor.hybrid.encoder (hybrid)\r\n" +
+                "    --video-codec=av1 --video-encoder=c2.vendor.av1.encoder (hw)\r\n");
+            Check(hardware.Length == 2 && hardware[0].Codec == "h264" && hardware[1].Name == "c2.vendor.hevc.encoder",
+                "Encoder discovery includes distinct, confirmed hardware H.264 and H.265 choices");
+            var hevc = Protocol.MirrorArguments("ABC", 2, 60, true, true, videoCodec: hardware[1].Codec, videoEncoder: hardware[1].Name);
+            Check(hevc.Contains("--video-codec=h265") && hevc.Contains("--video-encoder=c2.vendor.hevc.encoder")
+                && hevc.Contains("--video-bit-rate=16M") && hevc.Contains("--max-size=1920") && hevc.Contains("--max-fps=60")
+                && hevc.Contains("--no-downsize-on-error"),
+                "Explicit H.265 keeps the profile's bit rate, resolution and frame cap");
             Check(Protocol.MirrorArguments("ABC", 1, 60, true, true).Contains("--keyboard=uhid") && !mirror.Any(a => a.StartsWith("--keyboard=")), "Physical keyboard is the default only when control is enabled");
             Check(Protocol.MirrorArguments("ABC", 1, 60, true, true, false, true, false).Contains("--keyboard=sdk"), "Older phones can opt into the compatible keyboard");
             Check(Protocol.MirrorArguments("ABC", 0, 30, true, true, false, true, true, true).Contains("--turn-screen-off") && !Protocol.MirrorArguments("ABC", 0, 30, true, false, false, true, true, true).Contains("--turn-screen-off"), "Optional screen power saving requires enabled control");

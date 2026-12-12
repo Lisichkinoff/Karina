@@ -10,6 +10,13 @@ namespace Morror
         static readonly uint FullscreenMessage = RegisterWindowMessageW("Morror.Scrcpy.ToggleFullscreen");
         static readonly uint TopmostMessage = RegisterWindowMessageW("Morror.Scrcpy.SetAlwaysOnTop");
         static readonly uint PrivacyMessage = RegisterWindowMessageW("Karina.Scrcpy.SetPrivacy");
+        static readonly uint ScreenOffMessage = RegisterWindowMessageW("Karina.Scrcpy.TurnScreenOff");
+
+        internal static bool TurnScreenOff(IntPtr window)
+        {
+            return window != IntPtr.Zero && ScreenOffMessage != 0
+                && PostMessageW(window, ScreenOffMessage, IntPtr.Zero, IntPtr.Zero);
+        }
 
         internal static bool SetPrivacy(IntPtr window, bool paused)
         {

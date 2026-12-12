@@ -2,7 +2,7 @@
 
 Karina mirrors your Android or iPhone screen on Windows, turns an Android device into a second monitor, and transfers files between Android and your PC over USB or Wi-Fi. Karina was previously called Morror.
 
-[Windows installer](https://github.com/Lisichkinoff/Karina/releases/download/v0.10.0/Karina-0.10.0-Setup-win64.exe) · [Portable version](https://github.com/Lisichkinoff/Karina/releases/download/v0.10.0/Karina-0.10.0-win64.zip) · [Android APK](https://github.com/Lisichkinoff/Karina/releases/download/v0.10.0/Karina-0.10.0.apk) · [All releases](https://github.com/Lisichkinoff/Karina/releases) · [SHA-256](https://github.com/Lisichkinoff/Karina/releases/download/v0.10.0/SHA256SUMS.txt)
+[Windows installer](https://github.com/Lisichkinoff/Karina/releases/download/v0.10.1/Karina-0.10.1-Setup-win64.exe) · [Portable version](https://github.com/Lisichkinoff/Karina/releases/download/v0.10.1/Karina-0.10.1-win64.zip) · [Android APK](https://github.com/Lisichkinoff/Karina/releases/download/v0.10.1/Karina-0.10.1.apk) · [All releases](https://github.com/Lisichkinoff/Karina/releases) · [SHA-256](https://github.com/Lisichkinoff/Karina/releases/download/v0.10.1/SHA256SUMS.txt)
 
 ![Karina home screen in English with a connected Android device](docs/images/overview.png)
 
@@ -31,7 +31,9 @@ To switch between English and Russian, open **Settings → Interface language**,
 
 - **USB.** Connect your phone with a USB data cable, enable **USB debugging** in Developer options, and authorize the connection on your phone. In Karina, select **Show Android on PC** and start mirroring.
 - **Wi-Fi.** Connect both devices to the same network. In Karina, select **Connect with a QR code**. On your phone, open **Developer options → Wireless debugging → Pair device with QR code** and scan the code. You can also enter a pairing code manually.
+- **Phone profiles.** Select a phone, then open **Settings → Quality and controls**. Karina saves resolution, FPS, video encoder and control preferences for that phone. Use **Find encoders** to see the hardware H.264 and H.265 encoders reported by Android.
 - **Record and pause.** Use the mirroring toolbar to record MP4 clips and pause both the display and recording. The **Recordings** tab in the main window lists saved clips and lets you rename them or open them in your video player.
+- **Mirroring toolbar.** Use the arrow to collapse or expand the controls. Click **Turn off phone screen** or press **Alt+O** to turn the Android display off during a session with controls enabled. Press **Alt+Shift+O** to turn it back on.
 
 ### iPhone
 
@@ -90,6 +92,8 @@ Run these commands from the repository root in PowerShell.
 ```
 
 The Windows build is written to `dist/Karina-<version>` and uses the .NET Framework 4.8 compiler. The Android app builds with pinned versions of the JDK and Android SDK. Keep your local APK signing key outside Git so you can sign future updates with the same key.
+
+For a GitHub release, add the public description to `docs/releases/<version>.md` and the English and Russian highlights to `docs/releases/<version>-app.json`. Use the generated `Karina-<version>-release-notes.md` as the GitHub release body, including its metadata comment. The installer build generates this file, and `scripts/prepare-release-notes.ps1` can generate the same description on its own.
 
 ## Credits and licenses
 

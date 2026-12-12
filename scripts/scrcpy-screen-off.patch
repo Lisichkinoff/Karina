@@ -1,0 +1,80 @@
+diff --git a/app/src/input_manager.h b/app/src/input_manager.h
+--- a/app/src/input_manager.h
++++ b/app/src/input_manager.h
+@@ -69,6 +69,9 @@ void
+ sc_input_manager_init(struct sc_input_manager *im,
+                       const struct sc_input_manager_params *params);
+ 
++void
++sc_input_manager_set_display_power(struct sc_input_manager *im, bool on);
++
+ void
+ sc_input_manager_handle_event(struct sc_input_manager *im,
+                               const SDL_Event *event);
+diff --git a/app/src/input_manager.c b/app/src/input_manager.c
+--- a/app/src/input_manager.c
++++ b/app/src/input_manager.c
+@@ -209,8 +209,8 @@
+     return true;
+ }
+ 
+-static void
+-set_display_power(struct sc_input_manager *im, bool on) {
++void
++sc_input_manager_set_display_power(struct sc_input_manager *im, bool on) {
+     assert(im->controller && !im->camera);
+ 
+     struct sc_control_msg msg;
+@@ -583,7 +583,7 @@
+                 case SDLK_O:
+                     if (control && !repeat && down && !paused) {
+                         bool on = shift;
+-                        set_display_power(im, on);
++                        sc_input_manager_set_display_power(im, on);
+                     }
+                     return;
+                 case SDLK_DOWN:
+diff --git a/app/src/screen.c b/app/src/screen.c
+--- a/app/src/screen.c
++++ b/app/src/screen.c
+@@ -417,6 +417,7 @@
+ static UINT morror_fullscreen_message;
+ static UINT morror_topmost_message;
+ static UINT karina_privacy_message;
++static UINT karina_screen_off_message;
+ 
+ static bool SDLCALL
+ handle_morror_window_message(void *data, MSG *message) {
+@@ -425,7 +426,9 @@
+     bool set_topmost = morror_topmost_message
+                     && message->message == morror_topmost_message;
+     bool privacy = karina_privacy_message && message->message == karina_privacy_message;
+-    if (!toggle_fullscreen && !set_topmost && !privacy
++    bool screen_off = karina_screen_off_message
++                   && message->message == karina_screen_off_message;
++    if (!toggle_fullscreen && !set_topmost && !privacy && !screen_off
+                            && message->message != WM_ENTERSIZEMOVE
+                            && message->message != WM_EXITSIZEMOVE) {
+         return true;
+@@ -437,6 +440,12 @@
+     if (message->hwnd != window) {
+         return true;
+     }
++    if (screen_off) {
++        if (screen->im.controller && !screen->im.disconnected && !screen->im.camera) {
++            sc_input_manager_set_display_power(&screen->im, false);
++        }
++        return false;
++    }
+     if (privacy) {
+         if (screen->karina_recording && screen->window_shown) {
+             bool paused = message->wParam != 0;
+@@ -821,6 +830,8 @@
+         morror_topmost_message =
+             RegisterWindowMessageW(L"Morror.Scrcpy.SetAlwaysOnTop");
+         karina_privacy_message = RegisterWindowMessageW(L"Karina.Scrcpy.SetPrivacy");
++        karina_screen_off_message =
++            RegisterWindowMessageW(L"Karina.Scrcpy.TurnScreenOff");
+         SDL_SetWindowsMessageHook(handle_morror_window_message, screen);
+ #endif
+     }
