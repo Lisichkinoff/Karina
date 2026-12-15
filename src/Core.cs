@@ -24,17 +24,23 @@ namespace Morror
 
     internal sealed class VideoEncoder
     {
-        static readonly Regex HardwareEncoder = new Regex(
-            @"^[ \t]*--video-codec=(h264|h265)[ \t]+--video-encoder=([A-Za-z0-9._-]{1,128})[ \t]+\(hw\)(?=\s|$)",
+        // Only offer formats supported by both the mirror and its MP4 recorder.
+        static readonly Dictionary<string, string> CodecLabels = new Dictionary<string, string>
+        {
+            { "h264", "H.264" }, { "h265", "H.265" }, { "av1", "AV1" }, { "vp9", "VP9" }
+        };
+        static readonly Regex ListedEncoder = new Regex(
+            @"^[ \t]*--video-codec=([a-z0-9]+)[ \t]+--video-encoder=([A-Za-z0-9._-]{1,128})[ \t]*(?:\((hw|sw|hybrid)\)(?=\s|$)|(?=\r?$))",
             RegexOptions.Multiline | RegexOptions.CultureInvariant);
         static readonly Regex EncoderName = new Regex(@"\A[A-Za-z0-9._-]{1,128}\z", RegexOptions.CultureInvariant);
 
         internal readonly string Codec, Name;
-        internal string Label { get { return (Codec == "h265" ? "H.265" : "H.264") + " · " + Name; } }
+        internal string CodecLabel { get { return CodecLabels[Codec]; } }
+        internal string Label { get { return CodecLabel + " · " + Name; } }
 
         VideoEncoder(string codec, string name) { Codec = codec; Name = name; }
 
-        internal static bool ValidCodec(string codec) { return codec == "h264" || codec == "h265"; }
+        internal static bool ValidCodec(string codec) { return codec != null && CodecLabels.ContainsKey(codec); }
         internal static bool ValidName(string name) { return name != null && EncoderName.IsMatch(name); }
 
         internal static VideoEncoder FromSettings(Dictionary<string, object> values)
@@ -47,9 +53,13 @@ namespace Morror
 
         internal bool Matches(VideoEncoder other) { return other != null && Codec == other.Codec && Name == other.Name; }
 
-        internal static VideoEncoder[] ParseHardware(string output)
+        internal static VideoEncoder[] ParseAvailable(string output, out bool unclassified)
         {
-            return HardwareEncoder.Matches(output).Cast<Match>()
+            var matches = ListedEncoder.Matches(output).Cast<Match>().ToArray();
+            // Before Android 10 scrcpy cannot report hardware acceleration.
+            unclassified = matches.Length > 0 && !matches.Any(m => m.Groups[3].Success);
+            string kind = unclassified ? "" : "hw";
+            return matches.Where(m => m.Groups[3].Value == kind && ValidCodec(m.Groups[1].Value))
                 .Select(match => new { Codec = match.Groups[1].Value, Name = match.Groups[2].Value })
                 .Distinct()
                 .Select(encoder => new VideoEncoder(encoder.Codec, encoder.Name))

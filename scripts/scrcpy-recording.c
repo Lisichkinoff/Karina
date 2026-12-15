@@ -260,7 +260,10 @@ input_push(struct sc_packet_sink *sink, const AVPacket *packet) {
         sc_mutex_unlock(&recording->lock);
         return SC_SINK_OK;
     }
-    if (recording->pending && input->video && input->params && input->config
+    // VP9 carries its stream parameters in keyframes. As in sc_recorder,
+    // waiting for a separate config packet would leave recording pending.
+    if (recording->pending && input->video && input->params
+            && (input->config || input->params->codec_id == AV_CODEC_ID_VP9)
             && packet->pts != AV_NOPTS_VALUE && (packet->flags & AV_PKT_FLAG_KEY)) {
         recording->pending = false;
         recording->active = start_recording(recording, packet);

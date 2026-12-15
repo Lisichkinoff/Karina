@@ -488,10 +488,16 @@
                   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                   <ComboBox x:Name="VideoEncoder" AutomationProperties.Name="Видеокодировщик"/>
                   <Button x:Name="FindVideoEncoders" Grid.Column="1" Content="Найти кодировщики" Margin="8,0,0,0"
-                          ToolTip="Показывает аппаратные H.264 и H.265, которые сообщает подключённый Android."/>
+                          ToolTip="Проверяет доступность H.264, H.265, AV1 и VP9 на выбранном Android-устройстве."/>
                 </Grid>
                 <TextBlock x:Name="VideoEncoderHint" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,7,0,14" TextWrapping="Wrap"
                            AutomationProperties.LiveSetting="Polite"/>
+                <CheckBox x:Name="AdaptiveBitrate" Content="Адаптивный битрейт" IsChecked="True" Margin="0,0,0,6"/>
+                <TextBlock Text="При задержках передачи Karina снижает битрейт и постепенно возвращает его к значению выбранного качества." FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,14"/>
+                <CheckBox x:Name="AdaptiveAudio" Content="Автоподстройка буфера звука" IsChecked="True" Margin="0,0,0,6"/>
+                <TextBlock Text="При перебоях буфер растёт. Когда звук стабилен, задержка постепенно уменьшается." FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,14"/>
+                <CheckBox x:Name="AutoReconnect" Content="Автопереподключение" IsChecked="True" Margin="0,0,0,6"/>
+                <TextBlock Text="После обрыва Karina до минуты ищет тот же телефон по тому же типу подключения. Запись нужно начать заново." FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,14"/>
                 <CheckBox x:Name="ScreenOff" Content="Гасить экран телефона при старте" IsChecked="False" Margin="0,0,0,14"
                           ToolTip="Во время трансляции Alt+O гасит экран телефона, а Alt+Shift+O включает его обратно."/>
                 <CheckBox x:Name="Control" Content="Мышь и клавиатура" IsChecked="True" Margin="0,0,0,14"/>

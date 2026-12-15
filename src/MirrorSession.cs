@@ -17,6 +17,9 @@ namespace Morror
         internal int? ActualFps;
         internal StreamStats Stats;
         internal bool Started, StopRequested, Pinned, EncoderStartupFailed;
+        internal bool AudioEnabled;
+        internal int ShortRetries;
+        internal System.Threading.CancellationTokenSource Reconnect;
 
         public string Name { get { return Device.Label + " · " + Device.Serial; } }
 

@@ -362,7 +362,7 @@ namespace Morror
             try{result=new QrPairingDialog(window,new WirelessPairing(adb)).Show();}
             catch(Exception e){Status(e.Message);}
             finally{busy=false;Buttons();}
-            await Refresh(result!=null&&result.Connected?result.Address:null);
+            await Refresh(result!=null&&result.Connected?(result.Serial ?? result.Address):null);
             if (result != null && result.Connected) Status(Localization.Text("Телефон подключён. Нажмите «Включить дополнительный монитор»."));
         }
         async Task InstallDriver()

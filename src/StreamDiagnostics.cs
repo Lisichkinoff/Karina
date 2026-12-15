@@ -23,6 +23,33 @@ namespace Morror
         internal string Details;
         internal long Drops;
         internal double? Fps, Bitrate, Feedback;
+        internal double? TargetMbps;
+        internal int? AudioBufferMs;
+        internal bool FixedRateOnly;
+        double rateTime;
+
+        internal bool ReadMirrorTelemetry(string line)
+        {
+            int pos = line.IndexOf("KARINA_", StringComparison.Ordinal);
+            if (pos < 0) return false;
+            string[] fields = line.Substring(pos).Trim().Split(' ');
+            int target, measured;
+            if (fields[0] == "KARINA_RATE" && fields.Length == 3 && int.TryParse(fields[1], out target)
+                && int.TryParse(fields[2], out measured) && target > 0 && measured >= 0)
+            {
+                TargetMbps = target / 1000000.0;
+                Bitrate = measured / 1000000.0;
+                rateTime = Age.Elapsed.TotalSeconds;
+                return true;
+            }
+            if (fields[0] == "KARINA_AUDIO" && fields.Length == 2 && int.TryParse(fields[1], out target))
+            {
+                AudioBufferMs = target;
+                return true;
+            }
+            if (fields[0] == "KARINA_RATE_UNSUPPORTED") FixedRateOnly = true;
+            return false;
+        }
         internal long? LastDrops;
         internal bool Low, Stalled;
         internal readonly Queue<Sample> History = new Queue<Sample>();
@@ -63,6 +90,7 @@ namespace Morror
         {
             while (History.Count > 120 || History.Count > 0 && History.Peek().Time < now - 60) History.Dequeue();
             if (lastSample >= 0 && now - lastSample > 3) { Fps = null; LastDrops = null; }
+            if (Monitor == null && now - rateTime > 3) Bitrate = null;
         }
 
         internal void ReadMonitor(MonitorMetrics current)
@@ -186,7 +214,7 @@ namespace Morror
             changing = true;
             metric.SelectedIndex = 0;
             for (int i = 1; i < metric.Items.Count; i++)
-                ((ComboBoxItem)metric.Items[i]).Visibility = (i == 1 ? current.TracksDrops : current.Monitor != null)
+                ((ComboBoxItem)metric.Items[i]).Visibility = (i == 1 ? current.TracksDrops : current.Monitor != null || i == 2 && current.TracksDrops)
                     ? Visibility.Visible : Visibility.Collapsed;
             changing = false;
             Render();
@@ -198,6 +226,9 @@ namespace Morror
             if (changing || current == null || !panel.IsVisible || !panel.IsExpanded || metric.SelectedIndex < 0) return;
             int index = metric.SelectedIndex;
             string details = current.Details;
+            if (current.TargetMbps.HasValue) details += T(" · Цель ") + current.TargetMbps.Value.ToString("0.##") + T(" Мбит/с");
+            if (current.AudioBufferMs.HasValue) details += T(" · Буфер звука ") + current.AudioBufferMs + T(" мс");
+            if (current.FixedRateOnly) details += T(" · Кодировщик отклонил смену битрейта");
             if (current.Limit > 0) details += T(" · Лимит ") + current.Limit + " FPS";
             if (current.TracksDrops) details += T(" · Пропуски ") + current.Drops;
             if (current.Monitor != null)

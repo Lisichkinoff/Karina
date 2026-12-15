@@ -37,6 +37,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции Karina.' }
 $engine = Join-Path $projectRoot 'tools\scrcpy-win64-v5.0.1'
 if (!(Test-Path -LiteralPath (Join-Path $engine 'scrcpy.exe'))) { throw 'Сначала выполните scripts\get-scrcpy.ps1.' }
 $liveEngine = & (Join-Path $projectRoot 'scripts\build-scrcpy-live.ps1')
+$liveServer = & (Join-Path $projectRoot 'scripts\build-scrcpy-server.ps1') -Test:$Test
 $runtime = Join-Path $output 'runtime'
 New-Item -ItemType Directory -Force -Path $runtime | Out-Null
 $nativeTools = Join-Path $projectRoot 'tools\native-monitor'
@@ -70,7 +71,7 @@ $driverRuntime = Join-Path $runtime 'monitor-driver'
 New-Item -ItemType Directory -Force -Path $driverRuntime | Out-Null
 Copy-Item -LiteralPath (Join-Path $nativeTools 'driver\VirtualDisplayDriver\MttVDD.inf'),(Join-Path $nativeTools 'driver\VirtualDisplayDriver\MttVDD.dll'),(Join-Path $nativeTools 'driver\VirtualDisplayDriver\mttvdd.cat'),(Join-Path $nativeTools 'driver\VirtualDisplayDriver\vdd_settings.xml') -Destination $driverRuntime -Force
 Get-ChildItem -LiteralPath $engine -File | Where-Object {
-    $_.Name -notin @('scrcpy.exe','scrcpy.png') -and ($_.Extension -in @('.exe','.dll','.txt','.png') -or $_.Name -eq 'scrcpy-server')
+    $_.Name -notin @('scrcpy.exe','scrcpy.png') -and $_.Extension -in @('.exe','.dll','.txt','.png')
 } | ForEach-Object {
     $destination = Join-Path $runtime $_.Name
     # ADB may be serving this or another app: do not overwrite identical running components.
@@ -79,6 +80,7 @@ Get-ChildItem -LiteralPath $engine -File | Where-Object {
     }
 }
 # scrcpy loads its window icon separately from the Morror executable.
+Copy-Item -LiteralPath $liveServer -Destination (Join-Path $runtime 'scrcpy-server') -Force
 Copy-Item -LiteralPath $mirrorIcon -Destination (Join-Path $runtime 'scrcpy.png') -Force
 $brandingDir = Join-Path (Join-Path $projectRoot 'test-output') ([Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $brandingDir | Out-Null
@@ -104,7 +106,7 @@ Copy-Item -LiteralPath (Join-Path $projectRoot 'docs') -Destination $output -Rec
 $licenses = Join-Path $output 'licenses'
 New-Item -ItemType Directory -Force -Path $licenses | Out-Null
 Copy-Item -LiteralPath (Join-Path $projectRoot 'licenses\scrcpy-LICENSE.txt') -Destination $licenses -Force
-$scrcpyChanges = 'scrcpy-windows-live-resize.patch','scrcpy-recording.patch','scrcpy-privacy.patch','scrcpy-screen-off.patch','scrcpy-recording.c','scrcpy-recording.h' |
+$scrcpyChanges = 'scrcpy-windows-live-resize.patch','scrcpy-recording.patch','scrcpy-privacy.patch','scrcpy-screen-off.patch','scrcpy-mouse.patch','scrcpy-recording.c','scrcpy-recording.h','scrcpy-audio.patch','karina-audio.h','scrcpy-adaptive.patch','AdaptiveBitrate.java' |
     ForEach-Object { Join-Path $projectRoot ('scripts\' + $_) }
 Copy-Item -LiteralPath $scrcpyChanges -Destination $licenses -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot 'licenses\VDD-LICENSE.txt'),(Join-Path $projectRoot 'licenses\FFmpeg-LICENSE.txt'),(Join-Path $projectRoot 'licenses\FFmpeg-GPLv3.txt') -Destination $licenses -Force
@@ -149,13 +151,13 @@ if ($Test) {
     Set-Content -LiteralPath (Join-Path $fakeRuntime 'scrcpy-server') -Value 'Test fixture only'
     $desktopTestExe = Join-Path $testOutput 'Morror.DesktopTests.exe'
     Copy-Item -LiteralPath $qrLibrary -Destination $testOutput -Force
-    & $compiler /nologo /target:exe /platform:x64 /main:DesktopTests /utf8output ("/out:" + $desktopTestExe) $resources $references $sources (Join-Path $projectRoot 'tests\DesktopTests.cs')
-    if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок окна.' }
-    & $desktopTestExe
-    if ($LASTEXITCODE -ne 0) { throw 'Проверки окна завершились с ошибкой.' }
     $decoderLibrary = Join-Path $projectRoot 'tools\zxing-0.16.11\lib\net40\zxing.dll'
     if (!(Test-Path -LiteralPath $decoderLibrary)) { throw 'Для проверок QR выполните scripts\get-qr-dependencies.ps1 -IncludeTests.' }
     Copy-Item -LiteralPath $decoderLibrary -Destination $testOutput -Force
+    & $compiler /nologo /target:exe /platform:x64 /main:DesktopTests /utf8output ("/out:" + $desktopTestExe) $resources $references ("/reference:" + $decoderLibrary) $sources (Join-Path $projectRoot 'tests\DesktopTests.cs')
+    if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок окна.' }
+    & $desktopTestExe
+    if ($LASTEXITCODE -ne 0) { throw 'Проверки окна завершились с ошибкой.' }
     $pairingTestExe = Join-Path $testOutput 'Morror.PairingTests.exe'
     & $compiler /nologo /target:exe /platform:x64 /main:PairingTests /utf8output ("/out:" + $pairingTestExe) $resources $references ("/reference:" + $decoderLibrary) $sources (Join-Path $projectRoot 'tests\PairingTests.cs')
     if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок QR.' }

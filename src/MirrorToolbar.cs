@@ -18,7 +18,8 @@ namespace Morror
         const int DoNotActivate = 3;
         const int ExtendedStyle = -20;
         const int NoActivate = 0x08000000;
-        const uint EventForeground = 0x0003;
+        const uint EventMinimizeStart = 0x0016;
+        const uint EventMinimizeEnd = 0x0017;
         const uint EventWindowDestroy = 0x8001;
         const uint EventWindowLocationChange = 0x800B;
         const uint WinEventOutOfContext = 0;
@@ -39,7 +40,7 @@ namespace Morror
         readonly Func<CancellationToken, Task<string>> capture;
         readonly Func<CancellationToken, Task<string>> annotate;
         readonly Action<string> logError;
-        IntPtr mirrorEvents, foregroundEvents;
+        IntPtr mirrorEvents, minimizeEvents;
         GCHandle eventCallback;
         DispatcherOperation pendingPlacement;
         CancellationTokenSource captureRequest;
@@ -110,9 +111,9 @@ namespace Morror
             eventCallback = GCHandle.Alloc(callback);
             mirrorEvents = SetWinEventHook(EventWindowDestroy, EventWindowLocationChange,
                 IntPtr.Zero, callback, processId, threadId, WinEventOutOfContext);
-            foregroundEvents = SetWinEventHook(EventForeground, EventForeground,
-                IntPtr.Zero, callback, 0, 0, WinEventOutOfContext);
-            if (mirrorEvents == IntPtr.Zero || foregroundEvents == IntPtr.Zero)
+            minimizeEvents = SetWinEventHook(EventMinimizeStart, EventMinimizeEnd,
+                IntPtr.Zero, callback, processId, threadId, WinEventOutOfContext);
+            if (mirrorEvents == IntPtr.Zero || minimizeEvents == IntPtr.Zero)
             {
                 Dispose();
                 throw new InvalidOperationException(Localization.Text("Не удалось подписаться на события окна трансляции."));
@@ -260,10 +261,9 @@ namespace Morror
         void OnWindowEvent(IntPtr hook, uint windowEvent, IntPtr source, int objectId, int childId,
             uint threadId, uint eventTime)
         {
-            if (disposed) return;
-            bool foregroundChanged = windowEvent == EventForeground && (source == mirror || source == handle || window.IsVisible);
-            bool mirrorChanged = hook == mirrorEvents && source == mirror && objectId == WindowObject && childId == ChildSelf;
-            if (foregroundChanged || mirrorChanged) QueuePlacement();
+            if (disposed || source != mirror) return;
+            if (hook == minimizeEvents || (objectId == WindowObject && childId == ChildSelf))
+                QueuePlacement();
         }
 
         void QueuePlacement()
@@ -286,9 +286,8 @@ namespace Morror
                 if (window.IsVisible) window.Hide();
                 return;
             }
-            IntPtr foreground = GetForegroundWindow();
-            bool show = foreground == mirror || foreground == handle;
-            if (!show && window.IsVisible) window.Hide();
+            // The owned window follows the mirror in the z-order, including
+            // pin/unpin. Losing keyboard focus does not hide a visible mirror.
             double scale = GetDpiForWindow(handle) / 96.0;
             if (scale == 0) scale = 1;
             const int margin = 8;
@@ -298,7 +297,7 @@ namespace Morror
             surface.Width = width;
             int x = origin.X + Math.Max(0, client.Right - (int)Math.Ceiling((width + margin) * scale));
             int y = origin.Y + (int)Math.Ceiling(margin * scale);
-            if (show && !window.IsVisible)
+            if (!window.IsVisible)
             {
                 SetWindowPos(handle, IntPtr.Zero, x, y, 0, 0, KeepSizeOrderAndFocus);
                 window.Show();
@@ -319,7 +318,7 @@ namespace Morror
             disposed = true;
             if (pendingPlacement != null) pendingPlacement.Abort();
             if (mirrorEvents != IntPtr.Zero) UnhookWinEvent(mirrorEvents);
-            if (foregroundEvents != IntPtr.Zero) UnhookWinEvent(foregroundEvents);
+            if (minimizeEvents != IntPtr.Zero) UnhookWinEvent(minimizeEvents);
             if (eventCallback.IsAllocated) eventCallback.Free();
             feedbackTimer.Stop();
             recordingTimer.Stop();
@@ -341,8 +340,6 @@ namespace Morror
             uint processId, uint threadId, uint flags);
         [DllImport("user32.dll")]
         static extern bool UnhookWinEvent(IntPtr hook);
-        [DllImport("user32.dll")]
-        static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")]
         static extern bool IsWindowVisible(IntPtr hwnd);
         [DllImport("user32.dll")]

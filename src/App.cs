@@ -61,7 +61,7 @@ namespace Morror
         const int CustomPreset = 3;
         static readonly int[] PresetQuality = { 1, 0, 2, -1, 0 };
         static readonly int[] PresetFrameRate = { 2, 1, 2, -1, 2 };
-        static readonly string[] ProfileToggles = { "ScreenOff", "Control", "ClipboardSync", "Audio" };
+        static readonly string[] ProfileToggles = { "ScreenOff", "Control", "ClipboardSync", "Audio", "AdaptiveBitrate", "AdaptiveAudio", "AutoReconnect" };
         static readonly string[] GlobalToggles = { "AlwaysOnTop", "AutoTray" };
         AppUpdate availableUpdate;
         public App() : this("Local\\Morror.ShowSettings", true, StreamSettings.UserPath) { }
@@ -330,7 +330,12 @@ namespace Morror
             Get<Button>("ConnectButton").Click += async (s, e) => await Network(false);
             Get<Button>("QrButton").Click += async (s, e) => await ConnectWithQr();
             Get<Button>("StartButton").Click += async (s, e) => await Start();
-            Get<Button>("ResumeButton").Click += async (s, e) => await Resume();
+            Get<Button>("ResumeButton").Click += async (s, e) =>
+            {
+                var previous = InterruptedMirror;
+                if (previous != null && previous.Reconnect != null) previous.Reconnect.Cancel();
+                else await Resume();
+            };
             Get<Button>("StopButton").Click += (s, e) => StopMirror(SelectedMirror);
             Get<Button>("ShowRecordings").Click += (s, e) => ShowRecordings();
             Get<Button>("ShowActiveMirror").Click += (s, e) =>
@@ -421,6 +426,14 @@ namespace Morror
             ApplyPin();
             UpdateButtons();
             Get<ComboBox>("KeyboardMode").SelectionChanged += (s, e) => SaveStreamSettings();
+            Get<CheckBox>("Audio").Checked += (s, e) => UpdateButtons();
+            Get<CheckBox>("Audio").Unchecked += (s, e) => UpdateButtons();
+            Get<CheckBox>("AutoReconnect").Unchecked += (s, e) =>
+            {
+                if (applyingPreset) return;
+                foreach (var old in interruptedMirrors.Where(item => item.Identity == streamProfileIdentity &&
+                    item.Device.Wireless == wifi && item.Reconnect != null).ToArray()) old.Reconnect.Cancel();
+            };
             foreach (string name in ProfileToggles)
             {
                 Get<CheckBox>(name).Checked += (s, e) => SaveStreamSettings();
@@ -670,13 +683,15 @@ namespace Morror
                 if (result.ExitCode != 0 || !result.Combined.Contains("List of video encoders:"))
                     throw new IOException(result.Combined);
                 var selected = SelectedVideoEncoder();
-                videoEncoders = VideoEncoder.ParseHardware(result.Combined);
+                bool unclassified;
+                videoEncoders = VideoEncoder.ParseAvailable(result.Combined, out unclassified);
                 applyingPreset = true;
                 try { RenderVideoEncoderChoices(selected); }
                 finally { applyingPreset = false; }
                 hint.Text = selected != null && !videoEncoders.Any(encoder => encoder.Matches(selected))
                     ? Localization.Text("Сохранённый кодировщик отсутствует в списке. Можно выбрать автоматический H.264.")
-                    : videoEncoders.Length == 0 ? Localization.Text("Android не сообщил об аппаратных H.264 или H.265.")
+                    : videoEncoders.Length == 0 ? Localization.Text("Подходящие кодировщики не найдены. Используйте автоматический H.264.")
+                    : unclassified ? Localization.Text("Android не указал тип кодировщиков. В списке могут быть программные варианты.")
                     : Localization.Text("Выберите кодировщик для следующего запуска трансляции.");
             }
             catch (OperationCanceledException) { }
@@ -1314,6 +1329,7 @@ namespace Morror
         async Task ConnectWithQr()
         {
             if (networkBusy || starting || closing) return;
+            string connectedSerial = null;
             networkBusy = true; UpdateButtons();
             try
             {
@@ -1322,8 +1338,9 @@ namespace Morror
                 if (closing || paired == null) return;
                 if (paired.Connected)
                 {
-                    Get<TextBox>("ConnectAddress").Text = paired.Address;
-                    Notice(Localization.Text("Телефон подключён по QR-коду. Выберите его в списке и начните трансляцию."));
+                    connectedSerial = paired.Serial ?? paired.Address;
+                    Get<TextBox>("ConnectAddress").Text = paired.Address ?? "";
+                    Notice(Localization.Text("Телефон подключён. Можно начать трансляцию."));
                     AddLog(Localization.Text("Сопряжение и подключение по QR-коду выполнены."));
                 }
                 else
@@ -1334,7 +1351,7 @@ namespace Morror
             }
             catch (Exception e) { Notice(Localization.Text("Не удалось открыть подключение по QR-коду. Используйте ручное сопряжение.")); AddLog(e.GetType().Name); }
             finally { networkBusy = false; UpdateButtons(); }
-            await Refresh();
+            await Refresh(connectedSerial);
         }
 
         async Task UsbToWifi()
@@ -1476,6 +1493,8 @@ namespace Morror
                     Notice(Localization.Text("Этот телефон уже транслируется через другое подключение."));
                     return;
                 }
+                foreach (var old in interruptedMirrors.Where(item => item.Identity == identity && item.Reconnect != null).ToArray())
+                    old.Reconnect.Cancel();
                 if (resume)
                 {
                     if (identity != interrupted.Identity)
@@ -1523,7 +1542,8 @@ namespace Morror
             }
         }
 
-        async Task<bool> LaunchMirror(Device device, string identity, Dictionary<string, object> settings, int fps, bool audio, VideoEncoder encoder)
+        async Task<bool> LaunchMirror(Device device, string identity, Dictionary<string, object> settings, int fps, bool audio, VideoEncoder encoder,
+            int retries = 0, CancellationToken reconnectToken = default(CancellationToken))
         {
             MirrorSession session = null;
             bool launched = false;
@@ -1537,6 +1557,11 @@ namespace Morror
                         args[i] = "--window-title=Karina — " + device.Model + " · " + device.Serial;
                 var process = new Process { StartInfo = Commands.StartInfo(Path.Combine(runtime, "scrcpy.exe"), args), EnableRaisingEvents = true };
                 session = new MirrorSession(device, identity, process, settings, fps, encoder != null);
+                session.AudioEnabled = audio;
+                session.ShortRetries = retries;
+                if (audio && (bool)settings["AdaptiveAudio"])
+                    process.StartInfo.EnvironmentVariables["KARINA_ADAPTIVE_AUDIO"] = device.Wireless ? "wifi" : "usb";
+                else process.StartInfo.EnvironmentVariables.Remove("KARINA_ADAPTIVE_AUDIO");
                 process.StartInfo.EnvironmentVariables["ADB"] = Adb;
                 process.StartInfo.EnvironmentVariables["SCRCPY_ICON_DIR"] = runtime;
                 if (Running)
@@ -1549,9 +1574,10 @@ namespace Morror
                 try
                 {
                     session.Recording = new MirrorRecording(process.StartInfo);
-                    process.StartInfo.Arguments += " --video-codec-options=i-frame-interval:int=2";
                 }
                 catch (Exception error) { AddLog(error.Message); }
+                process.StartInfo.Arguments += " --video-codec-options=i-frame-interval:int=2" +
+                    ((bool)settings["AdaptiveBitrate"] ? ",karina-adaptive:int=1" : "");
                 var owned = session;
                 process.OutputDataReceived += (s, e) => OnOutput(owned, e);
                 process.ErrorDataReceived += (s, e) => OnOutput(owned, e);
@@ -1567,14 +1593,15 @@ namespace Morror
                 int quality = (int)settings["Quality"];
                 int edge = Protocol.MaxEdge(quality);
                 session.Stats = diagnostics.Start(session.Name,
-                    (encoder != null && encoder.Codec == "h265" ? "H.265" : "H.264") +
-                    (edge == 0 ? Localization.Text(" · Родное разрешение") : Localization.Text(" · До ") + edge + " px") +
-                    Localization.Text(" · Цель ") + Protocol.VideoRate(quality) + Localization.Text(" Мбит/с"), fps, true);
+                    (encoder == null ? "H.264" : encoder.CodecLabel) +
+                    (edge == 0 ? Localization.Text(" · Родное разрешение") : Localization.Text(" · До ") + edge + " px"), fps, true);
+                session.Stats.TargetMbps = int.Parse(Protocol.VideoRate(quality));
                 UpdateActiveMirrors(session);
                 process.BeginOutputReadLine(); process.BeginErrorReadLine();
                 UpdateButtons();
                 for (int i = 0; i < 60; i++)
                 {
+                    reconnectToken.ThrowIfCancellationRequested();
                     if (closing || !Owns(session)) return session.EncoderStartupFailed;
                     if (process.HasExited)
                     {
@@ -1617,6 +1644,7 @@ namespace Morror
             window.Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (closing || !Owns(session)) return;
+                if (session.Stats.ReadMirrorTelemetry(e.Data)) return;
                 var fps = ScrcpyFps.Match(e.Data.Trim());
                 if (!fps.Success) AddLog(mirrors.Count > 1 ? session.Device.Model + " · " + e.Data : e.Data);
                 string recordingFeedback;
@@ -1699,12 +1727,123 @@ namespace Morror
             Get<FrameworkElement>("ActiveMirrorsRow").Visibility = Running ? Visibility.Visible : Visibility.Collapsed;
         }
 
+        async Task<Device> FindReturningPhone(MirrorSession previous, List<Device> available, CancellationToken token)
+        {
+            var original = previous.Device;
+            foreach (var candidate in available.Where(d => d.Ready && d.Wireless == original.Wireless)
+                .OrderByDescending(d => d.SameConnection(original)))
+            {
+                if (!original.Wireless && !candidate.SameConnection(original)) continue;
+                if (mirrors.ContainsKey(candidate.Serial)) continue;
+                string identity = await new FileTransfer(Adb, candidate.Serial).FolderKey(token);
+                if (identity == previous.Identity) return candidate;
+            }
+            // ADB rediscovers paired TLS aliases. Retry an explicit endpoint
+            // only after checking whether this phone returned on a new port.
+            if (!original.Wireless || available.Any(d => d.Ready && d.SameConnection(original))) return null;
+            string address;
+            try { address = Protocol.Endpoint(original.Serial); }
+            catch (ArgumentException) { return null; }
+            try { await Commands.RunCancellable(Adb, 2500, token, "connect", address); }
+            catch (TimeoutException) { }
+            available.Clear();
+            available.AddRange(await Commands.ListDevices(Adb, token));
+            var connected = available.FirstOrDefault(d => d.Ready && d.SameConnection(original));
+            if (connected == null) return null;
+            return await new FileTransfer(Adb, connected.Serial).FolderKey(token) == previous.Identity ? connected : null;
+        }
+
+        async void ReconnectMirror(MirrorSession previous)
+        {
+            using (var deadline = new CancellationTokenSource(60000))
+            using (var retry = CancellationTokenSource.CreateLinkedTokenSource(profileLifetime.Token, deadline.Token))
+            {
+                previous.Reconnect = retry;
+                string waiting = previous.Device.Model + Localization.Text(" · Связь прервана. Ищем телефон для переподключения…");
+                Notice(waiting); AddLog(waiting); UpdateButtons();
+                try
+                {
+                    int launches = 0;
+                    for (int attempt = 0; attempt < 10 && launches < 3; attempt++)
+                    {
+                        await Task.Delay(Math.Min(8000, 1000 << Math.Min(attempt, 3)), retry.Token);
+                        if (closing || closingFeatures || exitRequested || !interruptedMirrors.Contains(previous)) return;
+                        if (starting || networkBusy || findingVideoEncoders) continue;
+                        Device device;
+                        List<Device> available;
+                        try
+                        {
+                            available = await Commands.ListDevices(Adb, retry.Token);
+                            device = await FindReturningPhone(previous, available, retry.Token);
+                        }
+                        catch (TimeoutException) { continue; }
+                        catch (IOException) { continue; }
+                        catch (InvalidOperationException) { continue; }
+                        retry.Token.ThrowIfCancellationRequested();
+                        if (closing || closingFeatures || exitRequested || !interruptedMirrors.Contains(previous)
+                            || mirrors.Values.Any(m => m.Identity == previous.Identity)) return;
+                        if (device == null || starting || networkBusy || findingVideoEncoders || mirrors.ContainsKey(device.Serial)) continue;
+                        starting = true;
+                        launches++;
+                        try
+                        {
+                            UpdateButtons();
+                            var settings = new Dictionary<string, object>(previous.Settings);
+                            settings["AlwaysOnTop"] = previous.Pinned;
+                            var encoder = previous.ExplicitEncoder ? VideoEncoder.FromSettings(settings) : null;
+                            int chain = previous.Stats.Age.Elapsed.TotalSeconds < 30 ? previous.ShortRetries + 1 : 1;
+                            bool fallback = await LaunchMirror(device, previous.Identity, settings, previous.FpsLimit, previous.AudioEnabled, encoder, chain, retry.Token);
+                            retry.Token.ThrowIfCancellationRequested();
+                            if (fallback && !closing && !exitRequested)
+                                await LaunchMirror(device, previous.Identity, settings, previous.FpsLimit, previous.AudioEnabled, null, chain, retry.Token);
+                            if (!interruptedMirrors.Contains(previous))
+                            {
+                                string message = device.Model + Localization.Text(" · Трансляция восстановлена.");
+                                AddLog(message); Notice(message);
+                                var selected = Get<ComboBox>("Devices").SelectedItem as Device;
+                                if (wifi == device.Wireless && (selected == null || previous.Device.SameConnection(selected)))
+                                    SelectDevices(available, device.Serial);
+                                return;
+                            }
+                        }
+                        catch (TimeoutException) { }
+                        finally { starting = false; if (!closing) UpdateButtons(); }
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    if (!deadline.IsCancellationRequested)
+                    {
+                        if (!closing && interruptedMirrors.Contains(previous)) Notice(Localization.Text("Автопереподключение отменено."));
+                        return;
+                    }
+                }
+                catch (Exception error) { if (!closing) AddLog(error.Message); }
+                finally
+                {
+                    previous.Reconnect = null;
+                    if (!closing) UpdateButtons();
+                }
+                if (!closing && interruptedMirrors.Contains(previous))
+                {
+                    string failed = previous.Device.Model + Localization.Text(" · Связь не восстановлена. Нажмите «Возобновить» для повторной попытки.");
+                    Notice(failed); AddLog(failed);
+                }
+            }
+        }
+
         void Ended(MirrorSession session)
         {
             if (!Owns(session)) return;
             int exitCode = session.Process.ExitCode;
             session.EncoderStartupFailed = session.ExplicitEncoder && !session.Started && !session.StopRequested && exitCode != 0;
             var capture = session.Recording;
+            // scrcpy returns 2 specifically for a disconnected device. Never
+            // restart after normal close, manual stop, crash or a privacy pause.
+            bool retry = exitCode == 2 && session.Started && !session.StopRequested && !closing && !exitRequested &&
+                (capture == null || !capture.PrivacyActive) && (bool)session.Settings["AutoReconnect"] &&
+                (!session.Device.Wireless || session.Identity != session.Device.Serial) &&
+                (session.ShortRetries < 3 || session.Stats.Age.Elapsed.TotalSeconds >= 30);
             string recording = capture == null ? null : capture.FindLastSaved();
             bool unfinished = capture != null && capture.IsBusy && recording == capture.LastPath;
             mirrors.Remove(session.Device.Serial);
@@ -1732,6 +1871,7 @@ namespace Morror
             else if (recording != null) Notice(Localization.Text("Запись MP4 сохранена.") + " " + recording);
             AddLog(Localization.Text("Трансляция завершена, код ") + exitCode + "."); UpdateButtons();
             if (hiddenToTray && !Running) RestoreFromTray();
+            if (retry) ReconnectMirror(session);
         }
 
         void StopMirror(MirrorSession session)
@@ -1746,6 +1886,8 @@ namespace Morror
 
         void StopAllMirrors()
         {
+            foreach (var previous in interruptedMirrors.ToArray())
+                if (previous.Reconnect != null) previous.Reconnect.Cancel();
             var all = mirrors.Values.ToArray();
             foreach (var session in all) StopMirror(session);
             if (!closing) return;
@@ -1782,11 +1924,14 @@ namespace Morror
             Get<Button>("StartButton").IsEnabled = idle && !networkBusy && !findingVideoEncoders && device != null && device.Ready && device.Wireless == wifi;
             var resume = Get<Button>("ResumeButton");
             resume.Visibility = InterruptedMirror != null ? Visibility.Visible : Visibility.Collapsed;
-            resume.IsEnabled = idle && !networkBusy && !findingVideoEncoders;
+            bool retrying = InterruptedMirror != null && InterruptedMirror.Reconnect != null;
+            resume.Content = retrying ? Localization.Text("Отменить") : Localization.Text("Возобновить");
+            resume.IsEnabled = retrying || idle && !networkBusy && !findingVideoEncoders;
             Get<Button>("StopButton").IsEnabled = SelectedMirror != null;
             foreach (string name in new[] { "PairButton", "ConnectButton", "QrButton", "Devices", "UsbButton", "WifiButton" }) Get<Control>(name).IsEnabled = !starting && !networkBusy;
             Get<Button>("UsbWifiButton").IsEnabled = !Running && !starting && !networkBusy;
-            foreach (string name in SelectionSettings.Concat(new[] { "StreamPreset", "Audio", "Control" })) Get<Control>(name).IsEnabled = canEditProfile;
+            foreach (string name in SelectionSettings.Concat(new[] { "StreamPreset", "Audio", "Control", "AdaptiveBitrate", "AutoReconnect" })) Get<Control>(name).IsEnabled = canEditProfile;
+            Get<CheckBox>("AdaptiveAudio").IsEnabled = canEditProfile && Get<CheckBox>("Audio").IsChecked == true;
             Get<ComboBox>("KeyboardMode").IsEnabled = canEditProfile && Get<CheckBox>("Control").IsChecked == true;
             Get<CheckBox>("ScreenOff").IsEnabled = canEditProfile && Get<CheckBox>("Control").IsChecked == true;
             Get<ComboBox>("VideoEncoder").IsEnabled = canEditProfile && !findingVideoEncoders && streamProfileDevice != null;

@@ -30,7 +30,8 @@ class CoreTests
             var mirror = Protocol.MirrorArguments("ABC", 1, 60, false, false);
             Check(mirror.Contains("--video-codec=h264") && !mirror.Any(arg => arg.StartsWith("--video-encoder=")),
                 "Existing profiles keep automatic H.264");
-            var hardware = VideoEncoder.ParseHardware(
+            bool unclassified;
+            var hardware = VideoEncoder.ParseAvailable(
                 "[server] INFO: List of video encoders:\r\n" +
                 "    --video-codec=h264 --video-encoder=c2.vendor.avc.encoder  (hw) [vendor]\r\n" +
                 "    --video-codec=h264 --video-encoder=c2.android.avc.encoder (sw)\r\n" +
@@ -38,9 +39,19 @@ class CoreTests
                 "    --video-codec=h265 --video-encoder=c2.vendor.hevc.encoder    (hw)\r\n" +
                 "    --video-codec=h265 --video-encoder=OMX.legacy.encoder\r\n" +
                 "    --video-codec=h265 --video-encoder=vendor.hybrid.encoder (hybrid)\r\n" +
-                "    --video-codec=av1 --video-encoder=c2.vendor.av1.encoder (hw)\r\n");
-            Check(hardware.Length == 2 && hardware[0].Codec == "h264" && hardware[1].Name == "c2.vendor.hevc.encoder",
-                "Encoder discovery includes distinct, confirmed hardware H.264 and H.265 choices");
+                "    --video-codec=av1 --video-encoder=c2.vendor.av1.encoder (hw)\r\n" +
+                "    --video-codec=av1 --video-encoder=c2.android.av1.encoder (sw)\r\n" +
+                "    --video-codec=vp8 --video-encoder=c2.vendor.vp8.encoder (hw)\r\n" +
+                "    --video-codec=vp9 --video-encoder=c2.vendor.vp9.encoder (hw) [vendor]\r\n" +
+                "    --video-codec=vp9 --video-encoder=bad;name (hw)\r\n", out unclassified);
+            Check(!unclassified && hardware.Select(e => e.CodecLabel).SequenceEqual(new[] { "H.264", "H.265", "AV1", "VP9" }),
+                "Discovery keeps distinct hardware encoders compatible with MP4 and filters software, unknown and unsafe choices");
+            var legacy = VideoEncoder.ParseAvailable(" --video-codec=h264 --video-encoder=OMX.legacy.encoder\r\n" +
+                " --video-codec=vp9 --video-encoder=OMX.video.vp9.encoder\n", out unclassified);
+            Check(unclassified && legacy.Length == 2 && legacy[1].Codec == "vp9", "Legacy Android encoders are explicitly unclassified");
+            Check(VideoEncoder.ParseAvailable("--video-codec=av1 --video-encoder=c2.android.av1.encoder (sw)\n", out unclassified).Length == 0 &&
+                !unclassified && !VideoEncoder.ValidCodec("vp8") && !VideoEncoder.ValidCodec(null),
+                "A software-only device does not advertise hardware capabilities or enable unsupported saved formats");
             var hevc = Protocol.MirrorArguments("ABC", 2, 60, true, true, videoCodec: hardware[1].Codec, videoEncoder: hardware[1].Name);
             Check(hevc.Contains("--video-codec=h265") && hevc.Contains("--video-encoder=c2.vendor.hevc.encoder")
                 && hevc.Contains("--video-bit-rate=16M") && hevc.Contains("--max-size=1920") && hevc.Contains("--max-fps=60")

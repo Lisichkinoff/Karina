@@ -123,7 +123,8 @@ class FakeDevice
                 if (command == "ip -o -4 addr show") { Console.WriteLine("1: lo inet 127.0.0.1/8\n4: wlan0 inet 192.168.1.20/24 brd 192.168.1.255"); return 0; }
                 if (command == "getprop ro.serialno")
                 {
-                    Console.WriteLine(args[1] == "192.168.1.20:5555" ? "TEST-PHONE" : args[1]);
+                    bool changed = File.Exists(Path.Combine(Storage, "wifi-return"));
+                    Console.WriteLine(args[1] == (changed ? "192.168.1.20:40001" : "192.168.1.20:5555") ? "TEST-PHONE" : args[1]);
                     return 0;
                 }
                 if (command.StartsWith("find "))
@@ -194,6 +195,7 @@ class FakeDevice
                 string usbState = File.Exists(Path.Combine(Storage, "usb-unauthorized")) ? "unauthorized" : "device";
                 Console.WriteLine("List of devices attached\nTEST-PHONE " + usbState + " usb:1-1 model:Galaxy_S24 device:generic"
                     + (File.Exists(Path.Combine(Storage, "wifi-enabled")) ? "\n192.168.1.20:5555 device model:Galaxy_S24" : "")
+                    + (File.Exists(Path.Combine(Storage, "wifi-return")) ? "\n192.168.1.20:5555 device model:Other\n192.168.1.20:40001 device model:Galaxy_S24" : "")
                     + (File.Exists(Path.Combine(Storage, "send-second-phone")) ? "\nSECOND-PHONE device usb:1-2 model:Second_phone" : ""));
             }
             else if (Array.IndexOf(args, "getprop") >= 0)
@@ -208,9 +210,16 @@ class FakeDevice
         if (args.Contains("--list-encoders"))
         {
             Console.WriteLine("[server] INFO: List of video encoders:");
+            if (args.Contains("--serial=SECOND-PHONE"))
+            {
+                Console.WriteLine("    --video-codec=h264 --video-encoder=OMX.legacy.encoder");
+                return 0;
+            }
             Console.WriteLine("    --video-codec=h264 --video-encoder=c2.vendor.avc.encoder (hw) [vendor]");
             Console.WriteLine("    --video-codec=h265 --video-encoder=c2.vendor.hevc.encoder (hw) [vendor]");
             Console.WriteLine("    --video-codec=h265 --video-encoder=c2.android.hevc.encoder (sw)");
+            Console.WriteLine("    --video-codec=av1 --video-encoder=c2.vendor.av1.encoder (hw) [vendor]");
+            Console.WriteLine("    --video-codec=vp9 --video-encoder=c2.vendor.vp9.encoder (hw) [vendor]");
             return 0;
         }
         if (args.Contains("--video-encoder=c2.vendor.hevc.encoder") && File.Exists(Path.Combine(Storage, "reject-hevc")))
@@ -219,6 +228,9 @@ class FakeDevice
             return 1;
         }
         Console.WriteLine("INFO: KARINA_REC ready");
+        Console.WriteLine("[server] INFO: KARINA_RATE 6000000 4500000");
+        if (Environment.GetEnvironmentVariable("KARINA_ADAPTIVE_AUDIO") != null)
+            Console.WriteLine("INFO: KARINA_AUDIO 70");
         Console.WriteLine("INFO: 43 fps (+2 frames skipped)");
         var application = new Application();
         var window = new Window { Title = "Morror test fixture", Width = 180, Height = 90, Left = -5000, Top = -5000, WindowStartupLocation = WindowStartupLocation.Manual };
@@ -242,8 +254,13 @@ class FakeDevice
                 return IntPtr.Zero;
             });
         };
-        application.Run(window);
-        return 0;
+        var disconnect = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        disconnect.Tick += (s, e) =>
+        {
+            if (File.Exists(Path.Combine(Storage, "disconnect-mirror"))) application.Shutdown(2);
+        };
+        disconnect.Start();
+        return application.Run(window);
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true)]

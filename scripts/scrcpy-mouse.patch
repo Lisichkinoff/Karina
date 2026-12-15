@@ -1,0 +1,33 @@
+diff --git a/app/src/controller.c b/app/src/controller.c
+--- a/app/src/controller.c
++++ b/app/src/controller.c
+@@ -103,4 +103,23 @@
+     sc_mutex_lock(&controller->mutex);
+     size_t size = sc_vecdeque_size(&controller->queue);
++    // Karina: reduce queued pointer lag without crossing a button boundary.
++    // Keep distinct fingers and the beginning of a drag intact.
++    bool touch = msg->type == SC_CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT;
++    bool edge = touch && (msg->inject_touch_event.action == AMOTION_EVENT_ACTION_DOWN
++                       || msg->inject_touch_event.action == AMOTION_EVENT_ACTION_UP);
++    if (size && touch && msg->inject_touch_event.pointer_id == SC_POINTER_ID_MOUSE
++            && (msg->inject_touch_event.action == AMOTION_EVENT_ACTION_HOVER_MOVE
++                || (size >= 4 && msg->inject_touch_event.action == AMOTION_EVENT_ACTION_MOVE))) {
++        struct sc_control_msg_queue *q = &controller->queue;
++        struct sc_control_msg *tail = &q->data[(q->origin + size - 1) % q->cap];
++        if (tail->type == msg->type
++                && tail->inject_touch_event.action == msg->inject_touch_event.action
++                && tail->inject_touch_event.pointer_id == SC_POINTER_ID_MOUSE
++                && tail->inject_touch_event.buttons == msg->inject_touch_event.buttons) {
++            *tail = *msg;
++            sc_mutex_unlock(&controller->mutex);
++            return true;
++        }
++    }
+     if (size < SC_CONTROL_MSG_QUEUE_LIMIT) {
+         bool was_empty = sc_vecdeque_is_empty(&controller->queue);
+@@ -111,4 +130,4 @@
+         }
+-    } else if (!sc_control_msg_is_droppable(msg)) {
++    } else if (edge || !sc_control_msg_is_droppable(msg)) {
+         bool ok = sc_vecdeque_push(&controller->queue, *msg);
+         if (ok) {

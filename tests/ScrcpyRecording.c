@@ -24,9 +24,10 @@ observe_recording(void *unused, int category, SDL_LogPriority priority,
 }
 
 static bool
-open_inputs(struct sc_packet_source *video, struct sc_packet_source *audio) {
+open_inputs(struct sc_packet_source *video, struct sc_packet_source *audio,
+            enum AVCodecID codec) {
     AVCodecParameters video_params = { .codec_type = AVMEDIA_TYPE_VIDEO,
-        .codec_id = AV_CODEC_ID_H264, .width = 128, .height = 72, .format = AV_PIX_FMT_YUV420P };
+        .codec_id = codec, .width = 128, .height = 72, .format = AV_PIX_FMT_YUV420P };
     AVCodecParameters audio_params = { .codec_type = AVMEDIA_TYPE_AUDIO,
         .codec_id = AV_CODEC_ID_OPUS, .ch_layout = AV_CHANNEL_LAYOUT_STEREO, .sample_rate = 48000 };
     return sc_packet_source_sinks_open(video, &video_params, NULL)
@@ -35,7 +36,9 @@ open_inputs(struct sc_packet_source *video, struct sc_packet_source *audio) {
 
 int
 main(int argc, char **argv) {
-    if (argc != 2 || !SDL_Init(0)) return 1;
+    if (argc != 3 || !SDL_Init(0)) return 1;
+    const AVCodecDescriptor *descriptor = avcodec_descriptor_get_by_name(argv[2]);
+    if (!descriptor || !avcodec_find_decoder(descriptor->id)) return 14;
     wchar_t event_name[64];
     swprintf(event_name, 64, L"Local\\Karina.Record.Fixture.%lu", GetCurrentProcessId());
     HANDLE toggle = CreateEventW(NULL, FALSE, FALSE, event_name);
@@ -51,7 +54,7 @@ main(int argc, char **argv) {
     if (!recording) return 2;
 
     FILE *input = fopen(argv[1], "rb");
-    if (!input || !open_inputs(&video_sink, &audio_sink)) return 3;
+    if (!input || !open_inputs(&video_sink, &audio_sink, descriptor->id)) return 3;
 
     AVPacket *packet = av_packet_alloc();
     if (!packet) return 5;

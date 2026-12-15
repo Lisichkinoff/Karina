@@ -6,6 +6,8 @@
 #include <SDL3/SDL_main.h>
 #include <libavcodec/avcodec.h>
 #include "screen.h"
+#include "mouse_sdk.h"
+#include "karina-audio.h"
 #include "scrcpy-recording.h"
 #include "trait/packet_sink.h"
 #include "trait/packet_source.h"
@@ -103,6 +105,73 @@ controller_ended(struct sc_controller *controller, bool error, void *userdata) {
     (void) controller;
     (void) error;
     (void) userdata;
+}
+
+static bool
+exercise_mouse_backlog(void) {
+    static const struct sc_controller_callbacks callbacks = {
+        .on_ended = controller_ended,
+    };
+    struct sc_controller controller;
+    if (!sc_controller_init(&controller, SC_SOCKET_NONE, &callbacks, NULL))
+        return false;
+    // Block the consumer just as a slow transport would. Exercise both
+    // the SDK mouse path and a full queue with no motion to merge.
+    struct sc_mouse_sdk mouse;
+    sc_mouse_sdk_init(&mouse, &controller, true);
+    struct sc_mouse_processor *mp = &mouse.mouse_processor;
+    struct sc_mouse_motion_event move = {.pointer_id = SC_POINTER_ID_MOUSE};
+    struct sc_mouse_click_event click = {
+        .pointer_id = SC_POINTER_ID_MOUSE, .button = SC_MOUSE_BUTTON_LEFT,
+        .action = SC_ACTION_DOWN, .buttons_state = SC_MOUSE_BUTTON_LEFT,
+    };
+    for (int i = 0; i < 80; ++i) {
+        move.position.point.x = i;
+        mp->ops->process_mouse_motion(mp, &move);
+    }
+    mp->ops->process_mouse_click(mp, &click);
+    move.buttons_state = SC_MOUSE_BUTTON_LEFT;
+    for (int i = 0; i < 80; ++i) {
+        move.position.point.x = i;
+        mp->ops->process_mouse_motion(mp, &move);
+    }
+    click.action = SC_ACTION_UP;
+    click.buttons_state = 0;
+    mp->ops->process_mouse_click(mp, &click);
+    size_t pending = sc_vecdeque_size(&controller.queue);
+    int downs = 0, ups = 0, last_drag = -1;
+    bool ordered = true;
+    while (!sc_vecdeque_is_empty(&controller.queue)) {
+        struct sc_control_msg msg = sc_vecdeque_pop(&controller.queue);
+        switch (msg.inject_touch_event.action) {
+            case AMOTION_EVENT_ACTION_DOWN: ++downs; break;
+            case AMOTION_EVENT_ACTION_MOVE:
+                ordered &= downs == 1 && !ups;
+                last_drag = msg.inject_touch_event.position.point.x;
+                break;
+            case AMOTION_EVENT_ACTION_UP: ++ups; break;
+            default: ordered &= !downs && !ups; break;
+        }
+    }
+    for (int i = 0; i < 40; ++i) {
+        click.action = SC_ACTION_DOWN;
+        click.buttons_state = SC_MOUSE_BUTTON_LEFT;
+        mp->ops->process_mouse_click(mp, &click);
+        click.action = SC_ACTION_UP;
+        click.buttons_state = 0;
+        mp->ops->process_mouse_click(mp, &click);
+    }
+    size_t edges = sc_vecdeque_size(&controller.queue);
+    for (size_t i = 0; i < edges; ++i) {
+        struct sc_control_msg msg = sc_vecdeque_pop(&controller.queue);
+        ordered &= msg.inject_touch_event.action ==
+            (i % 2 ? AMOTION_EVENT_ACTION_UP : AMOTION_EVENT_ACTION_DOWN);
+    }
+    printf("Mouse backlog: pending=%zu, down=%d, up=%d, last_drag=%d, click edges=%zu/80\n",
+           pending, downs, ups, last_drag, edges);
+    sc_controller_destroy(&controller);
+    return ordered && pending <= 8 && downs == 1 && ups == 1
+        && last_drag == 79 && edges == 80;
 }
 
 static bool
@@ -288,6 +357,16 @@ exercise_4k_d3d11va_textures(SDL_Renderer *renderer) {
 int
 main(void) {
     SDL_SetMainReady();
+    if (!exercise_mouse_backlog()) return 1;
+    struct karina_audio audio = {70, 200, 120, 0};
+    if (karina_audio_update(&audio, 48000, 480) != 140) return 1;
+    for (int i = 0; i < 10; ++i) karina_audio_update(&audio, 48000, 240);
+    if (audio.target_ms != 200) return 1;
+    for (int i = 0; i < 14; ++i) karina_audio_update(&audio, 48000, 0);
+    if (audio.target_ms != 200 || karina_audio_update(&audio, 48000, 0) != 190) return 1;
+    for (int i = 0; i < 240; ++i) karina_audio_update(&audio, 48000, 0);
+    if (audio.target_ms != 70) return 1;
+    puts("PASS Audio jitter growth, slow recovery and bounds");
     if (!SDL_Init(SDL_INIT_VIDEO)) return 1;
     struct sc_screen screen = {0};
     struct sc_screen_params params = {

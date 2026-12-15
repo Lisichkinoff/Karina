@@ -1,0 +1,69 @@
+diff --git a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java b/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
+--- a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
++++ b/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
+@@ -42,4 +42,5 @@
+     private final List<CodecOption> codecOptions;
+     private final int videoBitRate;
++    private boolean adaptive;
+     private final int maxSize;
+     private final float maxFps;
+@@ -65,4 +66,15 @@
+         this.maxFps = options.getMaxFps();
+         this.codecOptions = options.getVideoCodecOptions();
++        // Karina options are private to the server, never vendor MediaFormat keys.
++        if (codecOptions != null) {
++            java.util.Iterator<CodecOption> it = codecOptions.iterator();
++            while (it.hasNext()) {
++                CodecOption option = it.next();
++                if ("karina-adaptive".equals(option.getKey())) {
++                    adaptive = Integer.valueOf(1).equals(option.getValue());
++                    it.remove();
++                }
++            }
++        }
+         this.encoderName = options.getVideoEncoder();
+         this.downsizeOnError = options.getDownsizeOnError();
+@@ -252,4 +264,6 @@
+     private void encode(MediaCodec codec, Streamer streamer) throws IOException {
+         MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
++        AdaptiveBitrate rate = new AdaptiveBitrate(videoBitRate, SystemClock.elapsedRealtime());
++        int currentRate = videoBitRate;
+ 
+         boolean eos;
+@@ -256,4 +270,6 @@
+         do {
+             int outputBufferId = codec.dequeueOutputBuffer(bufferInfo, -1);
++            int nextRate = 0;
++            long writeStart;
+             try {
+                 eos = (bufferInfo.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
+@@ -269,10 +285,29 @@
+                     ByteBuffer codecBuffer = codec.getOutputBuffer(outputBufferId);
++                    writeStart = SystemClock.elapsedRealtime();
+                     streamer.writePacket(codecBuffer, bufferInfo);
++                    if (!isConfig && !eos) {
++                        long now = SystemClock.elapsedRealtime();
++                        nextRate = rate.sample(now, now - writeStart, bufferInfo.size);
++                    }
+                 }
+             } finally {
+                 if (outputBufferId >= 0) {
+                     codec.releaseOutputBuffer(outputBufferId, false);
+                 }
+             }
++            if (nextRate > 0) {
++                if (adaptive && nextRate != currentRate) {
++                    android.os.Bundle params = new android.os.Bundle();
++                    params.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, nextRate);
++                    try {
++                        codec.setParameters(params);
++                        currentRate = nextRate;
++                    } catch (RuntimeException unsupported) {
++                        adaptive = false;
++                        Ln.w("KARINA_RATE_UNSUPPORTED");
++                    }
++                }
++                Ln.i("KARINA_RATE " + currentRate + " " + rate.measured());
++            }
+         } while (!eos);
+     }

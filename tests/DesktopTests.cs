@@ -32,6 +32,10 @@ class DesktopTests
     [DllImport("user32.dll")]
     static extern IntPtr GetWindow(IntPtr window, uint relationship);
     [DllImport("user32.dll")]
+    static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")]
+    static extern bool ShowWindowAsync(IntPtr window, int command);
+    [DllImport("user32.dll")]
     static extern bool GetWindowRect(IntPtr window, out RegionBounds bounds);
     [DllImport("user32.dll")]
     static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
@@ -111,6 +115,49 @@ class DesktopTests
     {
         var timeout = Stopwatch.StartNew();
         while (!predicate()) { if (timeout.ElapsedMilliseconds > 10000) throw new TimeoutException("Desktop test timed out."); await Task.Delay(50); }
+    }
+
+    static void CheckAutomaticQrConnection(Window owner)
+    {
+        Window dialog = null;
+        bool timedOut = false;
+        string password = null;
+        var engine = new WirelessPairing(async (args, token) =>
+        {
+            await Task.Delay(10, token);
+            string reply;
+            if (args[0] == "mdns")
+            {
+                var image = (System.Windows.Controls.Image)dialog.FindName("QrImage");
+                using (var stream = new MemoryStream())
+                {
+                    var encoder = new PngBitmapEncoder();
+                    encoder.Frames.Add(BitmapFrame.Create((BitmapSource)image.Source));
+                    encoder.Save(stream);
+                    stream.Position = 0;
+                    using (var bitmap = new System.Drawing.Bitmap(stream))
+                    {
+                        var fields = new ZXing.BarcodeReader().Decode(bitmap).Text.Split(';');
+                        reply = fields[1].Substring(2) + " _adb-tls-pairing._tcp 192.168.1.20:37123";
+                        password = fields[2].Substring(2);
+                    }
+                }
+            }
+            else if (args[0] == "pair" && args[2] == password) reply = "Successfully paired [guid=adb-pixel]";
+            else if (args[0] == "devices") reply = "adb-pixel._adb-tls-connect._tcp device model:Pixel_8";
+            else throw new Exception("Unexpected QR command");
+            return new CommandResult { ExitCode = 0, Output = reply, Error = "" };
+        }, token => Task.Delay(10, token));
+        var qr = new QrPairingDialog(owner, engine);
+        dialog = Field<Window>(qr, "window");
+        var guard = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        guard.Tick += (s, e) => { timedOut = true; dialog.Close(); };
+        guard.Start();
+        var result = qr.Show();
+        guard.Stop();
+        Check(!timedOut && result != null && result.Connected && result.Serial == "adb-pixel._adb-tls-connect._tcp"
+            && ((System.Windows.Controls.Image)dialog.FindName("QrImage")).Source == null,
+            "Scanning the displayed QR selects the ready ADB alias and closes the dialog automatically");
     }
 
     static bool HasRoundedWindowRegion(Window window)
@@ -474,6 +521,7 @@ class DesktopTests
                 Check(qrDialog.Show() == null && qrShown, "Owned QR dialog loads the shipped layout and renders a scannable image");
                 await Until(() => Field<CancellationTokenSource>(qrDialog, "cancellation") == null);
                 Check(((System.Windows.Controls.Image)qrWindow.FindName("QrImage")).Source == null, "Closing QR dialog cancels discovery and clears the displayed credentials");
+                CheckAutomaticQrConnection(window);
                 await Until(() => ((System.Windows.Controls.ComboBox)window.FindName("Devices")).SelectedItem is Device);
                 Check(((Device)((System.Windows.Controls.ComboBox)window.FindName("Devices")).SelectedItem).Serial == "TEST-PHONE", "Fixture discovery uses the test runtime without touching a phone");
                 ((CheckBox)window.FindName("AlwaysOnTop")).IsChecked = true;
@@ -547,6 +595,16 @@ class DesktopTests
                 using (var signal = EventWaitHandle.OpenExisting(Field<string>(controller, "restoreSignalName"))) signal.Set();
                 await Until(() => window.IsVisible);
                 Check(!mirror.HasExited, "Reopen signal restores hidden settings without interrupting the stream");
+                window.Activate();
+                await Task.Delay(180);
+                Check(toolbarWindow.IsVisible && IsWindowVisible(toolbarHandle) && !toolbarWindow.IsActive,
+                    "The toolbar stays visible without taking focus when settings reopen");
+                IntPtr mirrorHandle = mirror.MainWindowHandle;
+                ShowWindowAsync(mirrorHandle, 6); // SW_MINIMIZE
+                await Until(() => !toolbarWindow.IsVisible && !IsWindowVisible(toolbarHandle));
+                ShowWindowAsync(mirrorHandle, 9); // SW_RESTORE
+                await Until(() => toolbarWindow.IsVisible && IsWindowVisible(toolbarHandle));
+                Check(!mirror.HasExited, "The toolbar hides and returns with the minimized mirror");
                 ((Button)window.FindName("LogNav")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var androidStream = journal.Current;
                 androidStream.Report(43, 0);
@@ -564,7 +622,12 @@ class DesktopTests
                 var metric = (ComboBox)window.FindName("StatsMetric");
                 metric.SelectedIndex = 1;
                 Check(((TextBlock)window.FindName("StatsValue")).Text.Contains("за интервал") &&
-                    ((ComboBoxItem)metric.Items[2]).Visibility == Visibility.Collapsed, "Android charts show measured skips and hide unavailable bitrate");
+                    ((ComboBoxItem)metric.Items[2]).Visibility == Visibility.Visible, "Android charts offer measured skips and video bitrate");
+                metric.SelectedIndex = 2;
+                Check(journal.Current.Bitrate == 4.5 && journal.Current.TargetMbps == 6 && journal.Current.AudioBufferMs == 70 &&
+                    ((TextBlock)window.FindName("StatsDetails")).Text.Contains("70 мс") && !journal.FilteredText().Contains("KARINA_RATE") &&
+                    mirror.StartInfo.Arguments.Contains("karina-adaptive:int=1") && mirror.StartInfo.EnvironmentVariables["KARINA_ADAPTIVE_AUDIO"] == "usb",
+                    "The journal separates actual bitrate from target and shows the adaptive audio buffer without flooding the log");
                 metric.SelectedIndex = 0;
                 Snapshot(window, "main-log-statistics.png");
                 ((Button)window.FindName("OverviewNav")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -598,6 +661,50 @@ class DesktopTests
                     .RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 await Until(() => CurrentProcess(controller) == null);
                 Check(CurrentToolbar(controller) == null, "The toolbar stops the mirror and closes with it");
+                string disconnect = Path.Combine(storage, "disconnect-mirror");
+                var reconnectButton = (Button)window.FindName("ResumeButton");
+                try
+                {
+                    await (Task)Invoke(controller, "Start");
+                    int oldPid = CurrentProcess(controller).Id;
+                    File.WriteAllText(unauthorized, "test only");
+                    File.WriteAllText(Path.Combine(storage, "wifi-enabled"), "test only");
+                    File.WriteAllText(disconnect, "test only");
+                    await Until(() => CurrentProcess(controller) == null && reconnectButton.Content.ToString() == "Отменить");
+                    File.Delete(disconnect);
+                    await Task.Delay(1500);
+                    Check(Mirrors(controller).Count == 0, "Auto-reconnect refuses another transport while the USB phone is unauthorized");
+                    File.Delete(unauthorized);
+                    File.Delete(Path.Combine(storage, "wifi-enabled"));
+                    await Until(() => Mirrors(controller).Values.Any(m => m.Started));
+                    var recovered = Mirrors(controller).Values.Single();
+                    Check(recovered.Device.Serial == "TEST-PHONE" && recovered.Process.Id != oldPid && recovered.AudioEnabled &&
+                        recovered.Recording.Status == MirrorRecording.State.Idle, "Auto-reconnect restores the same phone and leaves recording off");
+                    File.WriteAllText(disconnect, "test only");
+                    await Until(() => Mirrors(controller).Count == 0 && reconnectButton.Content.ToString() == "Отменить");
+                    File.Delete(disconnect);
+                    reconnectButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await Task.Delay(1250);
+                    Check(Mirrors(controller).Count == 0 && reconnectButton.Content.ToString() == "Возобновить",
+                        "Cancel stops automatic retries and keeps manual resume available");
+                    await Until(() => ((Button)window.FindName("StartButton")).IsEnabled);
+                    await (Task)Invoke(controller, "Start");
+                    var privacySession = CurrentMirror(controller);
+                    await Until(() => privacySession.Recording.CanTogglePrivacy);
+                    privacySession.Recording.TogglePrivacy(privacySession.Process.MainWindowHandle);
+                    await Until(() => privacySession.Recording.PrivacyActive);
+                    File.WriteAllText(disconnect, "test only");
+                    await Until(() => Mirrors(controller).Count == 0);
+                    File.Delete(disconnect);
+                    Check(privacySession.Reconnect == null && reconnectButton.Content.ToString() == "Возобновить",
+                        "A privacy pause prevents screen sharing from restarting automatically");
+                }
+                finally
+                {
+                    File.Delete(disconnect);
+                    File.Delete(unauthorized);
+                    File.Delete(Path.Combine(storage, "wifi-enabled"));
+                }
                 ((CheckBox)window.FindName("AutoTray")).IsChecked = true;
                 await (Task)Invoke(controller, "Start");
                 mirror = CurrentProcess(controller);
@@ -850,23 +957,42 @@ class DesktopTests
                         ((TextBlock)window.FindName("StreamProfileLabel")).Text.Contains("USB"),
                         "A legacy phone profile initializes the USB profile");
                     await (Task)Invoke(controller, "FindVideoEncoders");
-                    Check(encoder.Items.Count == 3, "The selected phone lists automatic H.264 and only its hardware encoders");
+                    Check(encoder.Items.Count == 5, "The selected phone lists automatic H.264 and only its hardware encoders");
                     quality.SelectedIndex = 2;
                     fps.SelectedIndex = 1;
                     screenOff.IsChecked = true;
                     encoder.SelectedIndex = 2;
                     ((CheckBox)window.FindName("AutoTray")).IsChecked = false;
+                    ((CheckBox)window.FindName("AdaptiveAudio")).IsChecked = false;
+                    ((CheckBox)window.FindName("AdaptiveBitrate")).IsChecked = false;
+                    ((CheckBox)window.FindName("AutoReconnect")).IsChecked = false;
 
                     File.WriteAllText(reject, "test only");
                     await (Task)Invoke(controller, "Start");
                     var session = CurrentMirror(controller);
                     Check(session != null && session.Started && session.Process.StartInfo.Arguments.Contains("--video-codec=h264")
+                        && !session.Process.StartInfo.Arguments.Contains("karina-adaptive")
+                        && session.Process.StartInfo.EnvironmentVariables["KARINA_ADAPTIVE_AUDIO"] == null
                         && !session.Process.StartInfo.Arguments.Contains("--video-encoder=")
                         && session.Process.StartInfo.Arguments.Contains("--max-size=1920")
                         && ((ComboBoxItem)encoder.SelectedItem).Tag is VideoEncoder,
                         "A failed hardware encoder falls back to automatic H.264 without changing the saved selection or resolution");
                     ((Button)window.FindName("StopButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     await Until(() => CurrentMirror(controller) == null);
+                    foreach (var codec in new[] { "av1", "vp9" })
+                    {
+                        encoder.SelectedItem = encoder.Items.Cast<ComboBoxItem>().Single(item =>
+                            item.Tag is VideoEncoder && ((VideoEncoder)item.Tag).Codec == codec);
+                        await (Task)Invoke(controller, "Start");
+                        session = CurrentMirror(controller);
+                        Check(session != null && session.Started && session.Process.StartInfo.Arguments.Contains("--video-codec=" + codec)
+                            && session.Process.StartInfo.Arguments.Contains("--video-encoder=c2.vendor." + codec + ".encoder")
+                            && session.Stats.Details.StartsWith(codec.ToUpperInvariant()),
+                            "Selected encoder reaches the mirror process and the journal for " + codec);
+                        ((Button)window.FindName("StopButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        await Until(() => CurrentMirror(controller) == null);
+                    }
+                    encoder.SelectedIndex = 2;
                 }
                 else
                     Check(quality.SelectedIndex == 2 && fps.SelectedIndex == 1 && screenOff.IsChecked == true
@@ -877,12 +1003,44 @@ class DesktopTests
                 await (Task)Field<Task<string>>(controller, "streamProfileLookup");
                 Check(quality.SelectedIndex == 1 && fps.SelectedIndex == 2 && encoder.SelectedIndex == 0 && screenOff.IsChecked == false,
                     "A second phone inherits the default video settings");
+                await (Task)Invoke(controller, "FindVideoEncoders");
+                Check(encoder.Items.Count == 2 && ((ComboBoxItem)encoder.Items[1]).Content.ToString().Contains("OMX.legacy.encoder")
+                    && ((TextBlock)window.FindName("VideoEncoderHint")).Text.Contains("не указал тип"),
+                    "A legacy phone gets its own encoder list with no hardware claim or choices from the other phone");
                 setMode.Invoke(controller, new object[] { true });
                 selectDevices.Invoke(controller, new object[] { devices, "192.168.1.20:5555" });
                 await (Task)Field<Task<string>>(controller, "streamProfileLookup");
-                Check(((TextBlock)window.FindName("StreamProfileLabel")).Text.Contains("Wi-Fi") && encoder.SelectedIndex == 0 &&
+                Check(((TextBlock)window.FindName("StreamProfileLabel")).Text.Contains("Wi-Fi") &&
+                    (launch == 0 ? encoder.SelectedIndex == 0 : ((VideoEncoder)((ComboBoxItem)encoder.SelectedItem).Tag).Codec == "av1") &&
                     quality.SelectedIndex == (launch == 0 ? 3 : 0) && fps.SelectedIndex == (launch == 0 ? 3 : 2) && screenOff.IsChecked == false,
                     "Wi-Fi inherits the original legacy profile and restores independent changes after restart");
+                if (launch == 0)
+                {
+                    await (Task)Invoke(controller, "FindVideoEncoders");
+                    encoder.SelectedIndex = 3;
+                    string drop = Path.Combine(runtime, "Storage", "disconnect-mirror");
+                    string newPort = Path.Combine(runtime, "Storage", "wifi-return");
+                    try
+                    {
+                        await (Task)Invoke(controller, "Start");
+                        var before = CurrentMirror(controller);
+                        Check(before.AudioEnabled && before.Process.StartInfo.EnvironmentVariables["KARINA_ADAPTIVE_AUDIO"] == "wifi" &&
+                            before.Process.StartInfo.Arguments.Contains("karina-adaptive:int=1"), "Wi-Fi keeps its own audio and bitrate controls");
+                        File.WriteAllText(newPort, "test only");
+                        File.WriteAllText(drop, "test only");
+                        await Until(() => CurrentMirror(controller) == null);
+                        File.Delete(drop);
+                        await Until(() => CurrentMirror(controller) != null && CurrentMirror(controller).Started && !Field<bool>(controller, "starting"));
+                        Check(CurrentMirror(controller).Device.Serial == "192.168.1.20:40001" &&
+                            CurrentMirror(controller).Process.StartInfo.Arguments.Contains("--video-codec=av1") &&
+                            ((Device)((ComboBox)window.FindName("Devices")).SelectedItem).Serial == "192.168.1.20:40001",
+                            "Reconnect rejects a different phone on the previous address and follows the original Wi-Fi phone to its new port");
+                        ((Button)window.FindName("StopButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        await Until(() => CurrentMirror(controller) == null);
+                        await (Task)Field<Task<string>>(controller, "streamProfileLookup");
+                    }
+                    finally { File.Delete(drop); File.Delete(newPort); }
+                }
                 quality.SelectedIndex = 0;
                 fps.SelectedIndex = 2;
                 setMode.Invoke(controller, new object[] { false });
@@ -890,6 +1048,10 @@ class DesktopTests
                 await (Task)Field<Task<string>>(controller, "streamProfileLookup");
                 Check(quality.SelectedIndex == 2 && fps.SelectedIndex == 1 && screenOff.IsChecked == true,
                     "Editing Wi-Fi does not change the USB profile for the same phone");
+                Check(((CheckBox)window.FindName("AdaptiveAudio")).IsChecked == false &&
+                    ((CheckBox)window.FindName("AdaptiveBitrate")).IsChecked == false &&
+                    ((CheckBox)window.FindName("AutoReconnect")).IsChecked == false,
+                    "All three USB streaming options survive profile switches and restart");
                 window.Close();
                 window = null;
             }

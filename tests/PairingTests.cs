@@ -104,6 +104,55 @@ class PairingTests
             return Done(args[0] == "connect" ? "already connected to " + args[1] : "device");
         }, token => Task.FromResult(0));
         Check((await staleTimeout.ConnectHost("192.168.1.20:37123", CancellationToken.None)).Connected, "A timed-out stale port does not prevent the current Wi-Fi port from connecting");
+        string scan = session.ServiceName + " _adb-tls-pairing._tcp 192.168.1.20:37123\n";
+        const string alias = "adb-pixel8-abc._adb-tls-connect._tcp.";
+        int discoveries = 0;
+        var automatic = new WirelessPairing((args, token) =>
+        {
+            if (args[0] == "mdns")
+            {
+                if (++discoveries == 1) throw new TimeoutException();
+                if (discoveries == 2) return Done("busy", 1);
+                return Done(scan + "other _adb-tls-connect._tcp 192.168.1.20:40111\n");
+            }
+            if (args[0] == "pair") return Done("Successfully paired to " + args[1] + " [guid=adb-pixel8-abc]");
+            if (args[0] == "devices") return Done("USB device\n192.168.1.20:40111 device\n" + alias + " device model:Pixel_8\n");
+            throw new Exception("Unexpected connection attempt for an existing transport");
+        }, token => Task.FromResult(0));
+        var existing = await automatic.Pair(session, status => { }, CancellationToken.None);
+        Check(discoveries == 3 && existing.Connected && existing.Serial == alias && existing.Address == null,
+            "QR tolerates temporary discovery failures and selects the paired ADB alias even without a port");
+        int pairAttempts = 0;
+        var changed = new WirelessPairing((args, token) =>
+        {
+            if (args[0] == "mdns") return Done(scan + scan.Replace("37123", "37124") + "now _adb-tls-connect._tcp 192.168.1.20:40001");
+            if (args[0] == "pair") { pairAttempts++; return args[1].EndsWith(":37124") ? Done("Successfully paired") : Done("failed", 1); }
+            if (args[0] == "devices") return Done("192.168.1.20:40000 device\n192.168.1.20:40001 device\n");
+            throw new Exception("Unexpected connection to a different transport");
+        }, token => Task.FromResult(0));
+        var changedResult = await changed.Pair(session, status => { }, CancellationToken.None);
+        Check(changedResult.Connected && changedResult.Serial == "192.168.1.20:40001" && pairAttempts == 2,
+            "QR refreshes a stale pairing port and reuses only the advertised ready endpoint");
+        bool stoppedProbe = false;
+        var racing = new WirelessPairing(async (args, token) =>
+        {
+            if (args[0] == "mdns") return Reply("old _adb-tls-connect._tcp 192.168.1.20:40000\nnew _adb-tls-connect._tcp 192.168.1.20:40001");
+            if (args[0] == "devices") return Reply("192.168.1.20:40001 offline");
+            if (args[0] == "connect" && args[1].EndsWith(":40000"))
+            {
+                try { await Task.Delay(Timeout.Infinite, token); }
+                finally { stoppedProbe = token.IsCancellationRequested; }
+            }
+            return Reply(args[0] == "connect" ? "connected to " + args[1] : "device");
+        }, token => Task.FromResult(0));
+        var clock = Stopwatch.StartNew();
+        var winner = await racing.ConnectHost("192.168.1.20:37123", CancellationToken.None, 1);
+        Check(winner.Connected && winner.Address == "192.168.1.20:40001" && stoppedProbe && clock.ElapsedMilliseconds < 1500,
+            "A working port wins promptly and cancels the stalled probe");
+        int states = 0;
+        var settling = new WirelessPairing((args, token) => Done(args[0] == "connect" ? "connected to " + args[1] : ++states == 1 ? "offline" : "device"), token => Task.FromResult(0));
+        Check(await settling.Connect("192.168.1.20:40001", CancellationToken.None) && states == 2,
+            "A briefly offline transport gets a second state check without another connect command");
         var offline = new WirelessPairing((args, token) => Done(args[0] == "connect" ? "connected to " + args[1] : "offline"), token => Task.FromResult(0));
         Check(!await offline.Connect("192.168.1.20:5555", CancellationToken.None), "A connect success message with an offline transport is not accepted");
         Check(WirelessPairing.WifiAddress("1: lo inet 127.0.0.1/8\n2: rmnet0 inet 10.1.1.8/24\n3: tun0 inet 10.9.1.1/24\n4: wlan0 inet 192.168.1.20/24 brd 192.168.1.255") == "192.168.1.20:5555", "USB to Wi-Fi chooses the Wi-Fi interface instead of VPN, mobile or loopback");
@@ -116,6 +165,23 @@ class PairingTests
         using (var source = new CancellationTokenSource(60))
         { try { await waiting.Pair(session, status => { }, source.Token); } catch (OperationCanceledException) { canceled = true; } }
         Check(canceled && pairCalls == 0, "Cancel stops discovery before any pairing attempt");
+        int probes = 0, stopped = 0;
+        using (var source = new CancellationTokenSource())
+        {
+            var cancelProbes = new WirelessPairing(async (args, token) =>
+            {
+                if (args[0] == "mdns") return Reply("one _adb-tls-connect._tcp 192.168.1.20:40000\ntwo _adb-tls-connect._tcp 192.168.1.20:40001");
+                if (args[0] == "devices") return Reply("");
+                if (++probes == 2) source.Cancel();
+                try { await Task.Delay(Timeout.Infinite, token); }
+                finally { Interlocked.Increment(ref stopped); }
+                return Reply("");
+            }, token => Task.Delay(10, token));
+            canceled = false;
+            try { await cancelProbes.ConnectHost("192.168.1.20:37123", source.Token); }
+            catch (OperationCanceledException) { canceled = true; }
+            Check(canceled && probes == 2 && stopped == 2, "Cancel stops both parallel port checks without reporting pairing success");
+        }
         var pairedOnly = new WirelessPairing((args, token) => args[0] == "pair" ? Done("Successfully paired") : Done(session.ServiceName + " _adb-tls-pairing._tcp 192.168.1.20:37123"), token => Task.FromResult(0));
         Check(!(await pairedOnly.Pair(session, status => { }, CancellationToken.None)).Connected, "A missing connection service is reported as paired but not connected");
         bool failure = false;

@@ -1,0 +1,46 @@
+diff --git a/app/src/audio_regulator.h b/app/src/audio_regulator.h
+--- a/app/src/audio_regulator.h
++++ b/app/src/audio_regulator.h
+@@ -12,4 +12,5 @@
+ #include "util/audiobuf.h"
+ #include "util/average.h"
++#include "karina-audio.h"
+ #include "util/thread.h"
+ 
+@@ -21,4 +22,5 @@
+     // Target buffering between the producer and the consumer (in samples)
+     uint32_t target_buffering;
++    struct karina_audio karina;
+ 
+     // Audio buffer to communicate between the receiver and the player
+diff --git a/app/src/audio_regulator.c b/app/src/audio_regulator.c
+--- a/app/src/audio_regulator.c
++++ b/app/src/audio_regulator.c
+@@ -322,4 +322,14 @@
+     if (ar->samples_since_resync >= ar->sample_rate) {
+         // Recompute compensation every second
++        if (ar->karina.target_ms) {
++            unsigned before = ar->karina.target_ms;
++            unsigned ms = karina_audio_update(&ar->karina, ar->sample_rate, ar->underflow_report);
++            if (ms != before) {
++                sc_mutex_lock(&ar->mutex);
++                ar->target_buffering = ar->sample_rate * ms / 1000;
++                sc_mutex_unlock(&ar->mutex);
++                LOGI("KARINA_AUDIO %u", ms);
++            }
++        }
+         ar->samples_since_resync = 0;
+ 
+@@ -396,3 +406,12 @@
+     ar->target_buffering = target_buffering;
+     ar->sample_size = sample_size;
++    const char *profile = getenv("KARINA_ADAPTIVE_AUDIO");
++    ar->karina = (struct karina_audio) {0};
++    if (profile && (!strcmp(profile, "wifi") || !strcmp(profile, "usb"))) {
++        bool wifi = !strcmp(profile, "wifi");
++        ar->karina.min_ms = wifi ? 70 : 40;
++        ar->karina.max_ms = wifi ? 200 : 100;
++        ar->karina.target_ms = target_buffering * 1000 / ctx->sample_rate;
++        LOGI("KARINA_AUDIO %u", ar->karina.target_ms);
++    }
+     ar->sample_rate = ctx->sample_rate;

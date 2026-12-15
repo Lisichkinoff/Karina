@@ -135,10 +135,11 @@ namespace Morror
                 deadline = DateTime.UtcNow.AddMinutes(3); source.CancelAfter(TimeSpan.FromMinutes(3));
                 UpdateCountdown(); timer.Start();
                 var paired = await pairing.Pair(session, status => { if (!closed) Get<TextBlock>("QrStatus").Text = status; }, source.Token);
-                if (closed) return;
+                if (closed || source.IsCancellationRequested) return;
                 result = paired;
-                Get<TextBlock>("QrStatus").Text = paired.Connected ? Localization.Text("Телефон подключён. Нажмите «Готово».") : Localization.Text("Сопряжение выполнено. Введите IP:порт с главной страницы беспроводной отладки в разделе ниже.");
-                if (!paired.Connected) ShowManual();
+                if (paired.Connected) { window.Close(); return; }
+                Get<TextBlock>("QrStatus").Text = Localization.Text("Сопряжение выполнено. Введите IP:порт с главной страницы беспроводной отладки в разделе ниже.");
+                ShowManual();
                 Get<TextBlock>("QrFinished").Text = "✓";
                 Get<TextBlock>("QrCountdown").Text = Localization.Text("Сопряжение сохранено на телефоне.");
                 Get<Button>("QrClose").Content = Localization.Text("Готово");
