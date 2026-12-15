@@ -12,6 +12,8 @@ An Android phone or tablet can act as an extended Windows display. Windows appli
 
 If the stream drops, reconnect the device using the same connection and select **«Возобновить»** (Resume) to restart with the previous settings.
 
+Once Windows sends the first video packet, Karina tracks progress using the Android display submission counter. Five seconds without progress produces a warning. After ten seconds Karina closes the stalled session, detaches the display and offers **Retry · HD 30 FPS** on the same connection. Selecting that option uses a 1280-pixel long-edge budget and keeps the touch and audio preferences. The regular start button still uses the selected settings.
+
 Open **«Скачать Karina на Android по QR-коду»** in the **«Второй экран»** section of the main window. Select an authorized Android device connected by USB or wireless debugging. Karina transfers the bundled APK through that connection. Scan the download QR with the camera on the selected phone or click **«Установить на подключённый Android»** to install it from Windows.
 
 To download before pairing, select your PC's address on the same local network as your phone. If Windows Firewall blocks the connection, **«Разрешить скачивание в Windows»** requests a temporary rule scoped to the current app, address, port and local subnet. Scan the download code with the Android camera, open the APK and confirm installation. The code expires after five minutes or when you close the section.
@@ -70,6 +72,8 @@ Before changing, registering or detaching a virtual display, Karina captures act
 
 Android decodes through MediaCodec into a SurfaceView. Its screen stays awake during transmission; the keep-awake flag is cleared when the session ends. The desktop does not launch a browser or a screen-sharing picker.
 
+If Android runs out of decoder input buffers, it waits for the next independent H.264 picture. The log counts frames dropped by the PC queue, skipped decoder input and decoded frames discarded before display. The optional feedback packet (type 19) echoes the original host timestamp about once a second upon submission for display. It is enabled by the host's `frameFeedback` flag. The measured interval includes queuing and the return path, and does not measure when the pixels become visible.
+
 Audio is the current default Windows output mix, captured through WASAPI loopback and sent as stereo PCM float to Android AudioTrack. It can include other applications. Karina does not change the default audio endpoint or Windows volume.
 
 Stop closes the encoder, stream, touch filter and the session's ADB reverse port. Losing an authenticated receiver triggers cleanup immediately. A half-open connection times out after three seconds without a control heartbeat. A receiver that never connects has a twenty-second setup timeout.
@@ -81,6 +85,8 @@ The APK uses a local build signing key under the ignored `tools/native-monitor` 
 If setup stops while configuring Windows, the Android receiver remains installed for the next attempt. Installation failures show the original Android response and a specific hint for a signing conflict, a newer installed version, insufficient storage or restricted installation. On Xiaomi, unlock the device, approve the installation prompt and check **Developer options → Install via USB**, if that setting is available. Karina does not automatically remove an existing receiver or bypass Android restrictions.
 
 ## Validation status
+
+Run `./scripts/test-second-screen.ps1 -StreamOnly` to test synthetic video, frame timeouts and recovery without injecting desktop touch events or changing display modes.
 
 - Native protocol tests cover authentication, packet bounds, ordered touch contacts and H.264 NAL/AUD boundaries across arbitrary input fragments.
 - Synthetic video passes through the real encoder, TCP server and an independent H.264 decoder. Tests verify session cleanup and listening-port closure.

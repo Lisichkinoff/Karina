@@ -219,7 +219,22 @@ class DesktopTests
                 Check(((StackPanel)window.FindName("SettingsPage")).IsVisible && !((StackPanel)window.FindName("DashboardPage")).IsVisible && ((ComboBox)window.FindName("Quality")).IsVisible, "Settings navigation exposes the existing quality controls and hides the dashboard");
                 Snapshot(window, "main-settings.png");
                 ((System.Windows.Controls.Button)window.FindName("LogNav")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-                Check(((System.Windows.Controls.TextBox)window.FindName("Log")).IsVisible && ((TextBlock)window.FindName("PageTitle")).Text == "Журнал подключения", "Log navigation displays the actual connection log");
+                Check(((System.Windows.Controls.ListBox)window.FindName("Log")).IsVisible && ((TextBlock)window.FindName("PageTitle")).Text == "Журнал подключения", "Log navigation displays the actual connection log");
+                var journal = Field<StreamDiagnostics>(controller, "diagnostics");
+                journal.Append("WARN: sample jitter");
+                journal.Append("ERROR: test failure");
+                var eventFilter = (ComboBox)window.FindName("LogFilter");
+                eventFilter.SelectedIndex = 2;
+                Check(journal.FilteredText().Contains("test failure") && !journal.FilteredText().Contains("sample jitter"),
+                    "Log export follows the event severity filter");
+                eventFilter.SelectedIndex = 0;
+                window.UpdateLayout();
+                Check(((TextBlock)window.FindName("StatsEmpty")).IsVisible,"Log shows an idle state before connecting");
+                var chart = new StreamStats("test", "", 60, true);
+                for (int i=0; i<140; i++) chart.Report(60, 1);
+                Check(chart.History.Count == 120 && chart.Drops == 140, "Chart history stays bounded without losing totals");
+                chart.Trim(chart.Age.Elapsed.TotalSeconds + 61);
+                Check(chart.History.Count == 0 && !chart.Fps.HasValue, "Chart expires old data instead of reporting stale FPS");
                 ((System.Windows.Controls.Button)window.FindName("OverviewNav")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 Check(((StackPanel)window.FindName("DashboardPage")).IsVisible && !((StackPanel)window.FindName("SettingsPage")).IsVisible, "Home navigation restores the connection dashboard");
                 var presets = (ComboBox)window.FindName("StreamPreset"); presets.SelectedIndex = 1;
@@ -465,6 +480,8 @@ class DesktopTests
                 await (Task)Invoke(controller, "Start");
                 var mirror = CurrentProcess(controller);
                 await Until(() => ((TextBlock)window.FindName("ProfileActualFps")).Text == "43 FPS");
+                Check(journal.Current.Fps == 43 && journal.Current.Drops == 2 && !journal.FilteredText().Contains("43 fps"),
+                    "scrcpy measurements and skipped frames go to the chart without flooding events");
                 Check(((TextBlock)window.FindName("SessionHint")).Text.Contains("Фактически 43 FPS"), "Android session shows the engine's measured FPS beside the limit");
                 Check(mirror != null && !mirror.HasExited && !window.IsVisible, "Settings hide only after the mirror window opens; the stream stays alive");
                 Check((GetWindowLong(mirror.MainWindowHandle, -20) & 8) != 0, "Mirror window is actually pinned at startup");
@@ -488,7 +505,7 @@ class DesktopTests
                 Check(((Panel)toolbarWindow.FindName("MirrorCommands")).Visibility == Visibility.Visible,
                     "Expanding the toolbar restores its full controls");
                 ((Button)toolbarWindow.FindName("MirrorScreenOff")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                await Until(() => ((TextBox)window.FindName("Log")).Text.Contains("Test phone display turned off"));
+                await Until(() => journal.FilteredText().Contains("Test phone display turned off"));
                 Check(((Panel)toolbarWindow.FindName("MirrorCommands")).Visibility == Visibility.Visible && !mirror.HasExited,
                     "The expanded toolbar can turn off the phone screen again without stopping the stream");
                 int toolbarStyle = GetWindowLong(toolbarHandle, -20);
@@ -530,6 +547,27 @@ class DesktopTests
                 using (var signal = EventWaitHandle.OpenExisting(Field<string>(controller, "restoreSignalName"))) signal.Set();
                 await Until(() => window.IsVisible);
                 Check(!mirror.HasExited, "Reopen signal restores hidden settings without interrupting the stream");
+                ((Button)window.FindName("LogNav")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var androidStream = journal.Current;
+                androidStream.Report(43, 0);
+                journal.IPhoneSample("iPhone · USB", "1280 × 720", 30);
+                var sources = (ComboBox)window.FindName("StatsSource");
+                sources.SelectedIndex = 1;
+                Check(journal.Current.Fps == 30 && journal.Current.Drops == 0 &&
+                    ((TextBlock)window.FindName("StatsDetails")).Text.Contains("1280 × 720"),
+                    "Selecting a second stream shows independent iPhone statistics");
+                sources.SelectedIndex = 0;
+                journal.IPhoneSample(null,null,null);
+                window.UpdateLayout();
+                Check(journal.Current == androidStream && ((TextBlock)window.FindName("StatsValue")).Text.Contains("43 FPS") &&
+                    ((Canvas)window.FindName("StatsPlot")).Children.Count > 3, "Switching back restores the Android chart");
+                var metric = (ComboBox)window.FindName("StatsMetric");
+                metric.SelectedIndex = 1;
+                Check(((TextBlock)window.FindName("StatsValue")).Text.Contains("за интервал") &&
+                    ((ComboBoxItem)metric.Items[2]).Visibility == Visibility.Collapsed, "Android charts show measured skips and hide unavailable bitrate");
+                metric.SelectedIndex = 0;
+                Snapshot(window, "main-log-statistics.png");
+                ((Button)window.FindName("OverviewNav")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 window.Close();
                 Check(!window.IsVisible && !mirror.HasExited, "Closing settings during a stream hides them instead of stopping playback");
                 int windowsBeforeRecordings = application.Windows.Count;
@@ -549,6 +587,8 @@ class DesktopTests
                 await Until(() => CurrentProcess(controller) == null && window.IsVisible);
                 Check(((Grid)window.FindName("ProfileActualRow")).Visibility == Visibility.Collapsed, "Stopping a session clears its measured FPS");
                 Check(true, "Tray Stop ends only the owned fixture and restores settings");
+                Check(journal.Current == null && journal.FilteredText().Contains("Средний FPS 43") &&
+                    journal.FilteredText().Contains("Пропуски 2"), "Session summary survives stopping a stream");
                 ((CheckBox)window.FindName("AutoTray")).IsChecked = false;
                 await (Task)Invoke(controller, "Start");
                 mirror = CurrentProcess(controller);
@@ -610,6 +650,8 @@ class DesktopTests
                     Check(active.Count == 2 && active["TEST-PHONE"].Process.Id != active["SECOND-PHONE"].Process.Id &&
                         ((ComboBox)window.FindName("ActiveMirrors")).Items.Count == 2,
                         "A second Android device opens a separate live process and appears in active streams");
+                    Check(sources.Items.Count == 2 && sources.Items.Contains(active["SECOND-PHONE"].Stats),
+                        "Journal keeps a separate series for each live phone");
                     var other = Field<Window>(active["SECOND-PHONE"].Toolbar, "window");
                     ((System.Windows.Controls.Button)other.FindName("MirrorStop")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                     await Until(() => active.Count == 1);
@@ -782,6 +824,7 @@ class DesktopTests
     {
         string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "profiles-" + Guid.NewGuid().ToString("N") + ".json");
         string reject = Path.Combine(runtime, "Storage", "reject-hevc");
+        File.WriteAllText(path, "{\"DeviceProfiles\":{\"TEST-PHONE\":{\"Quality\":3,\"FrameRate\":3}}}");
         var devices = Protocol.ParseDevices("TEST-PHONE device model:Fixture\nSECOND-PHONE device model:Second\n192.168.1.20:5555 device model:Fixture");
         Window window = null;
         Morror.App controller = null;
@@ -803,6 +846,9 @@ class DesktopTests
                 await (Task)Field<Task<string>>(controller, "streamProfileLookup");
                 if (launch == 0)
                 {
+                    Check(quality.SelectedIndex == 3 && fps.SelectedIndex == 3 &&
+                        ((TextBlock)window.FindName("StreamProfileLabel")).Text.Contains("USB"),
+                        "A legacy phone profile initializes the USB profile");
                     await (Task)Invoke(controller, "FindVideoEncoders");
                     Check(encoder.Items.Count == 3, "The selected phone lists automatic H.264 and only its hardware encoders");
                     quality.SelectedIndex = 2;
@@ -834,8 +880,16 @@ class DesktopTests
                 setMode.Invoke(controller, new object[] { true });
                 selectDevices.Invoke(controller, new object[] { devices, "192.168.1.20:5555" });
                 await (Task)Field<Task<string>>(controller, "streamProfileLookup");
-                Check(quality.SelectedIndex == 2 && fps.SelectedIndex == 1 && ((ComboBoxItem)encoder.SelectedItem).Tag is VideoEncoder,
-                    "USB and Wi-Fi select the same physical phone profile");
+                Check(((TextBlock)window.FindName("StreamProfileLabel")).Text.Contains("Wi-Fi") && encoder.SelectedIndex == 0 &&
+                    quality.SelectedIndex == (launch == 0 ? 3 : 0) && fps.SelectedIndex == (launch == 0 ? 3 : 2) && screenOff.IsChecked == false,
+                    "Wi-Fi inherits the original legacy profile and restores independent changes after restart");
+                quality.SelectedIndex = 0;
+                fps.SelectedIndex = 2;
+                setMode.Invoke(controller, new object[] { false });
+                selectDevices.Invoke(controller, new object[] { devices, "TEST-PHONE" });
+                await (Task)Field<Task<string>>(controller, "streamProfileLookup");
+                Check(quality.SelectedIndex == 2 && fps.SelectedIndex == 1 && screenOff.IsChecked == true,
+                    "Editing Wi-Fi does not change the USB profile for the same phone");
                 window.Close();
                 window = null;
             }

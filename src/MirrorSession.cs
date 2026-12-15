@@ -15,6 +15,7 @@ namespace Morror
         internal MirrorToolbar Toolbar;
         internal MirrorRecording Recording;
         internal int? ActualFps;
+        internal StreamStats Stats;
         internal bool Started, StopRequested, Pinned, EncoderStartupFailed;
 
         public string Name { get { return Device.Label + " · " + Device.Serial; } }

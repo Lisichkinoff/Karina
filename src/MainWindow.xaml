@@ -512,11 +512,58 @@
               </StackPanel>
             </Border>
           </StackPanel>
-          <StackPanel x:Name="LogPage" Visibility="Collapsed"><Border Style="{StaticResource Card}"><StackPanel>
-            <TextBlock Text="События подключения" FontSize="21" FontWeight="SemiBold"/>
-            <TextBlock Text="Здесь появятся сведения о подключении и работе трансляции." Foreground="{StaticResource Muted}" Margin="0,7,0,20"/>
-            <TextBox x:Name="Log" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Height="360" FontFamily="Consolas" FontSize="12" AutomationProperties.Name="События подключения"/>
-          </StackPanel></Border></StackPanel>
+          <StackPanel x:Name="LogPage" Visibility="Collapsed">
+            <Border Style="{StaticResource Card}" Padding="20,10,20,16">
+              <Expander x:Name="StatsPanel" Header="Статистика трансляции" IsExpanded="True" FontSize="18" FontWeight="SemiBold">
+                <StackPanel TextElement.FontSize="14" TextElement.FontWeight="Normal">
+                  <TextBlock x:Name="StatsEmpty" Text="Начните трансляцию, чтобы увидеть статистику." Foreground="{StaticResource Muted}" Margin="0,4,0,0"/>
+                  <StackPanel x:Name="StatsContent" Visibility="Collapsed">
+                    <DockPanel Margin="0,4,0,10">
+                      <TextBlock DockPanel.Dock="Right" x:Name="StatsDuration" VerticalAlignment="Center" Margin="12,0,0,0" Foreground="{StaticResource Muted}"/>
+                      <ComboBox x:Name="StatsSource" AutomationProperties.Name="Активная трансляция"/>
+                    </DockPanel>
+                    <TextBlock x:Name="StatsDetails" Foreground="{StaticResource Muted}"/>
+                    <DockPanel Margin="0,10,0,6">
+                      <ComboBox x:Name="StatsMetric" Width="186" DockPanel.Dock="Right" AutomationProperties.Name="Показатель графика" SelectedIndex="0">
+                        <ComboBoxItem Content="FPS"/><ComboBoxItem Content="Пропуски"/><ComboBoxItem Content="Битрейт видео"/><ComboBoxItem Content="Отклик кадра"/>
+                      </ComboBox>
+                      <TextBlock x:Name="StatsValue" Foreground="{StaticResource Accent}" FontWeight="SemiBold" FontSize="21" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <Border Background="#222330" CornerRadius="8" Padding="8,6">
+                      <Canvas x:Name="StatsPlot" Height="62" ClipToBounds="True"/>
+                    </Border>
+                    <DockPanel Margin="0,5,0,0">
+                      <TextBlock Text="Последние 60 секунд" FontSize="12" Foreground="{StaticResource Muted}"/>
+                      <TextBlock x:Name="StatsScale" FontSize="12" Foreground="{StaticResource Muted}" HorizontalAlignment="Right"/>
+                    </DockPanel>
+                    <TextBlock x:Name="StatsHint" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,5,0,0"/>
+                  </StackPanel>
+                </StackPanel>
+              </Expander>
+            </Border>
+            <Border Style="{StaticResource Card}" Margin="0,12,0,0" Padding="20,16">
+              <StackPanel>
+                <TextBlock Text="События подключения" FontSize="18" FontWeight="SemiBold"/>
+                <WrapPanel Margin="0,10,0,10">
+                  <ComboBox x:Name="LogFilter" Width="178" SelectedIndex="0" AutomationProperties.Name="Фильтр событий">
+                    <ComboBoxItem Content="Все события"/><ComboBoxItem Content="Предупреждения"/><ComboBoxItem Content="Ошибки"/>
+                  </ComboBox>
+                  <Button x:Name="LogCopy" Content="Копировать" Margin="8,0,0,0"/>
+                  <Button x:Name="LogExport" Content="Сохранить…" Margin="8,0,0,0"/>
+                </WrapPanel>
+                <TextBlock x:Name="LogFeedback" Foreground="{StaticResource Accent}" AutomationProperties.LiveSetting="Polite"/>
+                <ListBox x:Name="Log" Height="240" Background="#222330" BorderThickness="0" Padding="6" Foreground="#E3DDF0"
+                         FontFamily="Consolas" FontSize="13" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.CanContentScroll="False" HorizontalContentAlignment="Stretch" AutomationProperties.Name="События подключения">
+                  <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem">
+                    <Setter Property="Padding" Value="4,3"/><Setter Property="Template"><Setter.Value>
+                      <ControlTemplate TargetType="ListBoxItem"><Border Padding="{TemplateBinding Padding}"><ContentPresenter/></Border></ControlTemplate>
+                    </Setter.Value></Setter>
+                  </Style></ListBox.ItemContainerStyle>
+                </ListBox>
+              </StackPanel>
+            </Border>
+          </StackPanel>
         </StackPanel>
       </ScrollViewer>
       <Grid x:Name="FilesScreen" Grid.Row="2" Visibility="Collapsed" Margin="22,0,22,14">

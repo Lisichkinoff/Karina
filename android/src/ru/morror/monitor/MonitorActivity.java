@@ -45,7 +45,9 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
     private boolean floatAudio;
     private long sequence;
     private volatile long videoClockOffsetUs;
-    private volatile int decodedFrames, renderedFrames;
+    private volatile int decodedFrames, renderedFrames, skippedInput;
+    private boolean frameFeedback, waitForIdr;
+    private long feedbackPts;
     private final Map<Integer,Integer> fingers = new HashMap<>();
     private final ArrayDeque<Control> controls = new ArrayDeque<>();
     private final ArrayBlockingQueue<byte[]> audioQueue = new ArrayBlockingQueue<>(8);
@@ -92,7 +94,9 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
         int port=sessionPort; String token=sessionToken;
         if(port<1 || port>65535 || token==null || !token.matches("[a-f0-9]{64}")) return;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        closed=false; sequence=0;decodedFrames=0;renderedFrames=0;videoClockOffsetUs=Long.MAX_VALUE; fingers.clear(); synchronized(controls){controls.clear();}
+        closed=false; sequence=0;decodedFrames=0;renderedFrames=0;videoClockOffsetUs=Long.MAX_VALUE; fingers.clear();
+        frameFeedback=false;waitForIdr=false;skippedInput=0;
+        synchronized(controls){controls.clear();feedbackPts=0;}
         receiver=new Thread(()->receive(port,token),"Karina video"); receiver.start();
     }
     private void receive(int port,String token) {
@@ -101,7 +105,7 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
             Socket connection=new Socket(); socket=connection; connection.setTcpNoDelay(true); connection.connect(new InetSocketAddress("127.0.0.1",port),6000); connection.setSoTimeout(15000);
             DataOutputStream out=new DataOutputStream(new BufferedOutputStream(connection.getOutputStream(),8192));
             out.write("MRRMN001".getBytes("US-ASCII")); out.write(token.getBytes("US-ASCII")); out.flush(); connected=true;android.util.Log.i("MorrorMonitor","Native transport connected");
-            sender=new Thread(()->send(out),"Karina touch"); sender.start();
+            sender=new Thread(()->send(connection,out),"Karina touch"); sender.start();
             DataInputStream in=new DataInputStream(new BufferedInputStream(connection.getInputStream(),65536));
             while(!closed) {
                 int length=in.readInt(); if(length<9 || length>4*1024*1024) throw new IOException(getString(R.string.invalid_packet_size));
@@ -110,6 +114,7 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
                     JSONObject hello=new JSONObject(new String(data,"UTF-8")); videoWidth=hello.getInt("width"); videoHeight=hello.getInt("height");
                     if(videoWidth<16 || videoHeight<16 || videoWidth>8192 || videoHeight>8192) throw new IOException(getString(R.string.invalid_resolution));
                     videoFps=Math.max(1,Math.min(60,hello.optInt("fps",30)));
+                    frameFeedback=hello.optBoolean("frameFeedback",false);
                     sampleRate=hello.optInt("sampleRate",48000); channels=hello.optInt("channels",2); floatAudio=hello.optBoolean("floatAudio",true);
                     runOnUiThread(()->{surface.getHolder().setFixedSize(videoWidth,videoHeight);resize();});
                 } else if(type==1) {
@@ -145,14 +150,21 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
         decoder=codec;decoderThread=new Thread(()->drainDecoder(codec),"Karina decoder");decoderThread.start();
     }
     private void decode(byte[] data,long pts) throws Exception {
+        // After missing an input frame, dependent pictures cannot be decoded safely.
+        // Keep receiving packets and resume at an independent picture.
+        if(waitForIdr && nal(data,5)==null) {skippedInput++;return;}
         int slot=decoder.dequeueInputBuffer(150000);
-        if(slot>=0) { ByteBuffer b=decoder.getInputBuffer(slot); if(b==null || b.capacity()<data.length) throw new IOException(getString(R.string.decoder_buffer)); b.clear();b.put(data);decoder.queueInputBuffer(slot,0,data.length,pts,0); }
-        else throw new IOException(getString(R.string.decoder_slow));
+        if(slot<0) {skippedInput++;waitForIdr=true;return;}
+        waitForIdr=false;
+        ByteBuffer b=decoder.getInputBuffer(slot);
+        if(b==null || b.capacity()<data.length) throw new IOException(getString(R.string.decoder_buffer));
+        b.clear();b.put(data);decoder.queueInputBuffer(slot,0,data.length,pts,0);
     }
     private void drainDecoder(MediaCodec codec) {
         try {
             MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();boolean first=true;
             long maxLagUs=Math.max(80000,3000000/videoFps);
+            long lastRender=0, lastFeedback=0;
             while(!closed && connected && decoder==codec) {
                 // Dequeue returns as soon as a frame is available. Wait longer between empty polls.
                 int output=codec.dequeueOutputBuffer(info,100000);
@@ -160,11 +172,25 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
                     long pts=info.presentationTimeUs;
                     int next=codec.dequeueOutputBuffer(info,0);
                     long now=System.nanoTime();
+                    // Rebase after sustained delay or clock drift. A historical
+                    // minimum offset must not suppress all future frames.
+                    if(next<0 && !first && now-lastRender>500000000L)
+                        videoClockOffsetUs=now/1000-pts;
                     boolean render=next<0 && (first || now/1000-pts-videoClockOffsetUs<=maxLagUs);
                     if(render) codec.releaseOutputBuffer(output,now);
                     else codec.releaseOutputBuffer(output,false);
-                    decodedFrames++;
-                    if(render) {renderedFrames++;if(first){first=false;runOnUiThread(()->status.setVisibility(View.GONE));}}
+                    synchronized(controls) {
+                        decodedFrames++;
+                        if(render) renderedFrames++;
+                    }
+                    if(render) {
+                        lastRender=now;
+                        if(frameFeedback && (first || now-lastFeedback>=1000000000L)) {
+                            lastFeedback=now;
+                            synchronized(controls){feedbackPts=pts;controls.notifyAll();}
+                        }
+                        if(first){first=false;runOnUiThread(()->status.setVisibility(View.GONE));}
+                    }
                     output=next;
                 }
             }
@@ -220,20 +246,29 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
         } catch(Exception e) { disconnect(); show(getString(R.string.control_interrupted)); }
         return true;
     }
-    private void send(DataOutputStream out) {
+    private void send(Socket connection,DataOutputStream out) {
         long lastStats=android.os.SystemClock.elapsedRealtime();
-        try { while(!closed && connected) {
+        try { while(!closed && connected && socket==connection) {
             Control packet;
-            synchronized(controls) { if(controls.isEmpty()) controls.wait(750);packet=controls.pollFirst(); }
-            if(packet==null) {out.writeInt(9);out.writeByte(17);out.writeLong(0);}
-            else {out.writeInt(9+packet.body.length);out.writeByte(packet.kind);out.writeLong(0);out.write(packet.body);}
+            long feedback;
+            synchronized(controls) {
+                if(controls.isEmpty() && feedbackPts==0) controls.wait(750);
+                if(socket!=connection) return;
+                packet=controls.pollFirst();feedback=feedbackPts;feedbackPts=0;
+            }
+            if(feedback>0) {out.writeInt(9);out.writeByte(19);out.writeLong(feedback);}
+            if(packet!=null) {out.writeInt(9+packet.body.length);out.writeByte(packet.kind);out.writeLong(0);out.write(packet.body);}
+            else if(feedback==0) {out.writeInt(9);out.writeByte(17);out.writeLong(0);}
             long now=android.os.SystemClock.elapsedRealtime();
             if(now-lastStats>=1000) {
-                byte[] stats=new JSONObject().put("frames",renderedFrames).put("decoded",decodedFrames).toString().getBytes("UTF-8");
+                int rendered,decoded;
+                synchronized(controls){rendered=renderedFrames;decoded=decodedFrames;}
+                byte[] stats=new JSONObject().put("frames",rendered).put("decoded",decoded)
+                        .put("skippedInput",skippedInput).toString().getBytes("UTF-8");
                 out.writeInt(9+stats.length);out.writeByte(18);out.writeLong(0);out.write(stats);lastStats=now;
             }
             out.flush();
-        }} catch(Exception e) {if(!closed) closeSocket();}
+        }} catch(Exception e) {try{connection.close();}catch(IOException ignored){}}
     }
     private void closeSocket() {try{if(socket!=null) socket.close();}catch(IOException ignored){}socket=null;}
     private void disconnect() {closed=true;connected=false;closeSocket();if(sender!=null)sender.interrupt();if(audioThread!=null)audioThread.interrupt();}

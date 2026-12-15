@@ -68,7 +68,20 @@ class SecondScreenTests
             try{await queue.Send((frame,pts)=>{sent.Add(pts);cancel.Cancel();return Task.FromResult(0);},cancel.Token);}
             catch(OperationCanceledException){}
             Check(sent.SequenceEqual(new[]{60L}),"A congested video queue discards stale frames and resumes at the next IDR");
+            Check(queue.Discarded==5, "Count both evicted and dependent frames during congestion");
         }
+        var progress = new FrameProgress();
+        Check(progress.Message(20000)==null,"Frame watchdog does not start before video is sent");
+        progress.Sent(20000);
+        progress.Report(0,24000);
+        Check(progress.Message(24999)==null && progress.Message(25000).Contains("первый"),
+            "Zero reports cannot reset the initial frame warning");
+        progress.Report(1,27000);
+        progress.Report(1,31000);
+        Check(progress.Message(31000)==null && progress.Message(32000).Contains("перестало"),
+            "A late first image clears the warning and a frozen counter triggers the separate stall warning");
+        progress.Report(2,34000);
+        Check(progress.Waited(35000)==1000, "Frame progress resets the deadline after recovery");
         byte[] mono=BitConverter.GetBytes((short)-16384);byte[] stereo=WasapiMonitorAudio.StereoFloat(mono,1,1,16,false,2);
         Check(BitConverter.ToSingle(stereo,0)==-.5f&&BitConverter.ToSingle(stereo,4)==-.5f,"System audio converts PCM16 mono to stereo float");
         var pcm24=new byte[]{0,0,0x80,0xff,0xff,0x7f};stereo=WasapiMonitorAudio.StereoFloat(pcm24,1,2,24,false,6);
@@ -235,14 +248,16 @@ class SecondScreenTests
                     await Task.Delay(600);
                     for (int sampleIndex = 0; sampleIndex <= 4; sampleIndex++)
                     {
-                        await Send(stream, 18, new { frames = 8 + sampleIndex, decoded = 8 + sampleIndex });
+                        await Send(stream, 18, new { frames = 8 + sampleIndex, decoded = 10 + sampleIndex, skippedInput = 3 });
                         if (sampleIndex < 4) await Task.Delay(600);
                     }
                     await Until(() => server.SustainedLowFps, "Sustained low rendered FPS was not detected");
-                    Check(server.Status.Contains("лимит 30 FPS") && server.Status.Contains("на Android") && server.DecodedFrames == 12,
+                    Check(server.Status.Contains("лимит 30 FPS") && server.Status.Contains("на Android") && server.RenderedFrames == 12 &&
+                        server.DecodedFrames == 14 && server.Metrics.VideoBytes > 0 && server.Metrics.Sent >= 8 &&
+                        server.Metrics.TotalDrops == server.Metrics.Dropped + 5,
                         "Second monitor shows the rendered FPS beside its configured limit and detects repeated slow samples");
                     await Task.Delay(650);
-                    await Send(stream, 18, new { frames = 37, decoded = 37 });
+                    await Send(stream, 18, new { frames = 37, decoded = 39 });
                     await Until(() => !server.SustainedLowFps, "FPS warning did not clear after recovery");
                     client.Close();
                     await drain;
@@ -256,6 +271,82 @@ class SecondScreenTests
         {try{await probe.ConnectAsync(IPAddress.Loopback,server.Port);}catch(SocketException){refused=true;}}
         Check(refused,"Stopping native monitor refuses new connections on its listening port");
     }
+    static async Task NoFrames(string executable, string codec)
+    {
+        int released = 0;
+        var screen = new ScreenChoice { Name = "Synthetic", Bounds = new Rectangle(0,0,640,360) };
+        var server = new NativeMonitorServer(executable,codec,screen,640,360,30,false,
+            f=>Task.FromResult(0),()=>{released++;return Task.FromResult(0);},true);
+        server.Start();
+        try
+        {
+            using (var client = new TcpClient())
+            using (var timeout = new CancellationTokenSource(16000))
+            using (timeout.Token.Register(()=>client.Close()))
+            {
+                await client.ConnectAsync(IPAddress.Loopback,server.Port);
+                var stream = client.GetStream();
+                byte[] auth = Encoding.ASCII.GetBytes("MRRMN001"+server.Token);
+                await stream.WriteAsync(auth,0,auth.Length);
+                var time = Stopwatch.StartNew();
+                long next = 0;
+                bool warned = false;
+                try
+                {
+                    while (!server.Completion.IsCompleted)
+                    {
+                        int size = MonitorWire.Length(await MonitorWire.Read(stream,4,timeout.Token));
+                        var packet = await MonitorWire.Read(stream,size,timeout.Token);
+                        if (packet[0]!=1 || time.ElapsedMilliseconds<next) continue;
+                        if (next==0)
+                        {
+                            packet[0]=19;
+                            await stream.WriteAsync(new byte[]{0,0,0,9},0,4);
+                            await stream.WriteAsync(packet,0,9);
+                        }
+                        next = time.ElapsedMilliseconds + 500;
+                        await Send(stream,18,new { frames=0, decoded=0 });
+                        warned |= server.Metrics.Stalled && server.Status.Contains("первый кадр");
+                    }
+                }
+                catch(IOException) { }
+                Check(await Task.WhenAny(server.Completion,Task.Delay(3000))==server.Completion &&
+                    server.FrameTimeout && warned && released==1 && time.ElapsedMilliseconds>=10000,
+                    "A live receiver with no output is warned, stopped and cleaned up despite regular heartbeats");
+                Check(server.Metrics.FeedbackMs.HasValue && server.Status.Contains("первый кадр"),
+                    "Echoed host timestamps produce feedback without masking a zero-frame timeout");
+            }
+        }
+        finally { server.Dispose(); }
+        await server.Completion;
+        // Use the fake ADB and a missing runtime so the retry stops before any
+        // display or Android installation operations.
+        var owner = LocalizedXaml.Load<Window>("MainWindow.xaml");
+        var dialog = new SecondScreenDialog(owner, Assembly.GetExecutingAssembly().Location, null, true);
+        var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = typeof(SecondScreenDialog);
+        var settingsType = type.GetNestedType("MonitorSession", BindingFlags.NonPublic);
+        var settings = Activator.CreateInstance(settingsType, true);
+        settingsType.GetField("Device", flags).SetValue(settings, new Device { Serial="OTHER-PHONE", Model="Other phone", State="device" });
+        settingsType.GetField("Quality", flags).SetValue(settings, 2);
+        settingsType.GetField("FrameRate", flags).SetValue(settings, 1);
+        settingsType.GetField("Touch", flags).SetValue(settings, true);
+        type.GetField("runtime", flags).SetValue(dialog, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "missing-" + Guid.NewGuid()));
+        type.GetField("activeSettings", flags).SetValue(dialog, settings);
+        type.GetField("server", flags).SetValue(dialog, server);
+        await (Task)type.GetMethod("CheckSession",flags).Invoke(dialog,null);
+        var retry = (Button)dialog.Content.FindName("MonitorResume");
+        Check(retry.Visibility == Visibility.Visible && retry.IsEnabled && retry.Content.ToString().Contains("HD 30 FPS"),
+            "A display timeout offers the HD retry action");
+        await (Task)type.GetMethod("StartMonitor",flags).Invoke(dialog,new object[]{true});
+        Check(((ComboBox)dialog.Content.FindName("MonitorQuality")).SelectedIndex==0 &&
+            ((ComboBox)dialog.Content.FindName("MonitorFps")).SelectedIndex==0 &&
+            ((CheckBox)dialog.Content.FindName("MonitorTouch")).IsChecked==true &&
+            ((CheckBox)dialog.Content.FindName("MonitorAudio")).IsChecked==false,
+            "HD retry changes only resolution and frame rate on the original connection");
+        owner.Close();
+    }
+
     static async Task DisconnectCleanup(string executable,string codec)
     {
         var screen=new ScreenChoice{Name="Synthetic",Bounds=new Rectangle(0,0,640,360)};
@@ -361,7 +452,24 @@ class SecondScreenTests
             Console.WriteLine(args[1]=="install-success"||args[1]=="older-apk"||args[1]=="missing-apk"?"Success":"Success is still pending");return 0;
         }
         int result=1;var application=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};application.Startup+=async(s,e)=>{
-            try{await Protocol();Resolution();PhysicalRefreshRate();FreshScreenGeometry();InstallationErrors();await InstallationCommands();Ui();VirtualMonitorDriver.VerifyBundle(args[1]);Check(true,"Bundled display driver files match pinned hashes and a trusted Windows catalog signature");string codec=await NativeMonitorEncoder.Select(args[0],CancellationToken.None);Console.WriteLine("Encoder: "+codec);await Network(args[0],codec);await DisconnectCleanup(args[0],codec);await NativeTouch();Console.WriteLine(checks+" native monitor checks passed.");result=0;}catch(Exception error){Console.WriteLine(error);}finally{application.Shutdown();}
+            try
+            {
+                bool streamOnly = args.Contains("--stream-only");
+                await Protocol(); Resolution(); PhysicalRefreshRate(); InstallationErrors(); await InstallationCommands();
+                if (!streamOnly)
+                {
+                    FreshScreenGeometry(); Ui(); VirtualMonitorDriver.VerifyBundle(args[1]);
+                    Check(true,"Bundled display driver files match pinned hashes and a trusted Windows catalog signature");
+                }
+                string codec=await NativeMonitorEncoder.Select(args[0],CancellationToken.None);
+                Console.WriteLine("Encoder: "+codec);
+                await Network(args[0],codec);
+                await NoFrames(args[0],codec);
+                if (!streamOnly) { await DisconnectCleanup(args[0],codec); await NativeTouch(); }
+                Console.WriteLine(checks+" native monitor checks passed.");result=0;
+            }
+            catch(Exception error){Console.WriteLine(error);}
+            finally{application.Shutdown();}
         };application.Run();return result;
     }
 }

@@ -90,6 +90,8 @@ namespace Morror
         readonly Queue<Tuple<byte[], long>> pending = new Queue<Tuple<byte[], long>>();
         readonly SemaphoreSlim ready = new SemaphoreSlim(0, 1);
         bool needsKeyframe = true;
+        long discarded;
+        internal long Discarded { get { lock (pending) return discarded; } }
 
         internal void Add(byte[] frame, long timestamp)
         {
@@ -97,11 +99,12 @@ namespace Morror
             {
                 if (pending.Count >= MaxFrames)
                 {
+                    discarded += pending.Count;
                     pending.Clear();
                     needsKeyframe = true;
                 }
                 // A delta picture may reference any of the discarded pictures.
-                if (needsKeyframe && !MonitorVideoReader.HasNal(frame, 5)) return;
+                if (needsKeyframe && !MonitorVideoReader.HasNal(frame, 5)) { discarded++; return; }
                 needsKeyframe = false;
                 pending.Enqueue(Tuple.Create(frame, timestamp));
                 if (ready.CurrentCount == 0) ready.Release();
@@ -207,6 +210,38 @@ namespace Morror
             process.Dispose();process=null;
         }
     }
+    internal sealed class MonitorMetrics
+    {
+        internal int Rendered, Decoded, SkippedInput;
+        internal long VideoBytes, Dropped, Sent;
+        internal double? Fps, FeedbackMs;
+        internal bool LowFps, Stalled;
+        internal long TotalDrops { get { return Dropped + SkippedInput + Decoded - Rendered; } }
+        internal MonitorMetrics Copy() { return (MonitorMetrics)MemberwiseClone(); }
+    }
+
+    // Called under the server lock. Connection heartbeats alone do not prove
+    // that the Android decoder has delivered an image to its surface.
+    internal sealed class FrameProgress
+    {
+        long lastProgress = -1;
+        int rendered;
+        internal void Sent(long now) { if (lastProgress < 0) lastProgress = now; }
+        internal void Report(int frames, long now)
+        {
+            if (frames <= rendered) return;
+            rendered = frames;
+            lastProgress = now;
+        }
+        internal long Waited(long now) { return lastProgress < 0 ? 0 : now - lastProgress; }
+        internal string Message(long now)
+        {
+            if (Waited(now) < 5000) return null;
+            return rendered == 0 ? Localization.Text("Android не вывел первый кадр.") :
+                Localization.Text("Изображение на Android перестало обновляться.");
+        }
+    }
+
     public sealed class NativeMonitorServer : IDisposable
     {
         readonly TcpListener listener=new TcpListener(IPAddress.Loopback,0);
@@ -224,14 +259,20 @@ namespace Morror
         volatile bool authenticated;
         readonly object gate=new object();
         string status=Localization.Text("Ожидаем подключения телефона…");
-        bool sustainedLowFps;
+        readonly MonitorMetrics metrics = new MonitorMetrics();
+        readonly FrameProgress progress = new FrameProgress();
+        readonly Stopwatch clock = new Stopwatch();
+        string stalled;
+        internal bool FrameTimeout { get; private set; }
+        internal MonitorMetrics Metrics { get { lock (gate) return metrics.Copy(); } }
         public readonly string Token=SecondScreenProtocol.Token();
         public int Port {get;private set;}
-        public int DecodedFrames {get;private set;}
+        public int DecodedFrames { get { lock(gate) return metrics.Decoded; } }
+        public int RenderedFrames { get { lock(gate) return metrics.Rendered; } }
         public Task<string> Completion {get{return completion.Task;}}
         public bool HasClient {get{return authenticated;}}
-        public string Status {get{lock(gate)return status;}}
-        internal bool SustainedLowFps { get { lock (gate) return sustainedLowFps; } }
+        public string Status {get{lock(gate)return stalled ?? status;}}
+        internal bool SustainedLowFps { get { lock (gate) return metrics.LowFps; } }
         public NativeMonitorServer(string executable,string codec,ScreenChoice screen,int width,int height,int fps,bool audioEnabled,Func<ScreenTouchFrame,Task> touch,Func<Task> release,bool synthetic=false)
             : this(executable,codec,screen,width,height,fps,audioEnabled,touch,release,synthetic,null) { }
         internal NativeMonitorServer(string executable,string codec,ScreenChoice screen,int width,int height,int fps,bool audioEnabled,Func<ScreenTouchFrame,Task> touch,Func<Task> release,bool synthetic,MonitorCapture capture)
@@ -313,34 +354,69 @@ namespace Morror
                     }
                     finally{writer.Release();}
                 };
-                byte[] hello=Encoding.UTF8.GetBytes(SecondScreenProtocol.Json().Serialize(new{width=width,height=height,fps=fps,sampleRate=audio==null?48000:audio.SampleRate,channels=2,floatAudio=true}));
+                byte[] hello=Encoding.UTF8.GetBytes(SecondScreenProtocol.Json().Serialize(new{width=width,height=height,fps=fps,sampleRate=audio==null?48000:audio.SampleRate,channels=2,floatAudio=true,frameFeedback=true}));
                 try { await send(0,hello,0).ConfigureAwait(false); }
                 catch { if (audio != null) audio.Dispose(); throw; }
-                var stopwatch=Stopwatch.StartNew();
+                clock.Restart();
                 Task controls=Controls(stream,session.Token);
-                Task audioTask=audio==null?Task.FromResult(0):audio.Run((bytes)=>send(2,bytes,stopwatch.ElapsedTicks*1000000/Stopwatch.Frequency),session.Token);
+                Task watchdog=WatchFrames(session.Token);
+                Task audioTask=audio==null?Task.FromResult(0):audio.Run((bytes)=>send(2,bytes,clock.Elapsed.Ticks/10),session.Token);
                 using (var queue = new MonitorVideoQueue())
                 {
-                    Task sendVideo = queue.Send((frame, pts) => send(1, frame, pts), session.Token);
+                    Task sendVideo = queue.Send(async (frame, pts) =>
+                    {
+                        await send(1, frame, pts).ConfigureAwait(false);
+                        long dropped = queue.Discarded;
+                        lock (gate)
+                        {
+                            progress.Sent(clock.ElapsedMilliseconds);
+                            metrics.Sent++;
+                            metrics.VideoBytes += frame.Length;
+                            metrics.Dropped = dropped;
+                        }
+                    }, session.Token);
                     Exception failure = null;
                     try
                     {
                         Stream video = encoder.Start(executable, codec, screen.Bounds, width, height, fps, synthetic, capture);
-                        await ReadVideo(encoder, video, queue, controls, sendVideo, stopwatch, session.Token).ConfigureAwait(false);
+                        await ReadVideo(encoder, video, queue, controls, sendVideo, watchdog, clock, session.Token).ConfigureAwait(false);
                     }
                     catch (Exception error) { failure = error; }
                     session.Cancel();
                     encoder.Dispose();
-                    try { await Task.WhenAll(sendVideo, controls, audioTask).ConfigureAwait(false); } catch (Exception) { }
+                    try { await Task.WhenAll(sendVideo, controls, audioTask, watchdog).ConfigureAwait(false); } catch (Exception) { }
                     if (audio != null) audio.Dispose();
                     await release().ConfigureAwait(false);
-                    lock (gate) status = failure == null ? Localization.Text("Телефон отключён.") : Localization.Text("Передача остановлена: ") + failure.Message;
+                    lock (gate)
+                    {
+                        stalled = null;
+                        status = failure == null ? Localization.Text("Телефон отключён.") : Localization.Text("Передача остановлена: ") + failure.Message;
+                    }
+                }
+            }
+        }
+
+        async Task WatchFrames(CancellationToken cancellation)
+        {
+            while (true)
+            {
+                await Task.Delay(250, cancellation).ConfigureAwait(false);
+                lock (gate)
+                {
+                    long now = clock.ElapsedMilliseconds;
+                    stalled = progress.Message(now);
+                    metrics.Stalled = stalled != null;
+                    if (progress.Waited(now) >= 10000)
+                    {
+                        FrameTimeout = true;
+                        throw new IOException(stalled);
+                    }
                 }
             }
         }
 
         static async Task ReadVideo(NativeMonitorEncoder encoder, Stream video, MonitorVideoQueue queue, Task controls,
-            Task sendVideo, Stopwatch clock, CancellationToken cancellation)
+            Task sendVideo, Task watchdog, Stopwatch clock, CancellationToken cancellation)
         {
             using (var buffered = new BufferedStream(video, 65536))
             {
@@ -350,14 +426,14 @@ namespace Morror
                     using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation))
                     {
                         Task<byte[]> read = reader.ReadFrame(cancellation);
-                        Task completed = await Task.WhenAny(read, controls, sendVideo, Task.Delay(5000, deadline.Token)).ConfigureAwait(false);
+                        Task completed = await Task.WhenAny(watchdog, controls, sendVideo, read, Task.Delay(5000, deadline.Token)).ConfigureAwait(false);
                         deadline.Cancel();
                         if (completed == read)
                         {
                             byte[] frame;
                             try { frame = await read.ConfigureAwait(false); }
                             catch (EndOfStreamException error) { throw new IOException(Localization.Text("Кодировщик остановлен. ") + encoder.LastError, error); }
-                            queue.Add(frame, clock.ElapsedTicks * 1000000 / Stopwatch.Frequency);
+                            queue.Add(frame, clock.Elapsed.Ticks / 10);
                             continue;
                         }
 
@@ -365,7 +441,7 @@ namespace Morror
                         encoder.Dispose();
                         try { await read.ConfigureAwait(false); } catch (Exception) { }
                         cancellation.ThrowIfCancellationRequested();
-                        if (completed == controls || completed == sendVideo)
+                        if (completed == controls || completed == sendVideo || completed == watchdog)
                         {
                             await completed.ConfigureAwait(false);
                             throw new EndOfStreamException(Localization.Text("Телефон отключён."));
@@ -397,12 +473,31 @@ namespace Morror
                     }
                 }
                 if(packet[0]==17)continue;
+                if (packet[0] == 19 && packet.Length == 9)
+                {
+                    // The client echoes the host PTS when it submits a frame for display.
+                    // Includes the return trip. No assumptions about clock sync.
+                    long pts = 0;
+                    for (int i = 1; i < 9; i++) pts = (pts << 8) | packet[i];
+                    long now = clock.Elapsed.Ticks / 10;
+                    if (pts > 0 && pts <= now) lock (gate) metrics.FeedbackMs = (now - pts) / 1000.0;
+                    continue;
+                }
                 if(packet[0]==18)
                 {
                     var stats=SecondScreenProtocol.Json().Deserialize<Dictionary<string,int>>(Encoding.UTF8.GetString(packet,9,packet.Length-9));int frames;
-                    if(stats.TryGetValue("frames",out frames)&&frames>=DecodedFrames)
+                    if(stats.TryGetValue("frames",out frames)&&frames>=RenderedFrames)
                     {
-                        DecodedFrames = frames;
+                        int decoded, skippedInput;
+                        stats.TryGetValue("skippedInput",out skippedInput);
+                        if (!stats.TryGetValue("decoded",out decoded)) decoded = frames;
+                        lock (gate)
+                        {
+                            metrics.Rendered = frames;
+                            metrics.Decoded = Math.Max(metrics.Decoded, Math.Max(decoded, frames));
+                            metrics.SkippedInput = Math.Max(metrics.SkippedInput, skippedInput);
+                            progress.Report(frames,clock.ElapsedMilliseconds);
+                        }
                         long now = statsClock.ElapsedMilliseconds;
                         if (frames > 0 && now - lastStats >= 500)
                         {
@@ -411,7 +506,8 @@ namespace Morror
                             lowSamples = !firstSample && measured < fps * 0.7 ? lowSamples + 1 : 0;
                             lock (gate)
                             {
-                                sustainedLowFps = lowSamples >= 4;
+                                metrics.LowFps = lowSamples >= 4;
+                                metrics.Fps = firstSample ? (double?)null : measured;
                                 status = Localization.Text("Монитор · ") + width + " × " + height + Localization.Text(" · лимит ") + fps + Localization.Text(" FPS · на Android ")
                                     + (firstSample ? Localization.Text("измеряем FPS") : measured.ToString("0.0") + " FPS") + " · "
                                     + (codec == "mf-sw" ? Localization.Text("кодирование на CPU") : Localization.Text("аппаратное кодирование"));

@@ -73,6 +73,9 @@ class IPhoneTests
                     Marshal.SizeOf(typeof(IPhoneMirrorEngine.CaptureStatus)) == 464, "Native API 18 layouts match the x64 header");
                 var engine = new FakeEngine();
                 var dialog = new IPhoneMirrorDialog(engine);
+                string streamName = null;
+                int? journalFps = null;
+                dialog.Statistics = (name, dimensions, fps) => { streamName = name; journalFps = fps; };
                 var window = dialog.Window;
                 Check(app.Windows.Count == 1, "Loading the theme does not leave an invisible window that keeps the process alive");
                 window.Show();
@@ -122,6 +125,8 @@ class IPhoneTests
                 Check(true, "A portrait stream opens in a separate resizable window");
                 await Until(() => !Get<TextBlock>(mirror, "StreamStatus").Text.Contains("—"));
                 Check(Get<TextBlock>(mirror, "StreamStatus").Text.EndsWith("FPS"), "The title bar displays the measured input frame rate");
+                Check(streamName != null && streamName.Contains("AirPlay") && journalFps.HasValue,
+                    "AirPlay forwards measured input FPS to the main journal");
                 var preview = engine.AttachedWindow;
                 ClientRect initial, resized;
                 Check(GetClientRect(preview, out initial), "iPhone attaches the preview to a valid child window");
@@ -155,6 +160,7 @@ class IPhoneTests
                 engine.Disconnected = true;
                 await Until(() => !mirror.IsVisible && !engine.HasSession);
                 Check(engine.Listening && !IsWindow(preview), "Disconnect closes the video window and keeps AirPlay ready for reconnect");
+                Check(streamName == null && !journalFps.HasValue, "Disconnect clears the iPhone journal source");
                 engine.Disconnected = false;
                 engine.WirelessDevice = true;
                 await Until(() => window.OwnedWindows.Count == 1 && engine.AttachCalls == 2);

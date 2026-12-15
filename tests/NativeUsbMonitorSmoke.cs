@@ -52,9 +52,9 @@ class NativeUsbMonitorSmoke
             if(reverse.ExitCode!=0)throw new IOException(reverse.Combined);port=server.Port;
             var launch=await Commands.Run(adb,10000,"-s",serial,"shell","am","start","-n","ru.morror.monitor/.MonitorActivity","--ei","port",port.ToString(),"--es","token",server.Token);
             if(launch.ExitCode!=0||launch.Combined.Contains("Error"))throw new IOException(launch.Combined);
-            for(int i=0;i<150&&server.DecodedFrames<60&&!server.Completion.IsCompleted;i++)await Task.Delay(200);
-            if(server.DecodedFrames<60)throw new IOException("Real desktop video did not reach Android. "+server.Status);
-            Console.WriteLine("PASS Android acknowledged "+server.DecodedFrames+" rendered frames from real virtual-desktop capture over USB. "+server.Status);
+            for(int i=0;i<150&&server.RenderedFrames<60&&!server.Completion.IsCompleted;i++)await Task.Delay(200);
+            if(server.RenderedFrames<60)throw new IOException("Real desktop video did not reach Android. "+server.Status);
+            Console.WriteLine("PASS Android acknowledged "+server.RenderedFrames+" rendered frames from real virtual-desktop capture over USB. "+server.Status);
             string png=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"usb-virtual-desktop.png");
             using(var capture=new System.Diagnostics.Process{StartInfo=Commands.StartInfo(adb,new[]{"-s",serial,"exec-out","screencap","-p"})})
             {

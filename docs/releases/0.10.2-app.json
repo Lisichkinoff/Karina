@@ -1,0 +1,12 @@
+{
+  "en": [
+    "See live FPS charts, skipped frames and session summaries in Log.",
+    "Save separate USB and Wi-Fi mirroring settings for each Android phone.",
+    "Retry a stalled second screen in HD at 30 FPS."
+  ],
+  "ru": [
+    "В журнале появились графики FPS, пропуски кадров и итоги трансляций.",
+    "Настройки трансляции Android сохраняются отдельно для USB и Wi-Fi.",
+    "Если второй экран завис, его можно перезапустить в HD при 30 FPS."
+  ]
+}

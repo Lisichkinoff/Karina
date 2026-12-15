@@ -16,6 +16,7 @@ namespace Morror
     public sealed class App
     {
         Window window;
+        StreamDiagnostics diagnostics;
         string runtime = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runtime");
         bool wifi, refreshing, replacingDevices, networkBusy, starting, closing, exitRequested, hiddenToTray, trayHintShown, applyingPreset, findingVideoEncoders;
         readonly Dictionary<string, MirrorSession> mirrors = new Dictionary<string, MirrorSession>(StringComparer.Ordinal);
@@ -30,7 +31,7 @@ namespace Morror
         readonly List<MirrorSession> interruptedMirrors = new List<MirrorSession>();
         string preferredUsbSerial;
         Device usbMigrationDevice;
-        static readonly Regex ScrcpyFps = new Regex(@"^(?:INFO:\s*)?([0-9]+) fps(?: \(\+[0-9]+ frames skipped\))?$", RegexOptions.CultureInvariant);
+        static readonly Regex ScrcpyFps = new Regex(@"^(?:INFO:\s*)?([0-9]+) fps(?: \(\+([0-9]+) frames? skipped\))?$", RegexOptions.CultureInvariant);
         DispatcherTimer timer;
         TrayController tray;
         AndroidShareReceiver androidShares;
@@ -228,6 +229,7 @@ namespace Morror
             if (settingsPath != null) Localization.Language = StreamSettings.LoadLanguage(settingsPath);
             preferredLanguage = Localization.Normalize(Localization.Language);
             window = LocalizedXaml.Load<Window>("MainWindow.xaml");
+            diagnostics = new StreamDiagnostics(window);
             string releaseSummary = AppUpdate.InstalledReleaseSummary();
             if (releaseSummary.Length != 0)
             {
@@ -544,7 +546,8 @@ namespace Morror
             if (applyingPreset || closing || streamProfileDevice != null && streamProfileIdentity == null) return;
             var settings = CaptureStreamSettings();
             if (streamProfileDevice == null) defaultStreamSettings = settings;
-            else if (HasPersistentStreamProfile) deviceStreamProfiles[streamProfileIdentity] = settings;
+            else if (HasPersistentStreamProfile)
+                deviceStreamProfiles[StreamSettings.ProfileKey(streamProfileIdentity, streamProfileDevice.Wireless)] = settings;
             else return;
             SaveGlobalSettings();
         }
@@ -584,7 +587,7 @@ namespace Morror
         {
             string label = streamProfileDevice == null ? Localization.Text("Профиль по умолчанию")
                 : streamProfileIdentity == null ? Localization.Text("Загрузка профиля телефона…")
-                : string.Format(Localization.Text("Профиль телефона · {0}"), streamProfileDevice.Model);
+                : string.Format(Localization.Text("Профиль телефона · {0}"), streamProfileDevice.Label);
             if (streamProfileIdentity != null && !HasPersistentStreamProfile)
                 label += Localization.Text(" · Только для текущего подключения");
             Get<TextBlock>("StreamProfileLabel").Text = label;
@@ -612,10 +615,10 @@ namespace Morror
             catch (Exception error) { AddLog(error.Message); identity = device.Serial; }
             if (closing || generation != streamProfileGeneration) return null;
             streamProfileIdentity = identity;
-            object saved;
             var settings = new Dictionary<string, object>(defaultStreamSettings);
-            if (HasPersistentStreamProfile && deviceStreamProfiles.TryGetValue(identity, out saved) && saved is Dictionary<string, object>)
-                foreach (var value in (Dictionary<string, object>)saved) settings[value.Key] = value.Value;
+            var saved = HasPersistentStreamProfile ? StreamSettings.Profile(deviceStreamProfiles, identity, device.Wireless) : null;
+            if (saved != null)
+                foreach (var value in saved) settings[value.Key] = value.Value;
             ApplyStreamSettings(settings);
             RenderStreamProfileLabel();
             UpdateButtons();
@@ -794,6 +797,7 @@ namespace Morror
                 {
                     string directory = Path.Combine(runtime, "iphone");
                     iPhone = new IPhoneMirrorDialog(directory, window);
+                    iPhone.Statistics = diagnostics.IPhoneSample;
                     EmbedSetup(iPhone.Content, "IPhone");
                 }
                 SelectSetup(SetupTask.IPhone);
@@ -864,6 +868,7 @@ namespace Morror
             if (secondScreen == null)
             {
                 secondScreen = new SecondScreenDialog(window, Adb, Get<ComboBox>("Devices").SelectedItem as Device, true);
+                secondScreen.Diagnostics = diagnostics;
                 EmbedSetup(secondScreen.Content, "SecondScreen");
             }
             SelectSetup(SetupTask.SecondScreen);
@@ -1559,6 +1564,12 @@ namespace Morror
                 process.Start();
                 launched = true;
                 mirrors.Add(device.Serial, session);
+                int quality = (int)settings["Quality"];
+                int edge = Protocol.MaxEdge(quality);
+                session.Stats = diagnostics.Start(session.Name,
+                    (encoder != null && encoder.Codec == "h265" ? "H.265" : "H.264") +
+                    (edge == 0 ? Localization.Text(" · Родное разрешение") : Localization.Text(" · До ") + edge + " px") +
+                    Localization.Text(" · Цель ") + Protocol.VideoRate(quality) + Localization.Text(" Мбит/с"), fps, true);
                 UpdateActiveMirrors(session);
                 process.BeginOutputReadLine(); process.BeginErrorReadLine();
                 UpdateButtons();
@@ -1606,7 +1617,8 @@ namespace Morror
             window.Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (closing || !Owns(session)) return;
-                AddLog(mirrors.Count > 1 ? session.Device.Model + " · " + e.Data : e.Data);
+                var fps = ScrcpyFps.Match(e.Data.Trim());
+                if (!fps.Success) AddLog(mirrors.Count > 1 ? session.Device.Model + " · " + e.Data : e.Data);
                 string recordingFeedback;
                 string previousRecording = session.Recording == null ? null : session.Recording.LastPath;
                 if (session.Recording != null && session.Recording.HandleOutput(e.Data.Trim(), out recordingFeedback))
@@ -1615,16 +1627,19 @@ namespace Morror
                     if (recordingLibrary != null && previousRecording != session.Recording.LastPath) recordingLibrary.Reload();
                     return;
                 }
-                var fps = ScrcpyFps.Match(e.Data.Trim());
                 int measured;
                 if (fps.Success && int.TryParse(fps.Groups[1].Value, out measured))
                 {
+                    int skipped;
+                    int.TryParse(fps.Groups[2].Value, out skipped);
+                    session.Stats.Report(measured, skipped);
                     session.ActualFps = measured;
                     if (session.Toolbar != null) session.Toolbar.SetFps(session.ActualFps);
                     RenderStreamFps();
                 }
                 else if (e.Data.Trim() == "INFO: FPS counter stopped")
                 {
+                    session.Stats.Report(null, null);
                     session.ActualFps = null;
                     if (session.Toolbar != null) session.Toolbar.SetFps(null);
                     RenderStreamFps();
@@ -1693,6 +1708,7 @@ namespace Morror
             string recording = capture == null ? null : capture.FindLastSaved();
             bool unfinished = capture != null && capture.IsBusy && recording == capture.LastPath;
             mirrors.Remove(session.Device.Serial);
+            diagnostics.End(session.Stats);
             session.Dispose();
             if (closing) return;
             if (recording != null && recordingLibrary != null) recordingLibrary.Reload();
@@ -1787,10 +1803,7 @@ namespace Morror
         }
         void AddLog(string line)
         {
-            if (closing) return;
-            var log = Get<TextBox>("Log");
-            if (log.Text.Length > 40000) log.Text = log.Text.Substring(log.Text.Length - 20000);
-            log.AppendText(DateTime.Now.ToString("HH:mm:ss") + "  " + line + Environment.NewLine); log.ScrollToEnd();
+            if (!closing) diagnostics.Append(line);
         }
     }
 }

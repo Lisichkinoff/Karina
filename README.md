@@ -31,7 +31,7 @@ To switch between English and Russian, open **Settings → Interface language**,
 
 - **USB.** Connect your phone with a USB data cable, enable **USB debugging** in Developer options, and authorize the connection on your phone. In Karina, select **Show Android on PC** and start mirroring.
 - **Wi-Fi.** Connect both devices to the same network. In Karina, select **Connect with a QR code**. On your phone, open **Developer options → Wireless debugging → Pair device with QR code** and scan the code. You can also enter a pairing code manually.
-- **Phone profiles.** Select a phone, then open **Settings → Quality and controls**. Karina saves resolution, FPS, video encoder and control preferences for that phone. Use **Find encoders** to see the hardware H.264 and H.265 encoders reported by Android.
+- **Phone profiles.** Select a phone and connection, then open **Settings → Quality and controls**. Karina saves resolution, FPS, video encoder, sound and control preferences separately for USB and Wi-Fi. Both profiles inherit your previous settings when upgrading from 0.10.1. If Android cannot provide a stable identifier over Wi-Fi, changes apply only to the current connection. Use **Find encoders** to see the hardware H.264 and H.265 encoders reported by Android.
 - **Record and pause.** Use the mirroring toolbar to record MP4 clips and pause both the display and recording. The **Recordings** tab in the main window lists saved clips and lets you rename them or open them in your video player.
 - **Mirroring toolbar.** Use the arrow to collapse or expand the controls. Click **Turn off phone screen** or press **Alt+O** to turn the Android display off during a session with controls enabled. Press **Alt+Shift+O** to turn it back on.
 
@@ -43,6 +43,12 @@ To switch between English and Russian, open **Settings → Interface language**,
 ### Android as a second screen
 
 Open **Second screen**, install the bundled virtual display driver, and select your connected Android device. Click **Enable monitor**. Windows may ask for administrator permissions to install the driver or add a new resolution. See the [second-screen guide](docs/second-screen.md) for details and test results.
+
+## Stream statistics
+
+Open **Log** during a session and select a stream. The chart covers the last 60 seconds. Android mirroring shows scrcpy FPS and skipped frames, along with the configured video bitrate target. iPhone shows incoming FPS. Second screen reports frames submitted for display, skipped frames, measured video bitrate and frame feedback time. Feedback includes the return trip to the PC and excludes capture and encoding.
+
+The event list retains recent connection messages and session summaries while Karina is running. Filter the list by severity, copy it or save it as a text file. Review device names, network addresses and file paths before sharing the log.
 
 ## Photos and files
 

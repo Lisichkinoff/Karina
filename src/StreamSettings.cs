@@ -9,6 +9,20 @@ namespace Morror
     internal static class StreamSettings
     {
         internal const string DeviceProfilesKey = "DeviceProfiles";
+        // A slash cannot occur in a stable ro.serialno. Keep 0.10.1's unqualified
+        // entry as a read-only baseline until each transport gets its own settings.
+        internal static string ProfileKey(string identity, bool wireless)
+        {
+            return (wireless ? "wifi/" : "usb/") + identity;
+        }
+
+        internal static Dictionary<string, object> Profile(Dictionary<string, object> profiles, string identity, bool wireless)
+        {
+            object saved;
+            if (profiles.TryGetValue(ProfileKey(identity, wireless), out saved) && saved is Dictionary<string, object>)
+                return (Dictionary<string, object>)saved;
+            return profiles.TryGetValue(identity, out saved) ? saved as Dictionary<string, object> : null;
+        }
         const int MaxSettingsJsonLength = 1024 * 1024;
 
         internal static string UserPath

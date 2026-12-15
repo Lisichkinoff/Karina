@@ -62,6 +62,8 @@ namespace Morror
         public const int NativeQuality = 6;
         static readonly int[] MaxEdges = { 720, 1280, 1920, 2048, 2560, 3840, 0 };
         static readonly string[] VideoRates = { "4M", "8M", "16M", "20M", "24M", "40M", "32M" };
+        internal static string VideoRate(int quality) { return VideoRates[quality].TrimEnd('M'); }
+        internal static int MaxEdge(int quality) { return MaxEdges[quality]; }
         public static List<Device> ParseDevices(string output)
         {
             var result = new List<Device>();

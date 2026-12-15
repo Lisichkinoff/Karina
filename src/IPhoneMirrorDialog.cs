@@ -26,6 +26,7 @@ namespace Morror
         readonly Stopwatch frameSampleTime = new Stopwatch();
         ulong sampledFrames;
         int? sourceFps;
+        internal Action<string, string, int?> Statistics { get; set; }
         T Get<T>(string name) where T : FrameworkElement { return (T)content.FindName(name); }
         bool WiFi { get { return Get<ComboBox>("Transport").SelectedIndex == 1; } }
         void Status(string message)
@@ -319,7 +320,10 @@ namespace Morror
                     if (closeRequested || busy) return;
                 }
                 Status(Localization.Text("iPhone подключён · ") + deviceName + (WiFi ? " · AirPlay" : " · USB"));
-                UpdateFrameRate(state.VideoFrames);
+                bool firstSample = !frameSampleTime.IsRunning;
+                bool sampled = UpdateFrameRate(state.VideoFrames);
+                if (Statistics != null && (firstSample || sampled))
+                    Statistics(deviceName + (WiFi ? " · AirPlay" : " · USB"), state.Width + " × " + state.Height, sourceFps);
                 streamWindow.Update(state, sourceFps);
                 return;
             }
@@ -339,7 +343,7 @@ namespace Morror
                 : Localization.Text("Приёмник AirPlay запущен, ожидаем iPhone. Откройте Пункт управления → «Повтор экрана» → Karina."));
         }
 
-        void UpdateFrameRate(ulong frames)
+        bool UpdateFrameRate(ulong frames)
         {
             if (!frameSampleTime.IsRunning || frames < sampledFrames)
             {
@@ -347,10 +351,11 @@ namespace Morror
                 frameSampleTime.Restart();
             }
             double seconds = frameSampleTime.Elapsed.TotalSeconds;
-            if (seconds < 1) return;
+            if (seconds < 1) return false;
             sourceFps = (int)Math.Round((frames - sampledFrames) / seconds);
             sampledFrames = frames;
             frameSampleTime.Restart();
+            return true;
         }
 
         Task Capture(bool annotate)
@@ -419,6 +424,7 @@ namespace Morror
             if (streamWindow == null) return;
             streamWindow.Close();
             streamWindow = null;
+            if (Statistics != null) Statistics(null, null, null);
             frameSampleTime.Reset();
             sourceFps = null;
         }

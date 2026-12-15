@@ -22,6 +22,7 @@ namespace Morror
         readonly string runtime=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"runtime");
         readonly DispatcherTimer timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
         NativeMonitorServer server;
+        internal StreamDiagnostics Diagnostics { get; set; }
         ScreenTouchInjection injection;
         Device activeDevice;
         MonitorSession activeSettings, interruptedSession;
@@ -42,7 +43,7 @@ namespace Morror
         {
             internal Device Device;
             internal int Quality, FrameRate;
-            internal bool Touch, Audio;
+            internal bool Touch, Audio, SafeRetry;
         }
         T Get<T>(string name) where T:class{return content.FindName(name) as T;}
         void Status(string text){Get<TextBlock>("MonitorStatus").Text=text;}
@@ -332,6 +333,8 @@ namespace Morror
             foreach(string name in new[]{"MonitorTransport","MonitorDevices","MonitorRefresh","MonitorQr","MonitorInstallDriver","MonitorQuality","MonitorFps","MonitorTouch","MonitorAudio","MonitorStart"})Get<UIElement>(name).IsEnabled=edit;
             Get<Button>("MonitorStop").IsEnabled=!busy&&(server!=null||sessionDisplay!=null||displayActivated);
             var resume = Get<Button>("MonitorResume");
+            resume.Content = interruptedSession != null && interruptedSession.SafeRetry ?
+                Localization.Text("Повторить · HD 30 FPS") : Localization.Text("Возобновить");
             resume.Visibility = interruptedSession != null && server == null ? Visibility.Visible : Visibility.Collapsed;
             resume.IsEnabled = edit;
             Get<Button>("MonitorHideDriver").IsEnabled = !busy && server == null && driverWorker == null;
@@ -466,8 +469,8 @@ namespace Morror
                     var selector = Get<ComboBox>("MonitorDevices");
                     selector.ItemsSource = devices.Where(d => d.Ready).ToList();
                     selector.SelectedItem = available;
-                    Get<ComboBox>("MonitorQuality").SelectedIndex = previous.Quality;
-                    Get<ComboBox>("MonitorFps").SelectedIndex = previous.FrameRate;
+                    Get<ComboBox>("MonitorQuality").SelectedIndex = previous.SafeRetry ? 0 : previous.Quality;
+                    Get<ComboBox>("MonitorFps").SelectedIndex = previous.SafeRetry ? 0 : previous.FrameRate;
                     Get<CheckBox>("MonitorTouch").IsChecked = previous.Touch;
                     Get<CheckBox>("MonitorAudio").IsChecked = previous.Audio;
                 }
@@ -533,6 +536,12 @@ namespace Morror
                 if(launch.ExitCode!=0||launch.Combined.Contains("Error"))throw new IOException(Localization.Text("Не удалось открыть Karina на телефоне."));
                 activeSettings = settings;
                 interruptedSession = null;
+                if (Diagnostics != null)
+                {
+                    Diagnostics.Start(Localization.Text("Второй экран") + " · " + activeDevice.Label,
+                        resolution.Width + " × " + resolution.Height + " · H.264 · " + codec.ToUpperInvariant(), fps, true, server);
+                    Diagnostics.Append(Localization.Text("Запуск трансляции: ") + Diagnostics.SecondScreen.Name);
+                }
                 clientDeadline=DateTime.UtcNow.AddSeconds(20);timer.Start();Status(server.Status);
             }
             catch (Exception error) { failure = error; }
@@ -565,13 +574,16 @@ namespace Morror
                 Status(status);
                 return;
             }
-            string message=ended?Localization.Text("Устройство отключено. ")+server.Status:Localization.Text("Android-клиент не подключился за 20 секунд. Разблокируйте устройство и повторите запуск.");
+            bool safeRetry = ended && server.FrameTimeout;
+            string message=ended?(safeRetry ? "" : Localization.Text("Устройство отключено. "))+server.Status:Localization.Text("Android-клиент не подключился за 20 секунд. Разблокируйте устройство и повторите запуск.");
+            if (Diagnostics != null) Diagnostics.Append(message, safeRetry || !ended ? 2 : 1);
             busy=true;Buttons();
             interruptedSession = activeSettings;
+            if (interruptedSession != null) interruptedSession.SafeRetry = safeRetry;
             try
             {
                 await Cleanup();
-                Status(message + Localization.Text(" Виртуальный монитор отключён.") + (interruptedSession == null ? "" : Localization.Text(" Подключите телефон снова и нажмите «Возобновить».")));
+                Status(message + Localization.Text(" Виртуальный монитор отключён.") + (interruptedSession == null || safeRetry ? "" : Localization.Text(" Подключите телефон снова и нажмите «Возобновить».")));
             }
             catch(Exception error){Status(message+"\n"+error.Message);}
             finally{busy=false;Buttons();}
@@ -598,6 +610,7 @@ namespace Morror
             timer.Stop();Exception failure=null;
             activeSettings = null;
             var ending=server;server=null;
+            if (Diagnostics != null) Diagnostics.End(Diagnostics.SecondScreen);
             try{if(ending!=null)await ending.Stop();}catch(Exception error){failure=error;}
             try{if(injection!=null){injection.Cancel();await Task.Delay(80);injection.Dispose();}}catch(Exception error){failure=error;}finally{injection=null;}
             // A failed attach can leave an active path before sessionDisplay is known.
