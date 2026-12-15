@@ -1,12 +1,12 @@
 {
   "en": [
-    "Adaptive bitrate and audio buffering respond to connection issues. Check the current values in Log.",
-    "Karina can reconnect to the same Android device after a disconnect. QR pairing also retries temporary discovery failures.",
-    "Choose AV1 or VP9 on compatible devices. The toolbar stays visible and clicks survive a full input queue."
+    "Video bitrate and audio buffering adapt to your connection. See live values in Log.",
+    "Karina can reconnect to the same phone and retry QR discovery after a network error.",
+    "Added AV1 and VP9 on supported devices. Fixed hidden controls and missed mouse clicks."
   ],
   "ru": [
-    "Битрейт видео и буфер звука подстраиваются под соединение. Текущие значения видны в журнале.",
-    "После обрыва Karina ищет тот же телефон. Подключение по QR повторяется при временных сбоях поиска.",
-    "Добавлены AV1 и VP9 для совместимых устройств. Исправлены исчезновение панели и потеря кликов."
+    "Битрейт видео и буфер звука подстраиваются под связь. Значения видны в журнале.",
+    "Karina восстанавливает связь с телефоном и повторяет поиск по QR при сбоях.",
+    "Добавлены AV1 и VP9. Исправлены исчезновение панели и потеря кликов."
   ]
 }
