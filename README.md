@@ -2,7 +2,7 @@
 
 Karina mirrors your Android or iPhone screen on Windows, turns an Android device into a second monitor, and transfers files between Android and your PC over USB or Wi-Fi. Karina was previously called Morror.
 
-[Windows installer](https://github.com/Lisichkinoff/Karina/releases/download/v0.10.3/Karina-0.10.3-Setup-win64.exe) · [Portable version](https://github.com/Lisichkinoff/Karina/releases/download/v0.10.3/Karina-0.10.3-win64.zip) · [Android APK 0.10.2](https://github.com/Lisichkinoff/Karina/releases/download/v0.10.3/Karina-0.10.2.apk) · [All releases](https://github.com/Lisichkinoff/Karina/releases) · [SHA-256](https://github.com/Lisichkinoff/Karina/releases/download/v0.10.3/SHA256SUMS.txt)
+[Windows installer](https://github.com/Lisichkinoff/Karina/releases/download/v0.11.0/Karina-0.11.0-Setup-win64.exe) · [Portable version](https://github.com/Lisichkinoff/Karina/releases/download/v0.11.0/Karina-0.11.0-win64.zip) · [Android APK 0.10.2](https://github.com/Lisichkinoff/Karina/releases/download/v0.11.0/Karina-0.10.2.apk) · [All releases](https://github.com/Lisichkinoff/Karina/releases) · [SHA-256](https://github.com/Lisichkinoff/Karina/releases/download/v0.11.0/SHA256SUMS.txt)
 
 ![Karina home screen in English with a connected Android device](docs/images/overview.png)
 
@@ -37,6 +37,14 @@ To switch between English and Russian, open **Settings → Interface language**,
 - **Record and pause.** Use the mirroring toolbar to record MP4 clips and pause both the display and recording. The **Recordings** tab in the main window lists saved clips and lets you rename them or open them in your video player.
 - **Mirroring toolbar.** Use the arrow to collapse or expand the controls. Click **Turn off phone screen** or press **Alt+O** to turn the Android display off during a session with controls enabled. Press **Alt+Shift+O** to turn it back on.
 
+### Android tools in 0.11.0
+
+These features use an authorized Android debugging connection over USB or Wi-Fi.
+
+- **Quick settings.** Open **Show Android on PC → Quick settings** or click the gear in the mirror toolbar. Stream options follow the selected phone and connection. Stop mirroring before changing stream parameters. Pinning and toolbar customization work during a stream.
+- **Mirror toolbar.** Under **Settings → Mirror toolbar**, choose a corner, visible buttons, the FPS counter and whether to start collapsed. Reset the defaults at any time.
+- **Webcam.** On a compatible Android 12+ phone, open **Webcam**, choose the front or rear camera and click **Start camera**. For video calls, install the OBS Virtual Camera driver from OBS Studio before launching Karina. Leave virtual camera output off in OBS and select **OBS Virtual Camera** in your video app. Without the driver, Karina shows a preview. The camera does not capture audio. Close the preview or click **Stop camera** to end capture.
+
 ### iPhone
 
 - **AirPlay.** Connect your iPhone and PC to the same private network. In Karina, open **iPhone → Start AirPlay**, then select **Control Center → Screen Mirroring → Karina** on your phone. If the receiver does not appear in the list, select **Set up the AirPlay network** in Karina.
@@ -57,7 +65,9 @@ The event list retains recent connection messages and session summaries while Ka
 ![Photos and files in English, with the Android gallery and transfer controls](docs/images/files-and-clipboard.png)
 
 - **From PC to Android.** Open **Photos and files**, choose a destination folder, and add files or drag them onto the page. To receive files in the Android app, select **Karina inbox** on your PC and open **Inbox from PC** on your phone.
-- **From Android to PC.** On your phone, tap **Share → Karina** or choose **Send files to PC** in the app. Once connected, Karina saves the files to **Downloads → Karina**. You can also use the gallery on your PC to save selected files or copy a single file to the clipboard.
+- **From Android to PC.** On your phone, tap **Share → Karina** or choose **Send files to PC** in the app. Once connected, Karina saves the files to **Downloads → Karina**. You can also use the gallery on your PC to save selected files or copy them to the clipboard.
+- **Auto-sync photos.** Enable it once per Android phone. Karina checks DCIM/Camera while running, including in the tray. It copies new pictures to a device folder in **Pictures → Karina**. Use **Open folder** to find them. Existing images and videos are skipped. Disabling sync leaves both copies intact. Re-enabling starts from that point.
+- **Clipboard.** With the gallery focused, press **Ctrl+C** to copy selected Android files or **Ctrl+V** to send Windows files, folders, an image or text to Android. Text is sent as a UTF-8 TXT file. A copied TXT file up to 1 MiB can also be pasted as text. **Text snippets → Add from clipboard** keeps up to ten manually selected entries in memory until you clear them, switch phones, disconnect or exit.
 - **Transfer in both directions via QR code.** Connect both devices to the same local network. Open **Photos and files → Transfer via QR code** on Windows and **Transfer via QR code** on Android, then scan the code once. Send files or folders from either device, or drop them into the QR window on Windows. The phone receives them under **Received from PC**. Windows saves them in **Downloads → Karina** by default. Change the Windows destination in the QR window before sending. Keep both windows open to resume interrupted transfers in the same session. This works with USB and wireless debugging disabled.
 - The installer adds a **Karina to phone** shortcut to the **Send to** menu in Windows File Explorer. If a transfer is interrupted, select **Retry remaining files** in Karina.
 

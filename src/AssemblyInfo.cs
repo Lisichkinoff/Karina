@@ -13,6 +13,6 @@ namespace Morror
 {
     internal static class AppVersion
     {
-        internal const string Number = "0.10.3";
+        internal const string Number = "0.11.0";
     }
 }

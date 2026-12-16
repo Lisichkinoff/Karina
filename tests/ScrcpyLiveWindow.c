@@ -8,6 +8,7 @@
 #include "screen.h"
 #include "mouse_sdk.h"
 #include "karina-audio.h"
+#include "karina-camera.h"
 #include "scrcpy-recording.h"
 #include "trait/packet_sink.h"
 #include "trait/packet_source.h"
@@ -358,6 +359,21 @@ int
 main(void) {
     SDL_SetMainReady();
     if (!exercise_mouse_backlog()) return 1;
+    struct karina_camera cam = {0}, other = {0};
+    wchar_t test_camera[80];
+    swprintf(test_camera, 80, L"Local\\Karina.Camera.Test.%lu", GetCurrentProcessId());
+    if (!karina_camera_start(&cam, test_camera, 4, 2) ||
+        karina_camera_start(&other, test_camera, 4, 2)) return 1;
+    BYTE y[] = {1,2,3,4,0,5,6,7,8,0}, u[] = {9,11}, v[] = {10,12};
+    AVFrame picture = {.width=4,.height=2,.format=AV_PIX_FMT_YUV420P,
+                       .linesize={5,2,2},.data={y,u,v}};
+    for (int i = 0; i < 5; i++) karina_camera_frame(&cam, &picture);
+    DWORD *header = (DWORD *) cam.data;
+    if (header[1] != 5 || header[2] != 2 || header[7] != 4 || header[8] != 2) return 1;
+    for (int i = 0; i < 12; i++)
+        if (cam.data[header[3 + header[1] % 3] + 32 + i] != i + 1) return 1;
+    karina_camera_close(&cam);
+    puts("PASS Camera NV12 planes, padded rows, frame rotation and exclusive output");
     struct karina_audio audio = {70, 200, 120, 0};
     if (karina_audio_update(&audio, 48000, 480) != 140) return 1;
     for (int i = 0; i < 10; ++i) karina_audio_update(&audio, 48000, 240);

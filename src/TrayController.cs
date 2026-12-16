@@ -45,13 +45,15 @@ namespace Morror
             SetRunning(running ? 1 : 0);
         }
 
-        internal void SetRunning(int streams)
+        internal void SetRunning(int streams, bool camera = false)
         {
             if (disposed) return;
-            stopItem.Enabled = streams != 0;
-            stopItem.Text = Localization.Text(streams > 1 ? "Остановить все трансляции" : "Остановить трансляцию");
+            stopItem.Enabled = streams != 0 || camera;
+            stopItem.Text = Localization.Text(camera && streams == 0 ? "Выключить камеру" :
+                streams > 1 || camera ? "Остановить все трансляции" : "Остановить трансляцию");
             pinItem.Enabled = streams == 1;
-            notification.Text = streams > 0 ? Localization.Text("Karina — трансляция активна") : Localization.Text("Karina — настройки трансляции");
+            notification.Text = camera ? Localization.Text("Karina — камера включена") :
+                streams > 0 ? Localization.Text("Karina — трансляция активна") : Localization.Text("Karina — настройки трансляции");
         }
 
         public void SetPinned(bool pinned) { if (!disposed) pinItem.Checked = pinned; }

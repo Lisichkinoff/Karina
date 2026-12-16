@@ -437,6 +437,44 @@
                     <ComboBoxItem Tag="3" Content="Свои настройки"/>
                   </ComboBox>
                   <CheckBox x:Name="Audio" Content="Звук на ПК" IsChecked="True" Margin="0,12,0,0"/>
+                  <Expander x:Name="QuickSettings" Header="Быстрые настройки" Margin="0,6,0,0">
+                    <StackPanel>
+                      <TextBlock x:Name="QuickLock" Visibility="Collapsed" Text="Остановите трансляцию, чтобы изменить параметры потока. Закрепление и панель доступны сейчас." TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,2,0,8"/>
+                      <TextBlock Text="Разрешение" Style="{StaticResource Label}"/>
+                      <ComboBox x:Name="QuickQuality" AutomationProperties.Name="Разрешение трансляции"/>
+                      <TextBlock Text="Частота кадров" Style="{StaticResource Label}" Margin="0,10,0,6"/>
+                      <ComboBox x:Name="QuickFps" AutomationProperties.Name="Частота кадров"/>
+                      <CheckBox x:Name="QuickControl" Content="Мышь и клавиатура" Margin="0,12,0,0"/>
+                      <CheckBox x:Name="QuickClipboard" Content="Общий текстовый буфер" Margin="0,10,0,0"/>
+                      <CheckBox x:Name="QuickAdaptive" Content="Адаптивный битрейт" Margin="0,10,0,0"/>
+                      <CheckBox x:Name="QuickReconnect" Content="Автопереподключение" Margin="0,10,0,0"/>
+                      <CheckBox x:Name="QuickPin" Content="Поверх остальных окон" Margin="0,10,0,0"/>
+                      <Button x:Name="EditToolbar" Content="Настроить панель" Margin="0,12,0,0"/>
+                    </StackPanel>
+                  </Expander>
+                </StackPanel></Border>
+                <Border Style="{StaticResource Card}" Padding="15,10" Margin="0,12,0,0"><StackPanel>
+                  <Expander x:Name="CameraPanel" Header="Веб-камера">
+                    <StackPanel Margin="0,4,0,8">
+                      <TextBlock Text="Android 12 и новее · только видео" Foreground="{StaticResource Muted}" FontSize="13"/>
+                      <ComboBox x:Name="CameraFacing" AutomationProperties.Name="Камера" SelectedIndex="0" Margin="0,10,0,8">
+                        <ComboBoxItem Content="Фронтальная камера"/><ComboBoxItem Content="Основная камера"/>
+                      </ComboBox>
+                      <Button x:Name="ToggleCamera" Content="Включить камеру" Style="{StaticResource PrimaryAction}"/>
+                      <TextBlock x:Name="CameraStatus" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,9,0,0" AutomationProperties.LiveSetting="Polite"/>
+                    </StackPanel>
+                  </Expander>
+                  <Border Height="1" Background="#414355" Margin="0,4"/>
+                  <Expander x:Name="PhotosPanel" Header="Автосинхронизация фото">
+                    <StackPanel Margin="0,4,0,8">
+                      <TextBlock Text="Новые фото из DCIM/Camera копируются на ПК, пока Karina открыта. Существующие снимки и видео пропускаются." TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13"/>
+                      <TextBlock x:Name="PhotoStatus" TextWrapping="Wrap" Margin="0,10,0,10" AutomationProperties.LiveSetting="Polite"/>
+                      <WrapPanel>
+                        <Button x:Name="TogglePhotos" Content="Включить" Padding="12,7" Margin="0,0,8,6"/>
+                        <Button x:Name="ShowPhotos" Content="Открыть папку" Padding="12,7" Margin="0,0,0,6"/>
+                      </WrapPanel>
+                    </StackPanel>
+                  </Expander>
                 </StackPanel></Border>
               </StackPanel>
               <StackPanel x:Name="ProfilePanel" Grid.Column="2"><Border Style="{StaticResource Card}" Padding="15,14"><StackPanel>
@@ -508,6 +546,27 @@
                 <CheckBox x:Name="AlwaysOnTop" Content="Поверх остальных окон" IsChecked="False" Margin="0,0,0,14"/>
                 <CheckBox x:Name="AutoTray" Content="Скрывать Karina в трей при старте" IsChecked="True"/>
 
+            </StackPanel></Border>
+            <Border x:Name="ToolbarCard" Style="{StaticResource Card}" Padding="24,18" Margin="0,12,0,0"><StackPanel>
+              <TextBlock Text="Панель трансляции" FontSize="18" FontWeight="SemiBold"/>
+              <TextBlock Text="Положение в окне Android" Style="{StaticResource Label}" Margin="0,12,0,6"/>
+              <ComboBox x:Name="BarCorner" SelectedIndex="0" AutomationProperties.Name="Положение в окне Android">
+                <ComboBoxItem Content="Справа вверху"/><ComboBoxItem Content="Слева вверху"/>
+                <ComboBoxItem Content="Справа внизу"/><ComboBoxItem Content="Слева внизу"/>
+              </ComboBox>
+              <CheckBox x:Name="BarCollapsed" Content="Сворачивать панель при запуске" Margin="0,14,0,8"/>
+              <TextBlock Text="Видимые кнопки" Style="{StaticResource Label}" Margin="0,6,0,0"/>
+              <UniformGrid Columns="2">
+                <CheckBox x:Name="BarPin" Content="Закрепление" IsChecked="True" Margin="0,9,24,0"/>
+                <CheckBox x:Name="BarFullscreen" Content="Полный экран" IsChecked="True" Margin="0,9,0,0"/>
+                <CheckBox x:Name="BarScreenOff" Content="Экран телефона" IsChecked="True" Margin="0,9,24,0"/>
+                <CheckBox x:Name="BarScreenshot" Content="Снимок экрана" IsChecked="True" Margin="0,9,0,0"/>
+                <CheckBox x:Name="BarAnnotate" Content="Пометки" IsChecked="True" Margin="0,9,24,0"/>
+                <CheckBox x:Name="BarRecord" Content="Запись MP4" IsChecked="True" Margin="0,9,0,0"/>
+                <CheckBox x:Name="BarPause" Content="Пауза" IsChecked="True" Margin="0,9,24,0"/>
+                <CheckBox x:Name="BarFps" Content="FPS" IsChecked="True" Margin="0,9,0,0"/>
+              </UniformGrid>
+              <Button x:Name="BarReset" Content="Вернуть стандартную панель" HorizontalAlignment="Left" Margin="0,16,0,0"/>
             </StackPanel></Border>
             <Border Style="{StaticResource Card}" Padding="24,16" Margin="0,12,0,0">
               <StackPanel>

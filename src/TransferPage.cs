@@ -17,6 +17,8 @@ namespace Morror
         readonly FileTransfer transfer;
         readonly string receiveFolder;
         readonly Func<IDataObject> readClipboard;
+        readonly List<string> clips = new List<string>();
+        readonly Func<DataObject,CancellationToken,Task> writeClipboard = ClipboardData.Write;
         readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         bool busy, closed, loaded, restoringSelection;
         TransferReceipt lastSent;
@@ -93,6 +95,28 @@ namespace Morror
             Get<Button>("SendFolder").Click += async (s, e) => await SendFolder();
             Get<Button>("ChooseDestination").Click += (s, e) => ChooseDestination();
             Get<Button>("SendClipboardImage").Click += async (s, e) => await SendClipboard();
+            Get<Button>("KeepClip").Click += (s,e) => KeepClip();
+            Get<Button>("ClearClips").Click += (s,e) => ClearClips();
+            Get<ComboBox>("Clips").SelectionChanged += (s,e) =>
+            {
+                int index = Get<ComboBox>("Clips").SelectedIndex;
+                if (index >= 0 && index < clips.Count) Get<TextBox>("ClipText").Text = clips[index];
+            };
+            Get<Button>("CopyClip").Click += async (s,e) => await Operation(async () =>
+            {
+                string text = Get<TextBox>("ClipText").Text;
+                if (text.Length == 0) throw new IOException(Localization.Text("Введите текст фрагмента."));
+                var data = new DataObject();
+                data.SetText(text);
+                await writeClipboard(data, lifetime.Token);
+                Status(Localization.Text("Текст скопирован."));
+            }, "");
+            Get<ListBox>("RemoteFiles").PreviewKeyDown += async (s,e) =>
+            {
+                if (busy || closed || System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.Control) return;
+                if (e.Key == System.Windows.Input.Key.C) { e.Handled = true; await Receive(true); }
+                if (e.Key == System.Windows.Input.Key.V && !e.IsRepeat) { e.Handled = true; await SendClipboard(); }
+            };
             Get<Button>("OpenSentFile").Click += async (s, e) => await Operation(async () => { await transfer.OpenOnPhone(lastSent, lifetime.Token); Status(Localization.Text("Файл открыт на телефоне. Если предложен выбор приложения, выберите просмотр фотографий.")); }, Localization.Text("Открываем файл на телефоне…"));
             Get<Button>("OpenReceivedFolder").Click += (s, e) =>
             {
@@ -131,6 +155,7 @@ namespace Morror
         {
             if (closed) return;
             closed = true;
+            ClearClips();
             lifetime.Cancel();
             if (folderPicker != null) folderPicker.Close();
             if (batch == null) ClearTemporaryUpload();
@@ -148,15 +173,14 @@ namespace Morror
             int fileCount = selection.Count(item => !item.IsDirectory);
             bool multiple = fileCount > 1;
             var copy = Get<Button>("ReceiveClipboard");
-            copy.IsEnabled = !busy && selection.Count == 1 && fileCount == 1;
-            copy.Visibility = multiple ? Visibility.Collapsed : Visibility.Visible;
+            copy.IsEnabled = !busy && selection.Count == fileCount && fileCount > 0;
             var save = Get<Button>("ReceiveSave");
             save.IsEnabled = !busy && fileCount > 0;
             save.Content = multiple ? Localization.Text("Сохранить файлы (") + fileCount + ")…" : Localization.Text("Сохранить…");
             Get<Button>("ClearSelection").Visibility = selection.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             Get<Button>("ClearSelection").IsEnabled = !busy;
             foreach (string name in new[] { "RemoteFolder", "RemoteFiles", "RemoteRefresh", "RemoteSearch", "RemoteSort", "RemoteView",
-                "SendFile", "SendFolder", "SendClipboardImage", "ReceiveScreen", "RetryBatch" }) Get<Control>(name).IsEnabled = !busy;
+                "SendFile", "SendFolder", "SendClipboardImage", "KeepClip", "CopyClip", "ReceiveScreen", "RetryBatch" }) Get<Control>(name).IsEnabled = !busy;
             Get<Button>("ChooseDestination").IsEnabled = !busy && destinationKey != null;
             Get<Button>("RemoteUp").IsEnabled = !busy && directory != "/sdcard";
             var openSent = Get<Button>("OpenSentFile");
@@ -348,9 +372,10 @@ namespace Morror
         {
             if (busy || closed) return;
             var files = entries.Where(entry => selection.Contains(entry) && !entry.IsDirectory).ToList();
-            if (files.Count == 0 || clipboard && selection.Count != 1) return;
+            if (files.Count == 0 || clipboard && selection.Count != files.Count) return;
             if (files.Count > 1)
             {
+                if (clipboard) { await SaveMany(files, receiveFolder, true); return; }
                 using (var folder = new System.Windows.Forms.FolderBrowserDialog { Description = Localization.Text("Выберите папку для сохранения файлов с телефона.") })
                 {
                     if (folder.ShowDialog() == System.Windows.Forms.DialogResult.OK)
@@ -377,7 +402,9 @@ namespace Morror
             await RunQueue(queue, Localization.Text("Сохранено"), async () =>
             {
                 if (!clipboard) return Localization.Text("Файл сохранён: ") + destination;
-                bool picture = await ClipboardTransfer.CopyFile(destination);
+                bool picture;
+                var data = ClipboardTransfer.FileData(destination, out picture);
+                await writeClipboard(data, lifetime.Token);
                 return (picture ? Localization.Text("Изображение и файл скопированы.") : Localization.Text("Файл скопирован.")) +
                     Localization.Text(" Нажмите Ctrl+V на ПК. Копия: ") + destination;
             });
@@ -385,19 +412,35 @@ namespace Morror
 
         Task SaveBatch(List<RemoteEntry> files, string folder)
         {
+            return SaveMany(files, folder, false);
+        }
+
+        Task SaveMany(List<RemoteEntry> files, string folder, bool clipboard)
+        {
             if (busy || closed) return Task.FromResult(0);
+            var destinations = new System.Collections.Specialized.StringCollection();
             var queue = new TransferQueue(files.Select(item =>
             {
                 string operationId = Guid.NewGuid().ToString("N");
                 return new TransferJob(item.Name, item.Bytes, async (token, report) =>
                 {
-                    await transfer.PullWithHistory(item.Path, FileTransfer.NewLocalPath(folder, item.Name), token, false, report, operationId, item.Bytes);
+                    string destination = FileTransfer.NewLocalPath(folder, item.Name);
+                    await transfer.PullWithHistory(item.Path, destination, token, false, report, operationId, item.Bytes);
+                    destinations.Add(destination);
                     lastReceivedFolder = folder;
                     selection.Remove(item);
                 });
             }));
             ClearTemporaryUpload();
-            return RunQueue(queue, Localization.Text("Сохранено"), () => Task.FromResult(Localization.Text("Сохранено ") + queue.Summary + Localization.Text(" в ") + folder));
+            return RunQueue(queue, Localization.Text("Сохранено"), async () =>
+            {
+                if (!clipboard) return Localization.Text("Сохранено ") + queue.Summary + Localization.Text(" в ") + folder;
+                var data = new DataObject();
+                data.SetFileDropList(destinations);
+                data.SetData("Preferred DropEffect", new MemoryStream(new byte[] { 1,0,0,0 }));
+                await writeClipboard(data, lifetime.Token);
+                return Localization.Text("Файлы скопированы. Нажмите Ctrl+V на ПК. Копии: ") + folder;
+            });
         }
 
         async Task RunQueue(TransferQueue queue, string verb, Func<Task<string>> finish)
@@ -522,26 +565,64 @@ namespace Morror
             catch (UnauthorizedAccessException) { }
         }
 
+        internal void ClearClips()
+        {
+            clips.Clear();
+            Get<ComboBox>("Clips").Items.Clear();
+            Get<TextBox>("ClipText").Clear();
+        }
+
+        void KeepClip()
+        {
+            try
+            {
+                var data = readClipboard();
+                string text = data == null ? null : data.GetData(DataFormats.UnicodeText) as string;
+                if (string.IsNullOrEmpty(text) || text.Length > 65536)
+                    throw new IOException(Localization.Text("Нужен текст до 65 536 символов."));
+                clips.Remove(text);
+                clips.Insert(0, text);
+                if (clips.Count > 10) clips.RemoveAt(10);
+                var picker = Get<ComboBox>("Clips");
+                picker.Items.Clear();
+                foreach (string clip in clips)
+                    picker.Items.Add((clip.Length <= 40 ? clip : clip.Substring(0, 40) + "…").Replace('\r',' ').Replace('\n',' '));
+                picker.SelectedIndex = 0;
+                Status(Localization.Text("Фрагмент добавлен."));
+            }
+            catch (Exception error) { Status(error.Message); }
+        }
+
         async Task SendClipboard()
         {
             if (busy || closed) return;
-            string temporary = null, source = null;
+            string temporary = null;
+            string[] sources = null;
             await Operation(() =>
             {
                 var data = readClipboard();
                 var files = data != null && data.GetDataPresent(DataFormats.FileDrop) ? data.GetData(DataFormats.FileDrop) as string[] : null;
-                source = files == null ? null : files.FirstOrDefault(path => File.Exists(path) && FileTransfer.IsImage(path));
-                if (source != null) return Task.FromResult(0);
+                if (files != null && files.Length > 0) { sources = files; return Task.FromResult(0); }
                 var image = ClipboardTransfer.ReadImage(data);
-                if (image == null) throw new IOException(Localization.Text("В буфере Windows нет картинки. В браузере выберите «Копировать изображение» или отправьте сохранённый файл."));
-                if ((long)image.PixelWidth * image.PixelHeight > 32L * 1024 * 1024) throw new IOException(Localization.Text("Картинка слишком большая для буфера. Сохраните и отправьте её как файл."));
-                temporary = Path.Combine(Path.GetTempPath(), "Karina-" + Guid.NewGuid().ToString("N") + ".png");
-                var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(image));
-                using (var file = new FileStream(temporary, FileMode.CreateNew)) encoder.Save(file);
-                source = temporary;
+                string path = Path.Combine(Path.GetTempPath(), "Karina-" + Guid.NewGuid().ToString("N"));
+                if (image == null)
+                {
+                    string text = data == null ? null : data.GetData(DataFormats.UnicodeText) as string;
+                    if (string.IsNullOrEmpty(text)) throw new IOException(Localization.Text("В буфере нет файлов, изображения или текста."));
+                    temporary = path + ".txt";
+                    using (var file = new StreamWriter(new FileStream(temporary, FileMode.CreateNew), new System.Text.UTF8Encoding(false))) file.Write(text);
+                }
+                else
+                {
+                    if ((long)image.PixelWidth * image.PixelHeight > 32L * 1024 * 1024) throw new IOException(Localization.Text("Картинка слишком большая для буфера. Сохраните и отправьте её как файл."));
+                    temporary = path + ".png";
+                    var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(image));
+                    using (var file = new FileStream(temporary, FileMode.CreateNew)) encoder.Save(file);
+                }
+                sources = new[] { temporary };
                 return Task.FromResult(0);
-            }, Localization.Text("Готовим картинку из буфера Windows…"));
-            if (source != null && !closed) await QueueUpload(new[] { source }, temporary);
+            }, Localization.Text("Читаем буфер Windows…"));
+            if (sources != null && !closed) await QueueUpload(sources, temporary);
             else DeleteTemporary(temporary);
         }
     }

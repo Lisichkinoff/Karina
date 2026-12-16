@@ -18,6 +18,8 @@ $sources = @('Core.cs','App.cs','TrayController.cs','WirelessPairing.cs','QrPair
 $sources += 'AppUpdate.cs','MonitorCapture.cs','MonitorApkDownload.cs','MonitorApkFirewall.cs','SendFilesDialog.cs','WindowFrame.cs','MirrorToolbar.cs','MirrorRecording.cs','MirrorSession.cs','RecordingLibrary.cs','TransferQueue.cs','TransferFolderDialog.cs','AndroidShareReceiver.cs','TransferHistory.cs' | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
 $sources += $localization + $localizedWindows
 $sources += Join-Path $projectRoot 'src\StreamDiagnostics.cs'
+$sources += Join-Path $projectRoot 'src\AndroidTools.cs'
+$sources += Join-Path $projectRoot 'src\PhotoSync.cs'
 $sources += 'QrFileReceiver.cs','QrFileDialog.cs','QrFileProtocol.cs','QrIncomingBatch.cs' | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
 $iphoneShared = @('IPhoneMirrorDialog.cs','IPhoneStreamWindow.cs','IPhoneMirrorEngine.cs','IPhoneNetwork.cs') | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
 $sources += $iphoneShared
@@ -106,7 +108,7 @@ Copy-Item -LiteralPath (Join-Path $projectRoot 'docs') -Destination $output -Rec
 $licenses = Join-Path $output 'licenses'
 New-Item -ItemType Directory -Force -Path $licenses | Out-Null
 Copy-Item -LiteralPath (Join-Path $projectRoot 'licenses\scrcpy-LICENSE.txt') -Destination $licenses -Force
-$scrcpyChanges = 'scrcpy-windows-live-resize.patch','scrcpy-recording.patch','scrcpy-privacy.patch','scrcpy-screen-off.patch','scrcpy-mouse.patch','scrcpy-recording.c','scrcpy-recording.h','scrcpy-audio.patch','karina-audio.h','scrcpy-adaptive.patch','AdaptiveBitrate.java' |
+$scrcpyChanges = 'scrcpy-windows-live-resize.patch','scrcpy-recording.patch','scrcpy-privacy.patch','scrcpy-screen-off.patch','scrcpy-mouse.patch','scrcpy-recording.c','scrcpy-recording.h','scrcpy-audio.patch','karina-audio.h','scrcpy-adaptive.patch','AdaptiveBitrate.java','scrcpy-camera.patch','karina-camera.h' |
     ForEach-Object { Join-Path $projectRoot ('scripts\' + $_) }
 Copy-Item -LiteralPath $scrcpyChanges -Destination $licenses -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot 'licenses\VDD-LICENSE.txt'),(Join-Path $projectRoot 'licenses\FFmpeg-LICENSE.txt'),(Join-Path $projectRoot 'licenses\FFmpeg-GPLv3.txt') -Destination $licenses -Force

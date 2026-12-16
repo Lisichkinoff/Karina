@@ -29,6 +29,8 @@
                   ToolTip="Начать запись MP4" AutomationProperties.Name="Начать запись MP4" IsEnabled="False"/>
           <Button x:Name="MirrorPause" Style="{DynamicResource CaptionButton}" Width="25" Focusable="False" ClickMode="Press" Content="&#xE769;"
                   ToolTip="Приостановить показ и запись" AutomationProperties.Name="Приостановить показ и запись" IsEnabled="False"/>
+          <Button x:Name="MirrorQuick" Style="{DynamicResource CaptionButton}" Width="25" Focusable="False" ClickMode="Press" Content="&#xE713;"
+                  ToolTip="Быстрые настройки" AutomationProperties.Name="Быстрые настройки"/>
           <Button x:Name="MirrorStop" Style="{DynamicResource CaptionButton}" Width="25" Focusable="False" ClickMode="Press" Content="&#xE71A;"
                   ToolTip="Остановить трансляцию" AutomationProperties.Name="Остановить трансляцию"/>
           <TextBlock x:Name="MirrorFps" Text="— FPS" FontSize="11" Foreground="{DynamicResource Muted}"

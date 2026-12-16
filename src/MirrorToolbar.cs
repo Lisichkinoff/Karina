@@ -26,8 +26,9 @@ namespace Morror
         const int WindowObject = 0;
         const int ChildSelf = 0;
         const uint KeepSizeOrderAndFocus = 0x0001 | 0x0004 | 0x0010;
-        const int FullWidth = 294;
-        const int CompactWidth = 248;
+        const int CompactWidth = 273;
+        internal static readonly string[] Commands = { "Pin", "Fullscreen", "ScreenOff", "Screenshot", "Annotate", "Record", "Pause", "Fps" };
+        int corner, hidden;
         const int CollapsedWidth = 35;
         readonly Window window;
         readonly Border surface;
@@ -52,7 +53,7 @@ namespace Morror
 
         internal MirrorToolbar(Window settings, IntPtr mirror, Action<bool> pin, Action stop,
             Func<CancellationToken, Task<string>> capture, Func<CancellationToken, Task<string>> annotate,
-            Action openRecordings, Action<string> logError, MirrorRecording recording, bool controlEnabled)
+            Action openRecordings, Action<string> logError, MirrorRecording recording, bool controlEnabled, Action quickSettings)
         {
             this.mirror = mirror;
             this.capture = capture;
@@ -96,6 +97,8 @@ namespace Morror
                 });
             };
             Button("MirrorStop").Click += (sender, args) => stop();
+            Button("MirrorQuick").Click += (sender, args) => quickSettings();
+            window.SizeChanged += (sender, args) => { if (!disposed && corner >= 2) QueuePlacement(); };
             recordingTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
             recordingTimer.Tick += (sender, args) => RenderRecordingTime();
             SetRecordingState(null);
@@ -129,6 +132,14 @@ namespace Morror
             button.Content = pinned ? "\uE77A" : "\uE718";
             button.ToolTip = label;
             AutomationProperties.SetName(button, label);
+        }
+
+        internal void Configure(int placement, int hiddenMask, bool? startCollapsed)
+        {
+            corner = placement;
+            hidden = hiddenMask;
+            if (startCollapsed.HasValue) SetCollapsed(startCollapsed.Value);
+            QueuePlacement();
         }
 
         void SetCollapsed(bool value)
@@ -182,6 +193,7 @@ namespace Morror
             recordingTimer.IsEnabled = status == MirrorRecording.State.Recording && !recording.PrivacyActive;
             RenderRecordingTime();
             if (feedback != null) ShowFeedback(feedback);
+            QueuePlacement();
         }
 
         void RenderRecordingTime()
@@ -291,12 +303,24 @@ namespace Morror
             double scale = GetDpiForWindow(handle) / 96.0;
             if (scale == 0) scale = 1;
             const int margin = 8;
-            bool compact = client.Right < (FullWidth + 2 * margin) * scale;
-            int width = collapsed ? CollapsedWidth : compact ? CompactWidth : FullWidth;
-            Text("MirrorFps").Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+            int width = CompactWidth;
+            for (int i = 0; i < Commands.Length - 1; i++)
+            {
+                string key = Commands[i];
+                bool required = recording != null && (key == "Record" && recording.IsBusy || key == "Pause" && recording.PrivacyActive);
+                bool visible = (hidden & (1 << i)) == 0 || required;
+                Button("Mirror" + key).Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+                if (!visible) width -= 25;
+            }
+            bool fps = (hidden & (1 << (Commands.Length - 1))) == 0 && client.Right >= (width + 46 + 2 * margin) * scale;
+            Text("MirrorFps").Visibility = fps ? Visibility.Visible : Visibility.Collapsed;
+            if (fps) width += 46;
+            if (collapsed) width = CollapsedWidth;
+            else if (recording != null && (recording.IsBusy || recording.LastPath != null || recording.PrivacyActive)) width = Math.Max(width, 248);
             surface.Width = width;
-            int x = origin.X + Math.Max(0, client.Right - (int)Math.Ceiling((width + margin) * scale));
-            int y = origin.Y + (int)Math.Ceiling(margin * scale);
+            int padding = (int)Math.Ceiling(margin * scale);
+            int x = origin.X + ((corner & 1) != 0 ? padding : Math.Max(0, client.Right - (int)Math.Ceiling((width + margin) * scale)));
+            int y = origin.Y + (corner < 2 ? padding : Math.Max(0, client.Bottom - (int)Math.Ceiling((window.ActualHeight + margin) * scale)));
             if (!window.IsVisible)
             {
                 SetWindowPos(handle, IntPtr.Zero, x, y, 0, 0, KeepSizeOrderAndFocus);

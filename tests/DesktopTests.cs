@@ -203,6 +203,7 @@ class DesktopTests
                 Check(((CheckBox)window.FindName("AutoTray")).IsChecked == true, "Auto-hide is enabled in the shipped XAML");
                 Check(((CheckBox)window.FindName("ClipboardSync")).IsChecked == true, "Shared text clipboard is enabled in the shipped UI");
                 CheckSettingsPersistence();
+                await CheckPhotoSync(runtime);
                 await CheckStreamProfiles(runtime);
                 CheckLanguagePersistence();
                 CheckTransferHistoryWithoutDevice();
@@ -262,6 +263,19 @@ class DesktopTests
                 Check(((TextBlock)window.FindName("DeviceResolution")).Text == "1440 × 3120" && ((TextBlock)window.FindName("DeviceModel")).Text == "Galaxy S24", "Selected phone supplies the live device card instead of a fixed brand profile");
                 Check(((ComboBox)window.FindName("Quality")).SelectedIndex == 1 && ((ComboBox)window.FindName("FrameRate")).SelectedIndex == 2, "Shipped balanced mode limits capture to HD and 60 FPS");
                 Snapshot(window, "main-balanced.png");
+                string syncRoot = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ui-sync-" + Guid.NewGuid().ToString("N"));
+                Set(controller, "photos", new PhotoSync(syncRoot, syncRoot, null));
+                Invoke(controller, "RenderAndroidTools");
+                await (Task)Invoke(controller, "TogglePhotos");
+                Check(((Button)window.FindName("TogglePhotos")).Content.ToString() == "Отключить", "Photo sync can be enabled from the connected device card");
+                ((Expander)window.FindName("CameraPanel")).IsExpanded = true;
+                ((Expander)window.FindName("PhotosPanel")).IsExpanded = true;
+                window.UpdateLayout();
+                ((ScrollViewer)window.FindName("MainScroll")).ScrollToEnd();
+                Snapshot(window, "main-camera-photos.png");
+                await (Task)Invoke(controller, "TogglePhotos");
+                ((Expander)window.FindName("CameraPanel")).IsExpanded = false;
+                ((Expander)window.FindName("PhotosPanel")).IsExpanded = false;
                 ((System.Windows.Controls.Button)window.FindName("SettingsNav")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 Check(((StackPanel)window.FindName("SettingsPage")).IsVisible && !((StackPanel)window.FindName("DashboardPage")).IsVisible && ((ComboBox)window.FindName("Quality")).IsVisible, "Settings navigation exposes the existing quality controls and hides the dashboard");
                 Snapshot(window, "main-settings.png");
@@ -443,7 +457,7 @@ class DesktopTests
                 var secondPagePhoto = (RemoteEntry)galleryList.Items[0];
                 galleryList.SelectedItems.Add(secondPagePhoto);
                 var chosen = Field<HashSet<RemoteEntry>>(fileDialog, "selection");
-                Check(chosen.Count == 2 && !((System.Windows.Controls.Button)fileView.FindName("ReceiveClipboard")).IsEnabled &&
+                Check(chosen.Count == 2 && ((System.Windows.Controls.Button)fileView.FindName("ReceiveClipboard")).IsEnabled &&
                     ((System.Windows.Controls.Button)fileView.FindName("ReceiveSave")).Content.ToString().Contains("(2)"),
                     "Batch save includes files selected on different pages");
                 Snapshot(window,"transfer-batch-selection.png");
@@ -451,6 +465,7 @@ class DesktopTests
                 Directory.CreateDirectory(batchFolder);
                 string existing = Path.Combine(batchFolder, "Фото 01.png");
                 File.WriteAllText(existing, "existing file");
+                var selectionCopy = new List<RemoteEntry>(chosen);
                 await (Task)fileDialog.GetType().GetMethod("SaveBatch", Flags).Invoke(fileDialog, new object[] { new List<RemoteEntry>(chosen), batchFolder });
                 Check(File.ReadAllText(existing) == "existing file" && File.Exists(Path.Combine(batchFolder, "Фото 01 (1).png")) &&
                     File.Exists(Path.Combine(batchFolder, secondPagePhoto.Name)) && chosen.Count == 0 &&
@@ -491,6 +506,30 @@ class DesktopTests
                 await Until(() => !Field<bool>(fileDialog,"busy"));
                 Check(((TextBlock)fileView.FindName("TransferStatus")).Text.Contains("размер проверен") && ((System.Windows.Controls.Button)fileView.FindName("OpenSentFile")).IsEnabled, "PNG-only clipboard upload through the actual button confirms delivery and enables opening on the phone without touching the user's clipboard");
                 Snapshot(window, "transfer-success.png");
+                System.Windows.DataObject captured = null;
+                Set(fileDialog, "writeClipboard", (Func<System.Windows.DataObject,System.Threading.CancellationToken,Task>)((data,token) => { captured = data; return Task.FromResult(0); }));
+                await (Task)fileDialog.GetType().GetMethod("SaveMany", Flags).Invoke(fileDialog, new object[] { selectionCopy, batchFolder, true });
+                Check(captured != null && captured.GetFileDropList().Count == 2 && captured.GetFileDropList().Cast<string>().All(File.Exists),
+                    "Multi-file copying builds a Windows clipboard list with both local files");
+                Set(fileDialog, "readClipboard", (Func<System.Windows.IDataObject>)(() => captured));
+                await (Task)Invoke(fileDialog, "SendClipboard");
+                Check(((TextBlock)fileView.FindName("TransferStatus")).Text.Contains("2 из 2"), "The clipboard uploads all files from Windows");
+                var snippet = new System.Windows.DataObject();
+                snippet.SetText("Привет 🌍");
+                Set(fileDialog, "readClipboard", (Func<System.Windows.IDataObject>)(() => snippet));
+                Invoke(fileDialog, "KeepClip");
+                Invoke(fileDialog, "KeepClip");
+                Check(((ComboBox)fileView.FindName("Clips")).Items.Count == 1 && ((System.Windows.Controls.TextBox)fileView.FindName("ClipText")).Text == snippet.GetText(),
+                    "Manual clipboard snippets retain Unicode and remove duplicates");
+                await (Task)Invoke(fileDialog, "SendClipboard");
+                string textFile = Field<TransferReceipt>(fileDialog,"lastSent").Path;
+                string localText = Path.Combine(runtime, "Storage", textFile.Substring("/sdcard/".Length).Replace('/', '\\'));
+                bool imageIncluded;
+                Check(textFile.EndsWith(".txt") && File.ReadAllText(localText) == snippet.GetText() &&
+                    ClipboardTransfer.FileData(localText, out imageIncluded).GetText() == snippet.GetText(),
+                    "Text round-trips via a UTF-8 phone file and the Windows text format");
+                Invoke(fileDialog, "ClearClips");
+                Check(((ComboBox)fileView.FindName("Clips")).Items.Count == 0, "Clipboard snippets can be cleared");
                 var destination = (System.Windows.Controls.Button)fileView.FindName("ChooseDestination");
                 destination.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 var folderHost = (ContentControl)fileView.FindName("TransferDestinationHost");
@@ -605,6 +644,22 @@ class DesktopTests
                 ShowWindowAsync(mirrorHandle, 9); // SW_RESTORE
                 await Until(() => toolbarWindow.IsVisible && IsWindowVisible(toolbarHandle));
                 Check(!mirror.HasExited, "The toolbar hides and returns with the minimized mirror");
+                ((Button)toolbarWindow.FindName("MirrorQuick")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(() => window.IsVisible && ((Expander)window.FindName("QuickSettings")).IsExpanded);
+                Check(!((ComboBox)window.FindName("QuickQuality")).IsEnabled && ((CheckBox)window.FindName("QuickPin")).IsEnabled,
+                    "The gear opens quick settings while respecting live stream locks");
+                await Until(() => ((ScrollViewer)window.FindName("MainScroll")).VerticalOffset > 0);
+                Snapshot(window, "main-quick-settings.png");
+                ((Button)window.FindName("EditToolbar")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                ((ComboBox)window.FindName("BarCorner")).SelectedIndex = 2;
+                ((CheckBox)window.FindName("BarScreenshot")).IsChecked = false;
+                await Until(() => screenshotButton.Visibility == Visibility.Collapsed);
+                Snapshot(window, "main-toolbar.png");
+                ((Button)window.FindName("BarReset")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(() => screenshotButton.Visibility == Visibility.Visible);
+                Check(((ComboBox)window.FindName("BarCorner")).SelectedIndex == 0 && !mirror.HasExited,
+                    "Toolbar visibility and position reset without a stream restart");
+                ((Expander)window.FindName("QuickSettings")).IsExpanded = false;
                 ((Button)window.FindName("LogNav")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var androidStream = journal.Current;
                 androidStream.Report(43, 0);
@@ -927,6 +982,46 @@ class DesktopTests
         finally { File.Delete(path); }
     }
 
+    static async Task CheckPhotoSync(string runtime)
+    {
+        string state = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "sync-" + Guid.NewGuid().ToString("N"));
+        string camera = Path.Combine(runtime, "Storage", "DCIM", "Camera");
+        Directory.CreateDirectory(camera);
+        string adb = Path.Combine(runtime, "adb.exe");
+        var phone = Protocol.ParseDevices("TEST-PHONE device model:Fixture").Single();
+        string name = Guid.NewGuid().ToString("N");
+        string unavailable = Path.Combine(runtime, "Storage", "photo-stats-unavailable");
+        string first = Path.Combine(camera, name + "-old.jpg"), next = Path.Combine(camera, name + ".jpg"), movie = Path.Combine(camera, name + ".mp4");
+        try
+        {
+            File.WriteAllText(first, "old");
+            using (var sync = new PhotoSync(state, state, null))
+            {
+                File.WriteAllText(unavailable, "test");
+                bool refused = false;
+                try { await sync.Enable(adb, phone, phone.Serial); }
+                catch (IOException) { refused = true; }
+                finally { File.Delete(unavailable); }
+                Check(refused && !sync.Any, "Missing photo metadata cannot cause a full import");
+                await sync.Enable(adb, phone, phone.Serial);
+                Check(sync.Enabled(phone.Serial) && !sync.Enabled("OTHER"), "Automatic import is opt-in per phone");
+            }
+            File.WriteAllText(next, "new");
+            File.WriteAllText(movie, "video");
+            using (var sync = new PhotoSync(state, state, null))
+            {
+                await sync.Poll(adb);
+                await sync.Poll(adb);
+                string folder = sync.Folder(phone.Serial);
+                Check(Directory.Exists(folder) && File.ReadAllText(Directory.GetFiles(folder).Single()) == "new",
+                    "Automatic import survives restart and skips existing images, videos and duplicates");
+                sync.Disable(phone.Serial);
+                Check(!sync.Any && File.Exists(next) && Directory.GetFiles(folder).Length == 1, "Disabling sync retains both copies");
+            }
+        }
+        finally { File.Delete(first); File.Delete(next); File.Delete(movie); }
+    }
+
     static async Task CheckStreamProfiles(string runtime)
     {
         string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "profiles-" + Guid.NewGuid().ToString("N") + ".json");
@@ -958,8 +1053,16 @@ class DesktopTests
                         "A legacy phone profile initializes the USB profile");
                     await (Task)Invoke(controller, "FindVideoEncoders");
                     Check(encoder.Items.Count == 5, "The selected phone lists automatic H.264 and only its hardware encoders");
-                    quality.SelectedIndex = 2;
-                    fps.SelectedIndex = 1;
+                    ((ComboBox)window.FindName("CameraFacing")).SelectedIndex = 1;
+                    Invoke(controller, "StartCamera");
+                    await Until(() => Field<bool>(controller, "cameraReady"));
+                    Invoke(controller, "StopCamera");
+                    Check(Field<System.Diagnostics.Process>(controller,"camera") == null, "Dedicated camera starts and stops independently without audio or control");
+                    ((ComboBox)window.FindName("BarCorner")).SelectedIndex = 3;
+                    ((CheckBox)window.FindName("BarAnnotate")).IsChecked = false;
+                    ((ComboBox)window.FindName("QuickQuality")).SelectedIndex = 2;
+                    ((ComboBox)window.FindName("QuickFps")).SelectedIndex = 1;
+                    Check(quality.SelectedIndex == 2 && fps.SelectedIndex == 1, "Quick settings edit the selected stream profile");
                     screenOff.IsChecked = true;
                     encoder.SelectedIndex = 2;
                     ((CheckBox)window.FindName("AutoTray")).IsChecked = false;
@@ -995,7 +1098,8 @@ class DesktopTests
                     encoder.SelectedIndex = 2;
                 }
                 else
-                    Check(quality.SelectedIndex == 2 && fps.SelectedIndex == 1 && screenOff.IsChecked == true
+                    Check(((ComboBox)window.FindName("BarCorner")).SelectedIndex == 3 && ((CheckBox)window.FindName("BarAnnotate")).IsChecked == false
+                        && quality.SelectedIndex == 2 && fps.SelectedIndex == 1 && screenOff.IsChecked == true
                         && ((VideoEncoder)((ComboBoxItem)encoder.SelectedItem).Tag).Codec == "h265",
                         "Restart restores the phone's resolution, FPS, screen power preference and hardware encoder");
 

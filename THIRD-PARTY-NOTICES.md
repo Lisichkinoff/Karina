@@ -4,6 +4,8 @@ Karina использует **scrcpy 5.0.1** от Genymobile. Windows-клиен
 
 Morror является отдельной Windows-оболочкой для scrcpy. Захват экрана, звука и управление Android выполняет scrcpy; интерфейс и дополнительные функции Morror разработаны в этом репозитории. Morror не является официальным продуктом Genymobile или авторов scrcpy.
 
+Для веб-камеры применяются [дополнение к клиенту scrcpy](scripts/scrcpy-camera.patch) и [модуль передачи кадров](scripts/karina-camera.h), совместимый с [форматом очереди OBS Virtual Camera](https://github.com/obsproject/obs-studio/blob/master/plugins/win-dshow/shared-memory-queue.c). Драйвер OBS Virtual Camera устанавливается отдельно и в поставку Karina не входит.
+
 Уведомления об авторских правах scrcpy, сохранённые из официального `LICENSE.txt`:
 
     Copyright (C) 2018 Genymobile

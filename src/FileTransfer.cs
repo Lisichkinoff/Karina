@@ -130,11 +130,12 @@ namespace Morror
         {
             return await Commands.RunCancellable(adb, 120000, token, new[] { "-s", serial }.Concat(args).ToArray());
         }
-        public async Task<List<RemoteEntry>> List(string directory, CancellationToken token)
+        public async Task<List<RemoteEntry>> List(string directory, CancellationToken token, bool requireMetadata = false)
         {
             directory = SharedPath(directory);
             var detailed = await Run(token, "shell", "find " + ShellQuote(directory + "/.") + " -mindepth 1 -maxdepth 1 -exec stat -c '%f|%s|%Y|%n' -- {} +");
             if (detailed.ExitCode == 0) return ParseDetailedListing(directory, detailed.Output);
+            if (requireMetadata) throw new IOException(Localization.Text("Не удалось прочитать данные снимков. Проверьте доступ к DCIM/Camera."));
             var result = await Run(token, "shell", "ls -1pa -- " + ShellQuote(directory));
             if (result.ExitCode != 0) throw new IOException(Localization.Text("Не удалось открыть папку. Проверьте подключение и доступ к общей памяти телефона."));
             return ParseListing(directory, result.Output);

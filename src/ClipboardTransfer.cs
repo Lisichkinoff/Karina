@@ -49,6 +49,16 @@ namespace Morror
             data.SetFileDropList(new StringCollection { path });
             data.SetData("Preferred DropEffect", new MemoryStream(new byte[] { 1,0,0,0 }));
             imageIncluded = false;
+            if (Path.GetExtension(path).Equals(".txt", StringComparison.OrdinalIgnoreCase) && new FileInfo(path).Length <= 1024 * 1024)
+            {
+                try
+                {
+                    var text = File.ReadAllText(path, new System.Text.UTF8Encoding(false, true));
+                    if (text.Length != 0 && !text.Contains("\0")) data.SetText(text);
+                }
+                catch (System.Text.DecoderFallbackException) { }
+                catch (IOException) { }
+            }
             if (FileTransfer.IsImage(path) && new FileInfo(path).Length <= 64L * 1024 * 1024)
             {
                 try

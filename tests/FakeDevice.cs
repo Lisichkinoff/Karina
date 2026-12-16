@@ -129,6 +129,7 @@ class FakeDevice
                 }
                 if (command.StartsWith("find "))
                 {
+                    if (File.Exists(Path.Combine(Storage, "photo-stats-unavailable"))) return 1;
                     string remote = LastShellArgument(command.Substring(0, command.IndexOf(" -mindepth ", StringComparison.Ordinal)));
                     string folder = Local(remote);
                     if (!Directory.Exists(folder)) return 1;
@@ -226,6 +227,14 @@ class FakeDevice
         {
             Console.Error.WriteLine("ERROR: Fixture H.265 encoder refused configuration");
             return 1;
+        }
+        if (args.Contains("--video-source=camera"))
+        {
+            if (!args.Contains("--no-audio") || !args.Contains("--no-control") || !args.Contains("--camera-facing=back")
+                || !args.Contains("--serial=TEST-PHONE") || !args.Contains("--hwdec=disabled")) return 1;
+            Console.WriteLine("INFO: KARINA_CAM preview");
+            Thread.Sleep(15000);
+            return 0;
         }
         Console.WriteLine("INFO: KARINA_REC ready");
         Console.WriteLine("[server] INFO: KARINA_RATE 6000000 4500000");

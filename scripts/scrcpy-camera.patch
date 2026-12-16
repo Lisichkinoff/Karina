@@ -1,0 +1,23 @@
+diff --git a/app/src/screen.c b/app/src/screen.c
+--- a/app/src/screen.c
++++ b/app/src/screen.c
+@@ -14,4 +14,5 @@
+ #include "icon.h"
+ #include "options.h"
+ #include "util/log.h"
++#include "karina-camera.h"
+ #include "util/sdl.h"
+@@ -569,4 +570,5 @@
+ sc_screen_frame_sink_close(struct sc_frame_sink *sink) {
+     struct sc_screen *screen = DOWNCAST(sink);
++    if (screen->camera) karina_camera_close(&karina_webcam);
+     (void) screen;
+ #ifndef NDEBUG
+@@ -580,6 +582,7 @@
+ sc_screen_frame_sink_push(struct sc_frame_sink *sink, const AVFrame *frame) {
+     struct sc_screen *screen = DOWNCAST(sink);
+     assert(screen->video);
++    if (screen->camera) karina_camera_push(frame);
+
+     sc_mutex_lock(&screen->mutex);
+     bool previous_skipped = sc_frame_buffer_has_frame(&screen->fb);

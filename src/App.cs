@@ -13,7 +13,7 @@ using System.Windows.Threading;
 
 namespace Morror
 {
-    public sealed class App
+    public sealed partial class App
     {
         Window window;
         StreamDiagnostics diagnostics;
@@ -96,7 +96,7 @@ namespace Morror
         }
         bool FeatureActive
         {
-            get { return retryingHistory || iPhone != null && iPhone.Active || secondScreen != null && secondScreen.Active || transferPage != null && transferPage.IsTransferring; }
+            get { return camera != null || retryingHistory || iPhone != null && iPhone.Active || secondScreen != null && secondScreen.Active || transferPage != null && transferPage.IsTransferring; }
         }
 
         [STAThread]
@@ -269,6 +269,7 @@ namespace Morror
             Get<Button>("LaterUpdate").Click += (s, e) => Get<Border>("UpdateNotice").Visibility = Visibility.Collapsed;
             Get<TextBlock>("SidebarVersion").Text = "Karina " + AppVersion.Number;
             LoadStreamSettings();
+            InitializeAndroidTools();
             var language = Get<ComboBox>("InterfaceLanguage");
             language.SelectedValue = Localization.Normalize(Localization.Language);
             language.SelectionChanged += (s, e) =>
@@ -380,6 +381,7 @@ namespace Morror
             };
             window.Closing += async (s, e) =>
             {
+                StopCamera();
                 if (!exitRequested && (Running || FeatureActive) && tray != null) { e.Cancel = true; HideToTray(); return; }
                 if (!featuresClosed && (iPhone != null || secondScreen != null || androidShares != null))
                 {
@@ -412,6 +414,7 @@ namespace Morror
                     return;
                 }
                 closing = true; updateLifetime.Cancel(); profileLifetime.Cancel(); if (timer != null) timer.Stop();
+                if (photos != null) photos.Dispose();
                 if (recordingLibrary != null) recordingLibrary.Dispose();
                 StopAllMirrors();
                 if (transferPage != null) transferPage.Close();
@@ -460,6 +463,7 @@ namespace Morror
                 {
                     if (!hiddenToTray) await Refresh();
                     if (androidShares != null) await androidShares.Poll();
+                    if (!closing && ++photoTick % 3 == 0) await PollPhotos();
                 };
                 timer.Start();
                 if (androidShares != null) await androidShares.Poll();
@@ -504,6 +508,7 @@ namespace Morror
                 object value;
                 if (values.TryGetValue(name, out value) && value is bool) Get<CheckBox>(name).IsChecked = (bool)value;
             }
+            RestoreToolbar(values);
             ApplyStreamSettings(values);
             defaultStreamSettings = CaptureStreamSettings();
             RenderStreamProfileLabel();
@@ -579,6 +584,9 @@ namespace Morror
                 values[Localization.SettingsKey] = language;
                 values[StreamSettings.DeviceProfilesKey] = deviceStreamProfiles;
                 foreach (string name in GlobalToggles) values[name] = Get<CheckBox>(name).IsChecked == true;
+                values["BarCorner"] = ToolbarCorner;
+                values["BarHidden"] = HiddenCommands;
+                values["BarCollapsed"] = Get<CheckBox>("BarCollapsed").IsChecked == true;
                 StreamSettings.Save(settingsPath, values);
                 status.Visibility = Visibility.Collapsed;
                 return true;
@@ -925,7 +933,7 @@ namespace Morror
         void HideToTray()
         {
             if (closing || tray == null) return;
-            tray.SetRunning(mirrors.Count);
+            tray.SetRunning(mirrors.Count, camera != null);
             hiddenToTray = true;
             window.Hide();
             if (!trayHintShown) { trayHintShown = true; tray.ExplainHidden(); }
@@ -1061,6 +1069,7 @@ namespace Morror
                 if (transferPage != null) transferPage.Close();
                 transferDevice = device;
                 transferPage = new TransferPage(window, new FileTransfer(Adb, device, transferHistory), device.Label);
+                ((Button)transferPage.Content.FindName("PhotoSettings")).Click += (s,e) => { SelectSetup(SetupTask.Android); Reveal("PhotosPanel"); };
                 host.Content = transferPage.Content;
             }
             bool showFiles = ready || transferring;
@@ -1160,6 +1169,7 @@ namespace Morror
             var device = selector.SelectedItem as Device;
             SelectStreamProfile(device);
             bool ready = device != null && device.Ready;
+            if (transferPage != null && (!ready || !device.SameConnection(transferDevice))) transferPage.ClearClips();
             if (device != null && !device.Wireless) preferredUsbSerial = device.Serial;
             Get<TextBlock>("ConnectionHint").Visibility = device == null ? Visibility.Visible : Visibility.Collapsed;
             Get<TextBlock>("DeviceHint").Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
@@ -1412,7 +1422,9 @@ namespace Morror
                     if (session == SelectedMirror) Get<CheckBox>("AlwaysOnTop").IsChecked = pinned;
                     ApplyPin(session, pinned);
                 }, () => StopMirror(session), token => CaptureMirrorScreen(session.Device, token),
-                    token => EditMirrorScreenshot(session, token), ShowRecordings, AddLog, session.Recording, (bool)session.Settings["Control"]);
+                    token => EditMirrorScreenshot(session, token), ShowRecordings, AddLog, session.Recording, (bool)session.Settings["Control"],
+                    () => OpenQuickSettings(session));
+                session.Toolbar.Configure(ToolbarCorner, HiddenCommands, Get<CheckBox>("BarCollapsed").IsChecked == true);
                 ApplyPin(session, session.Pinned);
                 session.Toolbar.SetFps(session.ActualFps);
             }
@@ -1886,6 +1898,7 @@ namespace Morror
 
         void StopAllMirrors()
         {
+            StopCamera();
             foreach (var previous in interruptedMirrors.ToArray())
                 if (previous.Reconnect != null) previous.Reconnect.Cancel();
             var all = mirrors.Values.ToArray();
@@ -1918,7 +1931,7 @@ namespace Morror
             bool idle = SelectedMirror == null && !starting;
             bool profileReady = streamProfileDevice == null || streamProfileIdentity != null;
             bool canEditProfile = idle && !networkBusy && profileReady;
-            if (tray != null) tray.SetRunning(mirrors.Count);
+            RenderAndroidTools();
             UpdateFilesPage();
             Get<CheckBox>("ClipboardSync").IsEnabled = canEditProfile && Get<CheckBox>("Control").IsChecked == true;
             Get<Button>("StartButton").IsEnabled = idle && !networkBusy && !findingVideoEncoders && device != null && device.Ready && device.Wireless == wifi;

@@ -10,11 +10,13 @@ $screenOffPatch = Join-Path $PSScriptRoot 'scrcpy-screen-off.patch'
 $mousePatch = Join-Path $PSScriptRoot 'scrcpy-mouse.patch'
 $audioPatch = Join-Path $PSScriptRoot 'scrcpy-audio.patch'
 $audioHeader = Join-Path $PSScriptRoot 'karina-audio.h'
+$cameraPatch = Join-Path $PSScriptRoot 'scrcpy-camera.patch'
+$cameraHeader = Join-Path $PSScriptRoot 'karina-camera.h'
 $recordingSource = Join-Path $PSScriptRoot 'scrcpy-recording.c'
 $recordingHeader = Join-Path $PSScriptRoot 'scrcpy-recording.h'
 $output = Join-Path $stage 'scrcpy.exe'
 $stamp = Join-Path $stage 'build.sha256'
-$fingerprint = (Get-FileHash -LiteralPath $patch,$recordingPatch,$privacyPatch,$screenOffPatch,$mousePatch,$audioPatch,$audioHeader,$recordingSource,$recordingHeader,$PSCommandPath).Hash -join ''
+$fingerprint = (Get-FileHash -LiteralPath $patch,$recordingPatch,$privacyPatch,$screenOffPatch,$mousePatch,$audioPatch,$audioHeader,$cameraPatch,$cameraHeader,$recordingSource,$recordingHeader,$PSCommandPath).Hash -join ''
 if (!$Test -and (Test-Path -LiteralPath $output) -and (Test-Path -LiteralPath $stamp) -and
     ([IO.File]::ReadAllText($stamp) -eq $fingerprint)) {
     return $output
@@ -72,6 +74,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Не удалось добавить упра�
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось применить исправление очереди мыши scrcpy.' }
 & git.exe -C $projectRoot apply "--directory=$relativeSource" --whitespace=nowarn $audioPatch
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось применить настройки звука scrcpy.' }
+& git.exe -C $projectRoot apply "--directory=$relativeSource" --whitespace=nowarn $cameraPatch
+if ($LASTEXITCODE -ne 0) { throw 'Не удалось применить поддержку веб-камеры.' }
 
 $include = Join-Path $stage 'include'
 $usbInclude = Join-Path $include 'libusb-1.0'
