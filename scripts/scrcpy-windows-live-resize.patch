@@ -286,7 +286,7 @@ index 993b628..7678d32 100644
 +        if (!interop->texture) {
              return false;
          }
-+        if (sc_interop_is_large_frame(frame_size)) {
++        if (frame_size.width >= 1280 || frame_size.height >= 1280) {
 +            // Alternate destinations so a new copy does not reuse the
 +            // texture sampled by the previous draw. Present the newest one.
 +            d3d11va->spare_texture = sc_interop_d3d11va_create_texture(d3d11va,

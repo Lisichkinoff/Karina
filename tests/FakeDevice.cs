@@ -237,7 +237,7 @@ class FakeDevice
             return 0;
         }
         Console.WriteLine("INFO: KARINA_REC ready");
-        Console.WriteLine("[server] INFO: KARINA_RATE 6000000 4500000");
+        Console.WriteLine("[server] INFO: KARINA_RATE 6000000 4500000 58");
         if (Environment.GetEnvironmentVariable("KARINA_ADAPTIVE_AUDIO") != null)
             Console.WriteLine("INFO: KARINA_AUDIO 70");
         Console.WriteLine("INFO: 43 fps (+2 frames skipped)");

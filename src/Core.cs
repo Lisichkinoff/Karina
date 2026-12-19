@@ -71,8 +71,17 @@ namespace Morror
     {
         public const int NativeQuality = 6;
         static readonly int[] MaxEdges = { 720, 1280, 1920, 2048, 2560, 3840, 0 };
-        static readonly string[] VideoRates = { "4M", "8M", "16M", "20M", "24M", "40M", "32M" };
-        internal static string VideoRate(int quality) { return VideoRates[quality].TrimEnd('M'); }
+        static readonly int[] BaseMbps = { 4, 8, 16, 20, 24, 40, 32 };
+        internal static int TargetMbps(int quality, int fps, bool wireless, bool boost)
+        {
+            int baseline = BaseMbps[quality];
+            if (!boost || fps <= 60) return baseline;
+            // Share the extra bits across frames. Cap the increase at 120 FPS
+            // and leave more headroom on wireless links.
+            int divisor = wireless ? 240 : 120;
+            int extra = (baseline * (Math.Min(fps, 120) - 60) + divisor / 2) / divisor;
+            return Math.Min(wireless ? 40 : 48, baseline + extra);
+        }
         internal static int MaxEdge(int quality) { return MaxEdges[quality]; }
         public static List<Device> ParseDevices(string output)
         {
@@ -129,12 +138,12 @@ namespace Morror
             return null;
         }
 
-        public static string[] MirrorArguments(string serial, int quality, int fps, bool audio, bool control, bool alwaysOnTop = false, bool clipboardSync = true, bool physicalKeyboard = true, bool screenOff = false, bool wireless = false, string videoCodec = "h264", string videoEncoder = null)
+        public static string[] MirrorArguments(string serial, int quality, int fps, bool audio, bool control, bool alwaysOnTop = false, bool clipboardSync = true, bool physicalKeyboard = true, bool screenOff = false, bool wireless = false, string videoCodec = "h264", string videoEncoder = null, bool highFpsBitrate = true)
         {
             if (quality < 0 || quality >= MaxEdges.Length || !new[] { 0, 30, 60, 90, 120, 144, 165, 180, 240 }.Contains(fps)) throw new ArgumentException(Localization.Text("Некорректные параметры трансляции."));
             if (!VideoEncoder.ValidCodec(videoCodec) || videoEncoder != null && !VideoEncoder.ValidName(videoEncoder))
                 throw new ArgumentException(Localization.Text("Некорректные параметры трансляции."));
-            var result = new List<string> { "--serial=" + serial, "--window-title=Karina — Android", "--print-fps", "--video-codec=" + videoCodec, "--video-bit-rate=" + VideoRates[quality] };
+            var result = new List<string> { "--serial=" + serial, "--window-title=Karina — Android", "--print-fps", "--video-codec=" + videoCodec, "--video-bit-rate=" + TargetMbps(quality, fps, wireless, highFpsBitrate) + "M" };
             if (videoEncoder != null)
             {
                 result.Add("--video-encoder=" + videoEncoder);

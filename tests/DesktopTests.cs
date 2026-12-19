@@ -292,14 +292,27 @@ class DesktopTests
                 window.UpdateLayout();
                 Check(((TextBlock)window.FindName("StatsEmpty")).IsVisible,"Log shows an idle state before connecting");
                 var chart = new StreamStats("test", "", 60, true);
+                Check(chart.ReadMirrorTelemetry("KARINA_RATE 8000000 4500000") && !chart.SentFps.HasValue &&
+                    chart.ReadMirrorTelemetry("KARINA_RATE 8000000 4500000 57") && chart.SentFps == 57 &&
+                    !chart.ReadMirrorTelemetry("KARINA_RATE 8000000 4500000 -1") && chart.SentFps == 57,
+                    "Phone FPS telemetry supports older servers and ignores invalid frame counts");
                 for (int i=0; i<140; i++) chart.Report(60, 1);
                 Check(chart.History.Count == 120 && chart.Drops == 140, "Chart history stays bounded without losing totals");
                 chart.Trim(chart.Age.Elapsed.TotalSeconds + 61);
-                Check(chart.History.Count == 0 && !chart.Fps.HasValue, "Chart expires old data instead of reporting stale FPS");
+                Check(chart.History.Count == 0 && !chart.Fps.HasValue && !chart.SentFps.HasValue, "Chart expires old data instead of reporting stale FPS");
                 ((System.Windows.Controls.Button)window.FindName("OverviewNav")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 Check(((StackPanel)window.FindName("DashboardPage")).IsVisible && !((StackPanel)window.FindName("SettingsPage")).IsVisible, "Home navigation restores the connection dashboard");
                 var presets = (ComboBox)window.FindName("StreamPreset"); presets.SelectedIndex = 1;
                 Check(((ComboBox)window.FindName("Quality")).SelectedIndex == 0 && ((ComboBox)window.FindName("FrameRate")).SelectedIndex == 1, "Low heat preset actually selects 720 px and 30 FPS");
+                presets.SelectedValue = "5";
+                Check(((ComboBox)window.FindName("Quality")).SelectedIndex == 1 && ((ComboBox)window.FindName("FrameRate")).SelectedIndex == 4 &&
+                    ((TextBlock)window.FindName("QuickRate")).Text.Contains("12 Мбит/с"), "HD gaming preset and USB bitrate preview");
+                presets.SelectedValue = "6";
+                Check(((ComboBox)window.FindName("Quality")).SelectedIndex == 2 && ((ComboBox)window.FindName("FrameRate")).SelectedIndex == 4 &&
+                    ((TextBlock)window.FindName("InitialRate")).Text.Contains("24 Мбит/с"), "Full HD gaming preset and USB bitrate preview");
+                ((CheckBox)window.FindName("HighFpsBitrate")).IsChecked = false;
+                Check(((TextBlock)window.FindName("QuickRate")).Text.Contains("16 Мбит/с"), "Quick settings reflect disabled bitrate boost");
+                ((CheckBox)window.FindName("HighFpsBitrate")).IsChecked = true;
                 presets.SelectedValue = "4";
                 Check(((ComboBox)window.FindName("Quality")).SelectedIndex == 0 &&
                     ((ComboBox)window.FindName("FrameRate")).SelectedIndex == 2,
@@ -680,6 +693,8 @@ class DesktopTests
                     ((ComboBoxItem)metric.Items[2]).Visibility == Visibility.Visible, "Android charts offer measured skips and video bitrate");
                 metric.SelectedIndex = 2;
                 Check(journal.Current.Bitrate == 4.5 && journal.Current.TargetMbps == 6 && journal.Current.AudioBufferMs == 70 &&
+                    journal.Current.SentFps == 58 && ((TextBlock)window.FindName("StatsDetails")).Text.Contains("С телефона 58 FPS") &&
+                    ((TextBlock)window.FindName("StatsDetails")).Text.Contains("На ПК 43 FPS") &&
                     ((TextBlock)window.FindName("StatsDetails")).Text.Contains("70 мс") && !journal.FilteredText().Contains("KARINA_RATE") &&
                     mirror.StartInfo.Arguments.Contains("karina-adaptive:int=1") && mirror.StartInfo.EnvironmentVariables["KARINA_ADAPTIVE_AUDIO"] == "usb",
                     "The journal separates actual bitrate from target and shows the adaptive audio buffer without flooding the log");
@@ -1068,6 +1083,7 @@ class DesktopTests
                     ((CheckBox)window.FindName("AutoTray")).IsChecked = false;
                     ((CheckBox)window.FindName("AdaptiveAudio")).IsChecked = false;
                     ((CheckBox)window.FindName("AdaptiveBitrate")).IsChecked = false;
+                    ((CheckBox)window.FindName("HighFpsBitrate")).IsChecked = false;
                     ((CheckBox)window.FindName("AutoReconnect")).IsChecked = false;
 
                     File.WriteAllText(reject, "test only");
@@ -1128,6 +1144,10 @@ class DesktopTests
                     {
                         await (Task)Invoke(controller, "Start");
                         var before = CurrentMirror(controller);
+                        Check(((CheckBox)window.FindName("HighFpsBitrate")).IsChecked == true &&
+                            ((TextBlock)window.FindName("QuickRate")).Text.Contains("23 Мбит/с") &&
+                            before.Process.StartInfo.Arguments.Contains("--video-bit-rate=23M"),
+                            "Independent Wi-Fi boost matches preview and launched 90 FPS stream");
                         Check(before.AudioEnabled && before.Process.StartInfo.EnvironmentVariables["KARINA_ADAPTIVE_AUDIO"] == "wifi" &&
                             before.Process.StartInfo.Arguments.Contains("karina-adaptive:int=1"), "Wi-Fi keeps its own audio and bitrate controls");
                         File.WriteAllText(newPort, "test only");
@@ -1136,6 +1156,7 @@ class DesktopTests
                         File.Delete(drop);
                         await Until(() => CurrentMirror(controller) != null && CurrentMirror(controller).Started && !Field<bool>(controller, "starting"));
                         Check(CurrentMirror(controller).Device.Serial == "192.168.1.20:40001" &&
+                            CurrentMirror(controller).Process.StartInfo.Arguments.Contains("--video-bit-rate=23M") &&
                             CurrentMirror(controller).Process.StartInfo.Arguments.Contains("--video-codec=av1") &&
                             ((Device)((ComboBox)window.FindName("Devices")).SelectedItem).Serial == "192.168.1.20:40001",
                             "Reconnect rejects a different phone on the previous address and follows the original Wi-Fi phone to its new port");
@@ -1154,8 +1175,9 @@ class DesktopTests
                     "Editing Wi-Fi does not change the USB profile for the same phone");
                 Check(((CheckBox)window.FindName("AdaptiveAudio")).IsChecked == false &&
                     ((CheckBox)window.FindName("AdaptiveBitrate")).IsChecked == false &&
+                    ((CheckBox)window.FindName("HighFpsBitrate")).IsChecked == false &&
                     ((CheckBox)window.FindName("AutoReconnect")).IsChecked == false,
-                    "All three USB streaming options survive profile switches and restart");
+                    "USB streaming options survive profile switches and restart");
                 window.Close();
                 window = null;
             }

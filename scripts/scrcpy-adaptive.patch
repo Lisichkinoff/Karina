@@ -26,7 +26,7 @@ diff --git a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.jav
 @@ -252,4 +264,6 @@
      private void encode(MediaCodec codec, Streamer streamer) throws IOException {
          MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
-+        AdaptiveBitrate rate = new AdaptiveBitrate(videoBitRate, SystemClock.elapsedRealtime());
++        AdaptiveBitrate rate = new AdaptiveBitrate(videoBitRate, SystemClock.elapsedRealtime(), maxFps);
 +        int currentRate = videoBitRate;
  
          boolean eos;
@@ -63,7 +63,7 @@ diff --git a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.jav
 +                        Ln.w("KARINA_RATE_UNSUPPORTED");
 +                    }
 +                }
-+                Ln.i("KARINA_RATE " + currentRate + " " + rate.measured());
++                Ln.i("KARINA_RATE " + currentRate + " " + rate.measured() + " " + rate.sentFps());
 +            }
          } while (!eos);
      }

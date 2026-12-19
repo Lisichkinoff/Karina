@@ -24,7 +24,7 @@ namespace Morror
         internal long Drops;
         internal double? Fps, Bitrate, Feedback;
         internal double? TargetMbps;
-        internal int? AudioBufferMs;
+        internal int? AudioBufferMs, SentFps;
         internal bool FixedRateOnly;
         double rateTime;
 
@@ -33,10 +33,12 @@ namespace Morror
             int pos = line.IndexOf("KARINA_", StringComparison.Ordinal);
             if (pos < 0) return false;
             string[] fields = line.Substring(pos).Trim().Split(' ');
-            int target, measured;
-            if (fields[0] == "KARINA_RATE" && fields.Length == 3 && int.TryParse(fields[1], out target)
+            int target, measured, sent = 0;
+            if (fields[0] == "KARINA_RATE" && (fields.Length == 3 ||
+                fields.Length == 4 && int.TryParse(fields[3], out sent) && sent >= 0) && int.TryParse(fields[1], out target)
                 && int.TryParse(fields[2], out measured) && target > 0 && measured >= 0)
             {
+                SentFps = fields.Length == 4 ? (int?)sent : null;
                 TargetMbps = target / 1000000.0;
                 Bitrate = measured / 1000000.0;
                 rateTime = Age.Elapsed.TotalSeconds;
@@ -90,7 +92,7 @@ namespace Morror
         {
             while (History.Count > 120 || History.Count > 0 && History.Peek().Time < now - 60) History.Dequeue();
             if (lastSample >= 0 && now - lastSample > 3) { Fps = null; LastDrops = null; }
-            if (Monitor == null && now - rateTime > 3) Bitrate = null;
+            if (Monitor == null && now - rateTime > 3) { Bitrate = null; SentFps = null; }
         }
 
         internal void ReadMonitor(MonitorMetrics current)
@@ -230,6 +232,8 @@ namespace Morror
             if (current.AudioBufferMs.HasValue) details += T(" · Буфер звука ") + current.AudioBufferMs + T(" мс");
             if (current.FixedRateOnly) details += T(" · Кодировщик отклонил смену битрейта");
             if (current.Limit > 0) details += T(" · Лимит ") + current.Limit + " FPS";
+            if (current.SentFps.HasValue) details += T(" · С телефона ") + current.SentFps + " FPS";
+            if (current.TracksDrops && current.Fps.HasValue) details += T(" · На ПК ") + current.Fps.Value.ToString("0.#") + " FPS";
             if (current.TracksDrops) details += T(" · Пропуски ") + current.Drops;
             if (current.Monitor != null)
             {

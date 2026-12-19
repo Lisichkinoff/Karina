@@ -261,14 +261,14 @@ measure_upload(SDL_Renderer *renderer, struct sc_texture *tex,
 }
 
 static bool
-exercise_4k_software_upload(SDL_Renderer *renderer) {
+exercise_software_upload(SDL_Renderer *renderer, int width, int height) {
     struct sc_texture tex;
     if (!sc_texture_init(&tex, renderer, false, SC_HWDEC_MODE_DISABLED)) return false;
     AVFrame *frame = av_frame_alloc();
     bool ok = false;
     if (!frame) goto done;
-    frame->width = 3840;
-    frame->height = 2160;
+    frame->width = width;
+    frame->height = height;
     frame->format = AV_PIX_FMT_YUV420P;
     frame->colorspace = AVCOL_SPC_BT709;
     frame->color_range = AVCOL_RANGE_MPEG;
@@ -286,8 +286,8 @@ exercise_4k_software_upload(SDL_Renderer *renderer) {
 
     double staging_ms = measure_upload(renderer, &tex, frame, false);
     double direct_ms = measure_upload(renderer, &tex, frame, true);
-    printf("4K software upload on this PC: SDL staging %.2f ms, direct %.2f ms per frame\n",
-           staging_ms, direct_ms);
+    printf("%dx%d software upload on this PC: SDL staging %.3f ms, selected path %.3f ms per frame\n",
+           width, height, staging_ms, direct_ms);
     ok = staging_ms >= 0 && direct_ms >= 0;
 
 done:
@@ -297,14 +297,13 @@ done:
 }
 
 static bool
-exercise_4k_d3d11va_textures(SDL_Renderer *renderer) {
+exercise_d3d11va_textures(SDL_Renderer *renderer, UINT width, UINT height) {
     ID3D11Device *device = SDL_GetPointerProperty(SDL_GetRendererProperties(renderer),
                              SDL_PROP_RENDERER_D3D11_DEVICE_POINTER, NULL);
     if (!device) {
-        puts("4K hardware texture test skipped (no D3D11 device)");
+        puts("Hardware texture test skipped (no D3D11 device)");
         return true;
     }
-    const UINT width = 3840, height = 2160;
     D3D11_TEXTURE2D_DESC desc = {
         .Width = width, .Height = height, .MipLevels = 1, .ArraySize = 1,
         .Format = DXGI_FORMAT_NV12, .SampleDesc = {1, 0}, .Usage = D3D11_USAGE_DEFAULT,
@@ -316,9 +315,9 @@ exercise_4k_d3d11va_textures(SDL_Renderer *renderer) {
     D3D11_SUBRESOURCE_DATA source = {.pSysMem = pixels, .SysMemPitch = width};
     ID3D11Texture2D *surface = NULL;
     HRESULT result = ID3D11Device_CreateTexture2D(device, &desc, &source, &surface);
-    SDL_free(pixels);
     if (FAILED(result)) {
-        puts("4K hardware texture test skipped (NV12 surface unavailable)");
+        SDL_free(pixels);
+        puts("Hardware texture test skipped (NV12 surface unavailable)");
         return true;
     }
 
@@ -336,22 +335,33 @@ exercise_4k_d3d11va_textures(SDL_Renderer *renderer) {
             .colorspace = AVCOL_SPC_BT709, .color_range = AVCOL_RANGE_MPEG,
             .data = {(uint8_t *) surface}, .hw_frames_ctx = metadata,
         };
-        Uint8 first[4], second[4];
+        Uint8 first[4], second[4], third[4];
         if (sc_texture_update(&tex, &frame)) {
             SDL_Texture *previous = sc_texture_get(&tex);
+            // Change the source luminance. Rotation must present the newest
+            // image immediately, including when reusing the first texture.
+            ID3D11DeviceContext *ctx = NULL;
+            ID3D11Device_GetImmediateContext(device, &ctx);
+            memset(pixels, 200, width * height);
+            ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *) surface,
+                                                  0, NULL, pixels, width, 0);
+            ID3D11DeviceContext_Release(ctx);
             ok = read_rendered_pixel(renderer, previous, first)
               && sc_texture_update(&tex, &frame)
               && sc_texture_get(&tex) != previous
               && read_rendered_pixel(renderer, sc_texture_get(&tex), second)
-              && memcmp(first, second, sizeof(first)) == 0
+              && second[0] > first[0] + 50
               && sc_texture_update(&tex, &frame)
-              && sc_texture_get(&tex) == previous;
+              && sc_texture_get(&tex) == previous
+              && read_rendered_pixel(renderer, previous, third)
+              && memcmp(second, third, sizeof(second)) == 0;
         }
     }
     av_buffer_unref(&metadata);
     if (initialized) sc_texture_destroy(&tex);
     ID3D11Texture2D_Release(surface);
-    printf("4K hardware texture rotation: %s\n", ok ? "PASS" : "FAIL");
+    SDL_free(pixels);
+    printf("%ux%u hardware texture rotation: %s\n", width, height, ok ? "PASS" : "FAIL");
     return ok;
 }
 
@@ -429,10 +439,14 @@ main(void) {
     bool video_upload = true;
     const char *renderer_name = SDL_GetRendererName(screen.renderer);
     if (renderer_name && strcmp(renderer_name, "direct3d11") == 0) {
-        video_upload = exercise_4k_software_upload(screen.renderer)
-                    && exercise_4k_d3d11va_textures(screen.renderer);
+        const UINT sizes[][2] = {{576, 1280}, {1280, 720}, {864, 1920}, {3840, 2160}};
+        for (size_t i = 0; video_upload && i < SDL_arraysize(sizes); ++i) {
+            UINT width = sizes[i][0], height = sizes[i][1];
+            video_upload = exercise_software_upload(screen.renderer, width, height)
+                        && exercise_d3d11va_textures(screen.renderer, width, height);
+        }
     } else {
-        puts("4K texture tests skipped (Direct3D 11 renderer unavailable)");
+        puts("Texture tests skipped (Direct3D 11 renderer unavailable)");
     }
     av_frame_free(&frame);
     screen.frame_sink.ops->close(&screen.frame_sink);

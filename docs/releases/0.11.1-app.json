@@ -1,0 +1,12 @@
+{
+  "en": [
+    "Choose HD or Full HD gaming presets with a 120 FPS limit.",
+    "Boost bitrate above 60 FPS and adapt to recurring delays on fast streams.",
+    "Compare the frame rates sent by Android and displayed on the PC in the log."
+  ],
+  "ru": [
+    "Выбирайте игровые режимы HD и Full HD с лимитом 120 FPS.",
+    "Повышайте битрейт выше 60 FPS. Адаптация учитывает частоту кадров.",
+    "Сравнивайте в журнале частоту кадров с телефона и на ПК."
+  ]
+}

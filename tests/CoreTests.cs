@@ -79,6 +79,17 @@ class CoreTests
                 Check(stream.Contains("--max-fps=" + fps) && stream.Contains("--print-fps") && !stream.Contains("--no-audio"), fps + " FPS reaches the engine with live FPS reporting and audio");
             }
             Check(Reject(() => Protocol.MirrorArguments("PIXEL8", 1, 119, true, true)), "Unsupported frame rate is rejected");
+            foreach (bool wireless in new[] { false, true })
+            {
+                var fast = Protocol.MirrorArguments("PHONE", 2, 120, true, true, wireless: wireless);
+                Check(fast.Contains("--video-bit-rate=" + (wireless ? "20M" : "24M")) && fast.Contains("--max-fps=120")
+                    && !fast.Any(a => a.StartsWith("--video-buffer=")), "120 FPS stream scales bandwidth without buffering video");
+                Check(Protocol.MirrorArguments("PHONE", 2, 120, true, true, wireless: wireless, highFpsBitrate: false)
+                    .Contains("--video-bit-rate=16M"), "High FPS boost can be disabled per connection");
+                Check(Protocol.TargetMbps(2, 90, wireless, true) == (wireless ? 18 : 20)
+                    && Protocol.TargetMbps(5, 240, wireless, true) == (wireless ? 40 : 48)
+                    && Protocol.TargetMbps(2, 0, wireless, true) == 16, "Intermediate, capped and unlimited bitrate targets");
+            }
             Check(!Protocol.MirrorArguments("PHONE", Protocol.NativeQuality, 0, true, true).Any(a => a.StartsWith("--max-fps")), "Device FPS mode does not impose a software capture limit");
             int[] edges = { 720, 1280, 1920, 2048, 2560, 3840 };
             for (int quality = 0; quality < edges.Length; quality++)

@@ -5,6 +5,7 @@ package com.genymobile.scrcpy.video;
 final class AdaptiveBitrate {
     private final int ceiling;
     private final int floor;
+    private final int slowWriteMs;
     private long start;
     private long bytes;
     private long blocked;
@@ -12,25 +13,34 @@ final class AdaptiveBitrate {
     private int congestion;
     private int stable;
     private int measured;
+    private int frames;
+    private int sentFps;
     private int target;
 
-    AdaptiveBitrate(int ceiling, long nowMs) {
+    AdaptiveBitrate(int ceiling, long nowMs, float maxFps) {
         this.ceiling = ceiling;
+        // Two frame intervals at high refresh rates. Keep the original
+        // threshold for automatic and standard modes, and ignore brief jitter.
+        slowWriteMs = maxFps > 60 ? Math.max(12, (int) Math.ceil(2000.0 / maxFps)) : 35;
         floor = Math.min(ceiling, Math.max(1000000, ceiling / 4));
         target = ceiling;
         start = nowMs;
     }
 
     int measured() { return measured; }
+    int sentFps() { return sentFps; }
 
     // Zero means the sampling interval is still open.
     int sample(long nowMs, long writeMs, int size) {
         bytes += size;
         blocked += writeMs;
-        if (writeMs >= 35) slowWrites++;
+        frames++;
+        if (writeMs >= slowWriteMs) slowWrites++;
         long elapsed = nowMs - start;
         if (elapsed < 1000) return 0;
         measured = (int) Math.min(Integer.MAX_VALUE, bytes * 8000L / elapsed);
+        sentFps = (int) ((frames * 1000L + elapsed / 2) / elapsed);
+        frames = 0;
         boolean overloaded = blocked * 100 >= elapsed * 35 || slowWrites >= 3;
         boolean clear = blocked * 10 < elapsed && slowWrites == 0;
         congestion = overloaded ? congestion + 1 : 0;

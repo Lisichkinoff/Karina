@@ -59,9 +59,9 @@ namespace Morror
         string preferredLanguage;
         static readonly string[] SelectionSettings = { "Quality", "FrameRate", "KeyboardMode" };
         const int CustomPreset = 3;
-        static readonly int[] PresetQuality = { 1, 0, 2, -1, 0 };
-        static readonly int[] PresetFrameRate = { 2, 1, 2, -1, 2 };
-        static readonly string[] ProfileToggles = { "ScreenOff", "Control", "ClipboardSync", "Audio", "AdaptiveBitrate", "AdaptiveAudio", "AutoReconnect" };
+        static readonly int[] PresetQuality = { 1, 0, 2, -1, 0, 1, 2 };
+        static readonly int[] PresetFrameRate = { 2, 1, 2, -1, 2, 4, 4 };
+        static readonly string[] ProfileToggles = { "ScreenOff", "Control", "ClipboardSync", "Audio", "AdaptiveBitrate", "HighFpsBitrate", "AdaptiveAudio", "AutoReconnect" };
         static readonly string[] GlobalToggles = { "AlwaysOnTop", "AutoTray" };
         AppUpdate availableUpdate;
         public App() : this("Local\\Morror.ShowSettings", true, StreamSettings.UserPath) { }
@@ -279,7 +279,8 @@ namespace Morror
                 Get<TextBlock>("LanguageStatus").Visibility = Visibility.Collapsed;
             };
             Get<Button>("ApplyLanguage").Click += (s, e) => ApplyLanguage();
-            Get<ComboBox>("FrameRate").SelectionChanged += (s, e) => UpdateFrameRateSummary();
+            Get<CheckBox>("HighFpsBitrate").Checked += (s, e) => UpdateFrameRateSummary();
+            Get<CheckBox>("HighFpsBitrate").Unchecked += (s, e) => UpdateFrameRateSummary();
             Get<ComboBox>("Quality").SelectionChanged += (s, e) => VideoSettingChanged();
             Get<ComboBox>("FrameRate").SelectionChanged += (s, e) => VideoSettingChanged();
             Get<ComboBox>("VideoEncoder").SelectionChanged += (s, e) => SaveStreamSettings();
@@ -489,6 +490,7 @@ namespace Morror
 
         void VideoSettingChanged()
         {
+            UpdateFrameRateSummary();
             if (applyingPreset) return;
             if (SelectedPreset() != CustomPreset) SelectPreset(CustomPreset);
             else SaveStreamSettings();
@@ -606,6 +608,7 @@ namespace Morror
 
         void RenderStreamProfileLabel()
         {
+            UpdateFrameRateSummary();
             string label = streamProfileDevice == null ? Localization.Text("Профиль по умолчанию")
                 : streamProfileIdentity == null ? Localization.Text("Загрузка профиля телефона…")
                 : string.Format(Localization.Text("Профиль телефона · {0}"), streamProfileDevice.Label);
@@ -1152,6 +1155,7 @@ namespace Morror
         {
             bool changed = wifi != wireless;
             wifi = wireless;
+            UpdateFrameRateSummary();
             if (changed) Get<ComboBox>("Devices").ItemsSource = null;
             Get<StackPanel>("WifiPanel").Visibility = wifi ? Visibility.Visible : Visibility.Collapsed;
             Get<Button>("UsbButton").Tag = wifi ? null : "Selected";
@@ -1193,6 +1197,13 @@ namespace Morror
         void UpdateFrameRateSummary()
         {
             int fps = SelectedFrameRate();
+            int quality = Get<ComboBox>("Quality").SelectedIndex;
+            if (quality < 0) return;
+            bool boost = Get<CheckBox>("HighFpsBitrate").IsChecked == true;
+            bool wireless = streamProfileDevice != null ? streamProfileDevice.Wireless : wifi;
+            int rate = Protocol.TargetMbps(quality, fps, wireless, boost);
+            string hint = Localization.Text("Стартовый битрейт · ") + rate + Localization.Text(" Мбит/с");
+            Get<TextBlock>("InitialRate").Text = Get<TextBlock>("QuickRate").Text = hint;
             Get<TextBlock>("ProfileFps").Text = fps == 0 ? Localization.Text("Без лимита") : fps + " FPS";
             Get<TextBlock>("FpsHint").Text = fps == 0 ? Localization.Text("Реальная частота зависит от контента и захвата телефона.") : Localization.Text("До ") + fps + Localization.Text(" FPS, если экран и захват телефона поддерживают эту частоту.");
         }
@@ -1563,7 +1574,8 @@ namespace Morror
             {
                 var args = Protocol.MirrorArguments(device.Serial, (int)settings["Quality"], fps, audio, (bool)settings["Control"],
                     (bool)settings["AlwaysOnTop"], (bool)settings["ClipboardSync"], (int)settings["KeyboardMode"] == 0,
-                    (bool)settings["ScreenOff"], device.Wireless, encoder == null ? "h264" : encoder.Codec, encoder == null ? null : encoder.Name);
+                    (bool)settings["ScreenOff"], device.Wireless, encoder == null ? "h264" : encoder.Codec, encoder == null ? null : encoder.Name,
+                    (bool)settings["HighFpsBitrate"]);
                 for (int i = 0; i < args.Length; i++)
                     if (args[i].StartsWith("--window-title=", StringComparison.Ordinal))
                         args[i] = "--window-title=Karina — " + device.Model + " · " + device.Serial;
@@ -1607,7 +1619,7 @@ namespace Morror
                 session.Stats = diagnostics.Start(session.Name,
                     (encoder == null ? "H.264" : encoder.CodecLabel) +
                     (edge == 0 ? Localization.Text(" · Родное разрешение") : Localization.Text(" · До ") + edge + " px"), fps, true);
-                session.Stats.TargetMbps = int.Parse(Protocol.VideoRate(quality));
+                session.Stats.TargetMbps = Protocol.TargetMbps(quality, fps, device.Wireless, (bool)settings["HighFpsBitrate"]);
                 UpdateActiveMirrors(session);
                 process.BeginOutputReadLine(); process.BeginErrorReadLine();
                 UpdateButtons();
@@ -1943,7 +1955,7 @@ namespace Morror
             Get<Button>("StopButton").IsEnabled = SelectedMirror != null;
             foreach (string name in new[] { "PairButton", "ConnectButton", "QrButton", "Devices", "UsbButton", "WifiButton" }) Get<Control>(name).IsEnabled = !starting && !networkBusy;
             Get<Button>("UsbWifiButton").IsEnabled = !Running && !starting && !networkBusy;
-            foreach (string name in SelectionSettings.Concat(new[] { "StreamPreset", "Audio", "Control", "AdaptiveBitrate", "AutoReconnect" })) Get<Control>(name).IsEnabled = canEditProfile;
+            foreach (string name in SelectionSettings.Concat(new[] { "StreamPreset", "Audio", "Control", "AdaptiveBitrate", "HighFpsBitrate", "AutoReconnect" })) Get<Control>(name).IsEnabled = canEditProfile;
             Get<CheckBox>("AdaptiveAudio").IsEnabled = canEditProfile && Get<CheckBox>("Audio").IsChecked == true;
             Get<ComboBox>("KeyboardMode").IsEnabled = canEditProfile && Get<CheckBox>("Control").IsChecked == true;
             Get<CheckBox>("ScreenOff").IsEnabled = canEditProfile && Get<CheckBox>("Control").IsChecked == true;

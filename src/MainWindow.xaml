@@ -434,6 +434,8 @@
                     <ComboBoxItem Tag="1" Content="Меньше нагрев · 720 px / 30 FPS"/>
                     <ComboBoxItem Tag="2" Content="Чётко · Full HD / 60 FPS"/>
                     <ComboBoxItem Tag="4" Content="Плавно · 720 px / 60 FPS"/>
+                    <ComboBoxItem Tag="5" Content="Игры · HD / 120 FPS"/>
+                    <ComboBoxItem Tag="6" Content="Игры · Full HD / 120 FPS"/>
                     <ComboBoxItem Tag="3" Content="Свои настройки"/>
                   </ComboBox>
                   <CheckBox x:Name="Audio" Content="Звук на ПК" IsChecked="True" Margin="0,12,0,0"/>
@@ -444,6 +446,7 @@
                       <ComboBox x:Name="QuickQuality" AutomationProperties.Name="Разрешение трансляции"/>
                       <TextBlock Text="Частота кадров" Style="{StaticResource Label}" Margin="0,10,0,6"/>
                       <ComboBox x:Name="QuickFps" AutomationProperties.Name="Частота кадров"/>
+                      <TextBlock x:Name="QuickRate" FontSize="13" Foreground="{StaticResource Muted}" Margin="0,7,0,0" TextWrapping="Wrap"/>
                       <CheckBox x:Name="QuickControl" Content="Мышь и клавиатура" Margin="0,12,0,0"/>
                       <CheckBox x:Name="QuickClipboard" Content="Общий текстовый буфер" Margin="0,10,0,0"/>
                       <CheckBox x:Name="QuickAdaptive" Content="Адаптивный битрейт" Margin="0,10,0,0"/>
@@ -517,10 +520,12 @@
               <TextBlock x:Name="SettingsSaveStatus" Text="Не удалось сохранить настройки. Подробности в журнале." Foreground="#F7AFBD" Visibility="Collapsed" Margin="0,0,0,12"/>
 
                 <TextBlock Text="Разрешение" Style="{StaticResource Label}"/>
-                <ComboBox x:Name="Quality" SelectedIndex="1" AutomationProperties.Name="Разрешение трансляции"><ComboBoxItem Content="720 px · 4 Мбит/с"/><ComboBoxItem Content="HD · 1280 px / 8 Мбит/с"/><ComboBoxItem Content="Full HD · 1920 px / 16 Мбит/с"/><ComboBoxItem Content="2K · 2048 px / 20 Мбит/с"/><ComboBoxItem Content="QHD · 2560 px / 24 Мбит/с"/><ComboBoxItem Content="4K · 3840 px / 40 Мбит/с"/><ComboBoxItem Content="Исходное · 32 Мбит/с"/></ComboBox>
+                <ComboBox x:Name="Quality" SelectedIndex="1" AutomationProperties.Name="Разрешение трансляции"><ComboBoxItem Content="720 px"/><ComboBoxItem Content="HD · 1280 px"/><ComboBoxItem Content="Full HD · 1920 px"/><ComboBoxItem Content="2K · 2048 px"/><ComboBoxItem Content="QHD · 2560 px"/><ComboBoxItem Content="4K · 3840 px"/><ComboBoxItem Content="Исходное"/></ComboBox>
                 <TextBlock Text="Частота кадров" Style="{StaticResource Label}" Margin="0,12,0,8"/>
                 <ComboBox x:Name="FrameRate" SelectedIndex="2" AutomationProperties.Name="Частота кадров"><ComboBoxItem Content="Без ограничения" Tag="0"/><ComboBoxItem Content="30 FPS" Tag="30"/><ComboBoxItem Content="60 FPS" Tag="60"/><ComboBoxItem Content="90 FPS" Tag="90"/><ComboBoxItem Content="120 FPS" Tag="120"/><ComboBoxItem Content="144 FPS" Tag="144"/><ComboBoxItem Content="165 FPS" Tag="165"/><ComboBoxItem Content="180 FPS" Tag="180"/><ComboBoxItem Content="240 FPS" Tag="240"/></ComboBox>
-                <TextBlock x:Name="FpsHint" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,7,0,14"/>
+                <TextBlock x:Name="FpsHint" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,7,0,14" TextWrapping="Wrap"/>
+                <CheckBox x:Name="HighFpsBitrate" Content="Повышать битрейт выше 60 FPS" IsChecked="True" Margin="0,0,0,6"/>
+                <TextBlock x:Name="InitialRate" FontSize="13" Foreground="{StaticResource Muted}" Margin="0,0,0,14" TextWrapping="Wrap"/>
                 <TextBlock Text="Видеокодировщик" Style="{StaticResource Label}" Margin="0,0,0,8"/>
                 <Grid>
                   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
