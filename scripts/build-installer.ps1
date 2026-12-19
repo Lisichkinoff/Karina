@@ -12,7 +12,7 @@ if (!$SkipBuild) { & (Join-Path $projectRoot 'build.ps1') -OutputDirectory $payl
 $executable = Join-Path $payload 'Karina.exe'
 if (!(Test-Path -LiteralPath $executable)) { throw "Не найдена сборка Karina $version." }
 if ([System.Diagnostics.FileVersionInfo]::GetVersionInfo($executable).FileVersion -ne "$version.0") { throw 'Версия сборки Karina не совпадает с версией установщика.' }
-$recipe = Join-Path $projectRoot 'installer\Morror.iss'
+$recipe = Join-Path $projectRoot 'installer\Karina.iss'
 $temporary = Join-Path $projectRoot 'test-output'
 New-Item -ItemType Directory -Force -Path $temporary | Out-Null
 $manifest = Join-Path $temporary 'installer-payload.iss'

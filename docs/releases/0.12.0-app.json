@@ -1,0 +1,12 @@
+{
+  "en": [
+    "Test Android video encoders and save the best result for USB or Wi-Fi.",
+    "Set bitrate limits, choose a decoder or enable low latency.",
+    "Adjust color and sharpness on the PC and inspect performance in the log."
+  ],
+  "ru": [
+    "Сравнивайте кодировщики Android и сохраняйте лучший вариант для USB или Wi-Fi.",
+    "Задавайте границы битрейта, выбирайте декодер и режим минимальной задержки.",
+    "Настраивайте цвет и резкость на ПК. Подробнее о производительности смотрите в журнале."
+  ]
+}

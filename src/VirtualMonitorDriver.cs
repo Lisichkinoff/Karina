@@ -10,7 +10,7 @@ using System.Security.AccessControl;
 using System.Threading;
 using Microsoft.Win32;
 
-namespace Morror
+namespace Karina
 {
     public static class VirtualMonitorDriver
     {
@@ -268,8 +268,8 @@ namespace Morror
                     throw new IOException(Localization.Text("Сеанс Karina уже завершён."));
                 // Open a handle now so PID reuse cannot keep the driver enabled.
                 using (var parentExited = new EventWaitHandle(false, EventResetMode.ManualReset))
-                using (var ended = EventWaitHandle.OpenExisting(@"Local\Morror.MonitorStopped." + signalId, EventWaitHandleRights.Synchronize))
-                using (var ready = EventWaitHandle.OpenExisting(@"Local\Morror.MonitorReady." + signalId, EventWaitHandleRights.Modify))
+                using (var ended = EventWaitHandle.OpenExisting(@"Local\Karina.MonitorStopped." + signalId, EventWaitHandleRights.Synchronize))
+                using (var ready = EventWaitHandle.OpenExisting(@"Local\Karina.MonitorReady." + signalId, EventWaitHandleRights.Modify))
                 {
                     parentExited.SafeWaitHandle = new Microsoft.Win32.SafeHandles.SafeWaitHandle(parent.Handle, false);
                     var stop = new WaitHandle[] { parentExited, ended };

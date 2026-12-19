@@ -55,6 +55,43 @@
       </Setter>
     </Style>
     <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/></Style>
+    <Style x:Key="RateRail" TargetType="RepeatButton">
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="RepeatButton">
+          <Grid Background="Transparent"><Border Height="5" CornerRadius="2.5" Background="{TemplateBinding Background}"/></Grid>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
+    <Style TargetType="Slider">
+      <Setter Property="Height" Value="24"/>
+      <Setter Property="IsMoveToPointEnabled" Value="True"/>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="Slider">
+          <Grid Background="Transparent">
+            <Border Height="5" CornerRadius="2.5" Background="#524D65"/>
+            <Track x:Name="PART_Track">
+              <Track.DecreaseRepeatButton>
+                <RepeatButton Command="Slider.DecreaseLarge" Style="{StaticResource RateRail}" Background="#B49BEF"/>
+              </Track.DecreaseRepeatButton>
+              <Track.Thumb>
+                <Thumb Width="18" Height="18" Cursor="Hand">
+                  <Thumb.Template><ControlTemplate TargetType="Thumb">
+                    <Ellipse Fill="#D2BEFF" Stroke="#312D40" StrokeThickness="2"/>
+                  </ControlTemplate></Thumb.Template>
+                </Thumb>
+              </Track.Thumb>
+              <Track.IncreaseRepeatButton>
+                <RepeatButton Command="Slider.IncreaseLarge" Style="{StaticResource RateRail}" Background="Transparent"/>
+              </Track.IncreaseRepeatButton>
+            </Track>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
     <Style x:Key="FileBrowserList" TargetType="ListBox">
       <Setter Property="ScrollViewer.CanContentScroll" Value="True"/>
       <Setter Property="Template">
@@ -524,6 +561,12 @@
                 <TextBlock Text="Частота кадров" Style="{StaticResource Label}" Margin="0,12,0,8"/>
                 <ComboBox x:Name="FrameRate" SelectedIndex="2" AutomationProperties.Name="Частота кадров"><ComboBoxItem Content="Без ограничения" Tag="0"/><ComboBoxItem Content="30 FPS" Tag="30"/><ComboBoxItem Content="60 FPS" Tag="60"/><ComboBoxItem Content="90 FPS" Tag="90"/><ComboBoxItem Content="120 FPS" Tag="120"/><ComboBoxItem Content="144 FPS" Tag="144"/><ComboBoxItem Content="165 FPS" Tag="165"/><ComboBoxItem Content="180 FPS" Tag="180"/><ComboBoxItem Content="240 FPS" Tag="240"/></ComboBox>
                 <TextBlock x:Name="FpsHint" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,7,0,14" TextWrapping="Wrap"/>
+                <CheckBox x:Name="ManualRate" Content="Задать битрейт вручную" Margin="0,0,0,8"/>
+                  <DockPanel x:Name="ManualMbpsRow" Margin="0,6" LastChildFill="True">
+                    <TextBlock Text="Битрейт, Мбит/с" Width="155" VerticalAlignment="Center"/>
+                    <TextBlock DockPanel.Dock="Right" x:Name="ManualMbpsValue" Width="65" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF"/>
+                    <Slider x:Name="ManualMbps" Minimum="1" Maximum="100" Value="16" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" Foreground="{StaticResource Accent}" AutomationProperties.Name="Битрейт, Мбит/с"/>
+                  </DockPanel>
                 <CheckBox x:Name="HighFpsBitrate" Content="Повышать битрейт выше 60 FPS" IsChecked="True" Margin="0,0,0,6"/>
                 <TextBlock x:Name="InitialRate" FontSize="13" Foreground="{StaticResource Muted}" Margin="0,0,0,14" TextWrapping="Wrap"/>
                 <TextBlock Text="Видеокодировщик" Style="{StaticResource Label}" Margin="0,0,0,8"/>
@@ -535,7 +578,75 @@
                 </Grid>
                 <TextBlock x:Name="VideoEncoderHint" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,7,0,14" TextWrapping="Wrap"
                            AutomationProperties.LiveSetting="Polite"/>
+                <TextBlock Text="Декодирование на ПК" Style="{StaticResource Label}"/>
+                <ComboBox x:Name="DecoderMode" SelectedIndex="0" AutomationProperties.Name="Декодирование на ПК" Margin="0,0,0,12">
+                  <ComboBoxItem Content="Автоматически"/>
+                  <ComboBoxItem Content="Видеокарта · Direct3D 11"/>
+                  <ComboBoxItem Content="Процессор · FFmpeg"/>
+                </ComboBox>
+                <Expander x:Name="PerformancePanel" Header="Тест производительности" Margin="0,0,0,10">
+                  <StackPanel Margin="0,4,0,6">
+                    <TextBlock Text="Откройте на телефоне видео или игру. Karina по очереди покажет экран на ПК без звука и управления. Поддерживайте одинаковое движение во время всех проб." Foreground="{StaticResource Muted}" FontSize="13"/>
+                    <WrapPanel Margin="0,10,0,4">
+                      <Button x:Name="TestPerformance" Content="Проверить производительность" Margin="0,0,8,4"/>
+                      <Button x:Name="ApplyPerformance" Content="Применить рекомендацию" Visibility="Collapsed" Margin="0,0,0,4"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="TestProgress" Foreground="#CDBBFF" AutomationProperties.LiveSetting="Polite"/>
+                    <TextBlock x:Name="TestResults" Margin="0,5,0,0" FontSize="13"/>
+                  </StackPanel>
+                </Expander>
+                <Expander x:Name="PicturePanel" Header="Изображение" Margin="0,0,0,12">
+                  <StackPanel Margin="0,5,0,6">
+                    <TextBlock Text="Фильтры Direct3D 11 действуют только на окно трансляции. Изменения видны со следующего кадра." Foreground="{StaticResource Muted}" FontSize="13"/>
+                    <ComboBox x:Name="PicturePreset" AutomationProperties.Name="Профиль изображения" SelectedIndex="0" Margin="0,10,0,6">
+                      <ComboBoxItem Content="Стандартный"/>
+                      <ComboBoxItem Content="Насыщенный"/>
+                      <ComboBoxItem Content="Кино"/>
+                      <ComboBoxItem Content="Игровой"/>
+                      <ComboBoxItem Content="Свои настройки"/>
+                    </ComboBox>
+                  <DockPanel x:Name="BrightnessRow" Margin="0,6" LastChildFill="True">
+                    <TextBlock Text="Яркость" Width="155" VerticalAlignment="Center"/>
+                    <TextBlock DockPanel.Dock="Right" x:Name="BrightnessValue" Width="65" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF"/>
+                    <Slider x:Name="Brightness" Minimum="-100" Maximum="100" Value="0" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" Foreground="{StaticResource Accent}" AutomationProperties.Name="Яркость"/>
+                  </DockPanel>
+                  <DockPanel x:Name="ContrastRow" Margin="0,6" LastChildFill="True">
+                    <TextBlock Text="Контрастность" Width="155" VerticalAlignment="Center"/>
+                    <TextBlock DockPanel.Dock="Right" x:Name="ContrastValue" Width="65" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF"/>
+                    <Slider x:Name="Contrast" Minimum="0" Maximum="200" Value="100" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" Foreground="{StaticResource Accent}" AutomationProperties.Name="Контрастность"/>
+                  </DockPanel>
+                  <DockPanel x:Name="SaturationRow" Margin="0,6" LastChildFill="True">
+                    <TextBlock Text="Насыщенность" Width="155" VerticalAlignment="Center"/>
+                    <TextBlock DockPanel.Dock="Right" x:Name="SaturationValue" Width="65" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF"/>
+                    <Slider x:Name="Saturation" Minimum="0" Maximum="200" Value="100" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" Foreground="{StaticResource Accent}" AutomationProperties.Name="Насыщенность"/>
+                  </DockPanel>
+                  <DockPanel x:Name="SharpnessRow" Margin="0,6" LastChildFill="True">
+                    <TextBlock Text="Резкость" Width="155" VerticalAlignment="Center"/>
+                    <TextBlock DockPanel.Dock="Right" x:Name="SharpnessValue" Width="65" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF"/>
+                    <Slider x:Name="Sharpness" Minimum="0" Maximum="100" Value="0" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" Foreground="{StaticResource Accent}" AutomationProperties.Name="Резкость"/>
+                  </DockPanel>
+                  <DockPanel x:Name="GammaRow" Margin="0,6" LastChildFill="True">
+                    <TextBlock Text="Гамма" Width="155" VerticalAlignment="Center"/>
+                    <TextBlock DockPanel.Dock="Right" x:Name="GammaValue" Width="65" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF"/>
+                    <Slider x:Name="Gamma" Minimum="50" Maximum="250" Value="100" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" Foreground="{StaticResource Accent}" AutomationProperties.Name="Гамма"/>
+                  </DockPanel>
+                  <DockPanel x:Name="TemperatureRow" Margin="0,6" LastChildFill="True">
+                    <TextBlock Text="Температура" Width="155" VerticalAlignment="Center"/>
+                    <TextBlock DockPanel.Dock="Right" x:Name="TemperatureValue" Width="65" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF"/>
+                    <Slider x:Name="Temperature" Minimum="-100" Maximum="100" Value="0" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" Foreground="{StaticResource Accent}" AutomationProperties.Name="Температура"/>
+                  </DockPanel>
+                    <CheckBox x:Name="BypassPicture" Content="Показать оригинал" Margin="0,8,0,6"/>
+                    <TextBlock x:Name="PictureHint" Foreground="#F7AFBD" FontSize="13"/>
+                  </StackPanel>
+                </Expander>
+                <CheckBox x:Name="LowLatency" Content="Минимальная задержка" Margin="0,0,0,6"/>
+                <TextBlock Text="Повышает приоритет декодирования, отключает фильтры и уменьшает буфер звука. При нестабильной связи возможны перебои." FontSize="13" Foreground="{StaticResource Muted}" Margin="0,0,0,12"/>
                 <CheckBox x:Name="AdaptiveBitrate" Content="Адаптивный битрейт" IsChecked="True" Margin="0,0,0,6"/>
+                  <DockPanel x:Name="MinimumMbpsRow" Margin="0,6" LastChildFill="True">
+                    <TextBlock Text="Минимум, Мбит/с" Width="155" VerticalAlignment="Center"/>
+                    <TextBlock DockPanel.Dock="Right" x:Name="MinimumMbpsValue" Width="65" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF"/>
+                    <Slider x:Name="MinimumMbps" Minimum="0" Maximum="100" Value="0" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" Foreground="{StaticResource Accent}" AutomationProperties.Name="Минимум, Мбит/с"/>
+                  </DockPanel>
                 <TextBlock Text="При задержках передачи Karina снижает битрейт и постепенно возвращает его к значению выбранного качества." FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,14"/>
                 <CheckBox x:Name="AdaptiveAudio" Content="Автоподстройка буфера звука" IsChecked="True" Margin="0,0,0,6"/>
                 <TextBlock Text="При перебоях буфер растёт. Когда звук стабилен, задержка постепенно уменьшается." FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,14"/>

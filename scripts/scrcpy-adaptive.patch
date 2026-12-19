@@ -1,13 +1,14 @@
 diff --git a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java b/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
 --- a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
-@@ -42,4 +42,5 @@
+@@ -42,4 +42,6 @@
      private final List<CodecOption> codecOptions;
      private final int videoBitRate;
 +    private boolean adaptive;
++    private int minimumBitRate;
      private final int maxSize;
      private final float maxFps;
-@@ -65,4 +66,15 @@
+@@ -65,4 +67,18 @@
          this.maxFps = options.getMaxFps();
          this.codecOptions = options.getVideoCodecOptions();
 +        // Karina options are private to the server, never vendor MediaFormat keys.
@@ -18,6 +19,9 @@ diff --git a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.jav
 +                if ("karina-adaptive".equals(option.getKey())) {
 +                    adaptive = Integer.valueOf(1).equals(option.getValue());
 +                    it.remove();
++                } else if ("karina-min".equals(option.getKey())) {
++                    minimumBitRate = (Integer) option.getValue();
++                    it.remove();
 +                }
 +            }
 +        }
@@ -26,7 +30,7 @@ diff --git a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.jav
 @@ -252,4 +264,6 @@
      private void encode(MediaCodec codec, Streamer streamer) throws IOException {
          MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
-+        AdaptiveBitrate rate = new AdaptiveBitrate(videoBitRate, SystemClock.elapsedRealtime(), maxFps);
++        AdaptiveBitrate rate = new AdaptiveBitrate(videoBitRate, SystemClock.elapsedRealtime(), maxFps, minimumBitRate);
 +        int currentRate = videoBitRate;
  
          boolean eos;

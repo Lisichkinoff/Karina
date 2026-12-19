@@ -4,7 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 
-namespace Morror
+namespace Karina
 {
     internal sealed class QrIncomingBatch : IDisposable
     {

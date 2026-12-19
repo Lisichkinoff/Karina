@@ -9,6 +9,8 @@
 #include "mouse_sdk.h"
 #include "karina-audio.h"
 #include "karina-camera.h"
+#include "karina-video.h"
+#include "sdl_hints.h"
 #include "scrcpy-recording.h"
 #include "trait/packet_sink.h"
 #include "trait/packet_source.h"
@@ -52,7 +54,7 @@ exercise_modal_loop(struct sc_screen *screen, AVFrame *frame, HWND hwnd,
 static bool
 toggle_fullscreen_from_toolbar(struct sc_screen *screen, HWND hwnd,
                                bool expected) {
-    UINT message = RegisterWindowMessageW(L"Morror.Scrcpy.ToggleFullscreen");
+    UINT message = RegisterWindowMessageW(L"Karina.Scrcpy.ToggleFullscreen");
     if (!message || !PostMessageW(hwnd, message, 0, 0)) return false;
     Uint64 deadline = SDL_GetTicks() + 1500;
     do {
@@ -74,7 +76,7 @@ window_is_pinned(struct sc_screen *screen, HWND hwnd, bool expected) {
 
 static bool
 set_pinned_from_toolbar(struct sc_screen *screen, HWND hwnd, bool expected) {
-    UINT message = RegisterWindowMessageW(L"Morror.Scrcpy.SetAlwaysOnTop");
+    UINT message = RegisterWindowMessageW(L"Karina.Scrcpy.SetAlwaysOnTop");
     if (!message || !PostMessageW(hwnd, message, expected, 0)) return false;
     Uint64 deadline = SDL_GetTicks() + 1500;
     do {
@@ -237,6 +239,44 @@ read_rendered_pixel(SDL_Renderer *renderer, SDL_Texture *texture, Uint8 rgba[4])
 }
 
 static bool
+exercise_picture(SDL_Renderer *renderer) {
+    char name[96];
+    snprintf(name, sizeof(name), "Local\\Karina.Picture.Test.%lu", GetCurrentProcessId());
+    HANDLE map = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 28, name);
+    if (!map) return false;
+    LONG *v = MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, 28);
+    if (!v) { CloseHandle(map); return false; }
+    karina_video_destroy();
+    SDL_setenv_unsafe("KARINA_PICTURE", name, 1);
+    v[1] = v[2] = v[4] = 100;
+    bool ok = true;
+    for (int i = 0; i < 4 && ok; ++i) {
+        v[0] = i == 1 || i == 2 ? 25 : 0;
+        v[6] = i == 2;
+        if (i == 3) v[2] = 0;
+        SDL_SetRenderDrawColor(renderer, 100, 50, 20, 255);
+        SDL_RenderClear(renderer);
+        SDL_FRect area = {0, 0, 40, 40};
+        SDL_RenderFillRect(renderer, &area);
+        karina_filter(renderer, area);
+        SDL_Rect rect = {20, 20, 30, 1};
+        SDL_Surface *surface = SDL_RenderReadPixels(renderer, &rect);
+        Uint8 r,g,b,a,outside;
+        ok = surface && SDL_ReadSurfacePixel(surface, 29, 0, &outside, &g, &b, &a)
+             && outside == 100 && SDL_ReadSurfacePixel(surface, 0, 0, &r, &g, &b, &a)
+             && (i == 3 ? r == g && g == b : i == 1 ? r > 160 && r < 166 : r == 100);
+        if (surface) SDL_DestroySurface(surface);
+        SDL_RenderPresent(renderer);
+    }
+    karina_video_destroy();
+    SDL_unsetenv_unsafe("KARINA_PICTURE");
+    UnmapViewOfFile(v);
+    CloseHandle(map);
+    printf("D3D11 color, bypass and borders: %s\n", ok ? "PASS" : "FAIL");
+    return ok;
+}
+
+static bool
 upload_software_frame(struct sc_texture *tex, const AVFrame *frame, bool direct) {
     if (direct) return sc_texture_update(tex, frame);
     return SDL_UpdateYUVTexture(sc_texture_get(tex), NULL,
@@ -393,12 +433,13 @@ main(void) {
     for (int i = 0; i < 240; ++i) karina_audio_update(&audio, 48000, 0);
     if (audio.target_ms != 70) return 1;
     puts("PASS Audio jitter growth, slow recovery and bounds");
+    sc_sdl_set_hints(NULL, false);
     if (!SDL_Init(SDL_INIT_VIDEO)) return 1;
     struct sc_screen screen = {0};
     struct sc_screen_params params = {
         .video = true,
         .always_on_top = true,
-        .window_title = "Morror live frame test",
+        .window_title = "Karina live frame test",
         .window_x = SC_WINDOW_POSITION_UNDEFINED,
         .window_y = SC_WINDOW_POSITION_UNDEFINED,
         .window_width = 320,
@@ -439,6 +480,7 @@ main(void) {
     bool video_upload = true;
     const char *renderer_name = SDL_GetRendererName(screen.renderer);
     if (renderer_name && strcmp(renderer_name, "direct3d11") == 0) {
+        video_upload = exercise_picture(screen.renderer);
         const UINT sizes[][2] = {{576, 1280}, {1280, 720}, {864, 1920}, {3840, 2160}};
         for (size_t i = 0; video_upload && i < SDL_arraysize(sizes); ++i) {
             UINT width = sizes[i][0], height = sizes[i][1];

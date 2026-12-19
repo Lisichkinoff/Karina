@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Morror
+namespace Karina
 {
     public sealed class TransferReceipt
     {
@@ -171,7 +171,7 @@ namespace Morror
         {
             return name.Length != 0 && name != "." && name != ".." && !name.Any(char.IsControl) &&
                 !name.Contains("/") && !name.Contains("\\") &&
-                !(name.StartsWith(".morror-", StringComparison.Ordinal) && name.EndsWith(".part", StringComparison.Ordinal));
+                !(name.StartsWith(".karina-", StringComparison.Ordinal) && name.EndsWith(".part", StringComparison.Ordinal));
         }
 
         internal async Task<string> FolderKey(CancellationToken token)
@@ -211,7 +211,7 @@ namespace Morror
             remote = SharedPath(remote); destination = System.IO.Path.GetFullPath(destination);
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(destination));
             if (!replaceExisting && File.Exists(destination)) throw new IOException(Localization.Text("Файл на ПК уже существует. Выберите другое имя."));
-            string partial = destination + ".morror-" + Guid.NewGuid().ToString("N") + ".part";
+            string partial = destination + ".karina-" + Guid.NewGuid().ToString("N") + ".part";
             try
             {
                 long? expected = listedBytes ?? await RemoteSize(remote, token, 10000);
@@ -287,7 +287,7 @@ namespace Morror
             if (!IsImage(remote)) return null;
             long? bytes = listedBytes ?? await RemoteSize(remote, token, 10000);
             if (!bytes.HasValue || bytes < 1 || bytes > Math.Min(budget, 8 * 1024 * 1024)) return null;
-            string temporary = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Morror-preview-" + Guid.NewGuid().ToString("N"));
+            string temporary = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Karina-preview-" + Guid.NewGuid().ToString("N"));
             try
             {
                 var result = await Run(token, "pull", remote, temporary);
@@ -376,7 +376,7 @@ namespace Morror
             long expected = new FileInfo(source).Length;
             string name = SafeName(System.IO.Path.GetFileName(source));
             if (Encoding.UTF8.GetByteCount(name) > 220) name = item.Id + System.IO.Path.GetExtension(name);
-            string partial = directory + "/.morror-" + item.Id + ".part";
+            string partial = directory + "/.karina-" + item.Id + ".part";
             string remote = item.TargetDevice == serial && item.TargetFolder == directory && item.CommitAttempted ? item.TargetPath : null;
             if (remote != null && await RemoteSize(remote, token, 5000) == expected &&
                 (await Run(token, "shell", "test ! -e " + ShellQuote(partial))).ExitCode == 0)
@@ -490,7 +490,7 @@ namespace Morror
         {
             Directory.CreateDirectory(folder);
             string name = "Screen-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".png";
-            string partial = Path.Combine(folder, ".morror-" + Guid.NewGuid().ToString("N") + ".part");
+            string partial = Path.Combine(folder, ".karina-" + Guid.NewGuid().ToString("N") + ".part");
             try
             {
                 await CapturePng(partial, token);

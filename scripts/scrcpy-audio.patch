@@ -38,7 +38,7 @@ diff --git a/app/src/audio_regulator.c b/app/src/audio_regulator.c
 +    ar->karina = (struct karina_audio) {0};
 +    if (profile && (!strcmp(profile, "wifi") || !strcmp(profile, "usb"))) {
 +        bool wifi = !strcmp(profile, "wifi");
-+        ar->karina.min_ms = wifi ? 70 : 40;
++        ar->karina.min_ms = getenv("KARINA_LOW_LATENCY") ? (wifi ? 50 : 25) : (wifi ? 70 : 40);
 +        ar->karina.max_ms = wifi ? 200 : 100;
 +        ar->karina.target_ms = target_buffering * 1000 / ctx->sample_rate;
 +        LOGI("KARINA_AUDIO %u", ar->karina.target_ms);

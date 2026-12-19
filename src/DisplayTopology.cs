@@ -5,7 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 
-namespace Morror
+namespace Karina
 {
     // CCD preserves the exact timings of existing paths while enabling one IDD
     // target. Legacy ChangeDisplaySettingsEx can reject a detached IDD source.
@@ -69,7 +69,7 @@ namespace Morror
                 Array.Resize(ref p,(int)paths);Array.Resize(ref m,(int)modes);
                 return new Snapshot{paths=p,modes=m};
             }
-            throw new IOException(Localization.Text("Конфигурация дисплеев меняется. Повторите подключение Morror."));
+            throw new IOException(Localization.Text("Конфигурация дисплеев меняется. Повторите подключение Karina."));
         }
         internal static string Name(DisplayPath path)
         {

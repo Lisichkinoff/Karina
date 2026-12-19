@@ -4,7 +4,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Morror
+namespace Karina
 {
     internal static class QrFileProtocol
     {

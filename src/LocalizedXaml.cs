@@ -2,7 +2,7 @@ using System.Reflection;
 using System.Windows.Markup;
 using System.Xml;
 
-namespace Morror
+namespace Karina
 {
     internal static class LocalizedXaml
     {

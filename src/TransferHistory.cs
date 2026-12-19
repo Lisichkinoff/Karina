@@ -7,7 +7,7 @@ using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 
-namespace Morror
+namespace Karina
 {
     internal sealed class TransferHistoryEntry
     {
@@ -69,7 +69,7 @@ namespace Morror
 
         void Locked(Action action)
         {
-            using (var mutex = new Mutex(false, @"Local\Morror.TransferHistory"))
+            using (var mutex = new Mutex(false, @"Local\Karina.TransferHistory"))
             {
                 try
                 {

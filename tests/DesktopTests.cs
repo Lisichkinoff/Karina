@@ -19,7 +19,7 @@ using ComboBox = System.Windows.Controls.ComboBox;
 using Panel = System.Windows.Controls.Panel;
 using TextBox = System.Windows.Controls.TextBox;
 using UserControl = System.Windows.Controls.UserControl;
-using Morror;
+using Karina;
 
 class DesktopTests
 {
@@ -55,10 +55,10 @@ class DesktopTests
     static T Field<T>(object target, string name) { return (T)target.GetType().GetField(name, Flags).GetValue(target); }
     static void Set(object target, string name, object value) { target.GetType().GetField(name, Flags).SetValue(target, value); }
     static object Invoke(object target, string method) { return target.GetType().GetMethod(method, Flags).Invoke(target, null); }
-    static Dictionary<string, MirrorSession> Mirrors(Morror.App controller) { return Field<Dictionary<string, MirrorSession>>(controller, "mirrors"); }
-    static MirrorSession CurrentMirror(Morror.App controller) { return Mirrors(controller).Values.SingleOrDefault(); }
-    static Process CurrentProcess(Morror.App controller) { return CurrentMirror(controller) == null ? null : CurrentMirror(controller).Process; }
-    static MirrorToolbar CurrentToolbar(Morror.App controller) { return CurrentMirror(controller) == null ? null : CurrentMirror(controller).Toolbar; }
+    static Dictionary<string, MirrorSession> Mirrors(Karina.App controller) { return Field<Dictionary<string, MirrorSession>>(controller, "mirrors"); }
+    static MirrorSession CurrentMirror(Karina.App controller) { return Mirrors(controller).Values.SingleOrDefault(); }
+    static Process CurrentProcess(Karina.App controller) { return CurrentMirror(controller) == null ? null : CurrentMirror(controller).Process; }
+    static MirrorToolbar CurrentToolbar(Karina.App controller) { return CurrentMirror(controller) == null ? null : CurrentMirror(controller).Toolbar; }
     static void Snapshot(Window window, string filename)
     {
         window.UpdateLayout();
@@ -182,7 +182,7 @@ class DesktopTests
         var application = new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         application.Startup += async (s, e) =>
         {
-            var controller = new Morror.App("Local\\Morror.Tests." + Guid.NewGuid().ToString("N"));
+            var controller = new Karina.App("Local\\Karina.Tests." + Guid.NewGuid().ToString("N"));
             Window window = null;
             string runtime = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FakeRuntime");
             string shareApk = Path.Combine(runtime, "Karina.apk");
@@ -279,6 +279,15 @@ class DesktopTests
                 ((System.Windows.Controls.Button)window.FindName("SettingsNav")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 Check(((StackPanel)window.FindName("SettingsPage")).IsVisible && !((StackPanel)window.FindName("DashboardPage")).IsVisible && ((ComboBox)window.FindName("Quality")).IsVisible, "Settings navigation exposes the existing quality controls and hides the dashboard");
                 Snapshot(window, "main-settings.png");
+                var picturePanel = (Expander)window.FindName("PicturePanel");
+                picturePanel.IsExpanded = true;
+                ((ComboBox)window.FindName("PicturePreset")).SelectedIndex = 3;
+                window.UpdateLayout();
+                picturePanel.BringIntoView();
+                window.UpdateLayout();
+                Snapshot(window, "main-picture.png");
+                ((ComboBox)window.FindName("PicturePreset")).SelectedIndex = 0;
+                picturePanel.IsExpanded = false;
                 ((System.Windows.Controls.Button)window.FindName("LogNav")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 Check(((System.Windows.Controls.ListBox)window.FindName("Log")).IsVisible && ((TextBlock)window.FindName("PageTitle")).Text == "Журнал подключения", "Log navigation displays the actual connection log");
                 var journal = Field<StreamDiagnostics>(controller, "diagnostics");
@@ -292,6 +301,11 @@ class DesktopTests
                 window.UpdateLayout();
                 Check(((TextBlock)window.FindName("StatsEmpty")).IsVisible,"Log shows an idle state before connecting");
                 var chart = new StreamStats("test", "", 60, true);
+                Check(chart.ReadMirrorTelemetry("INFO: KARINA_DECODE CPU h264 1250") &&
+                    chart.ReadMirrorTelemetry("INFO: KARINA_PRESENT 500") && chart.DecodeMs == 1.25 && chart.PresentMs == 0.5,
+                    "Native decode and frame presentation use separate timings");
+                Check(Karina.App.MeasureTrial(null, "KARINA_RATE 8000000 45000 1\n1 fps\nKARINA_RATE 8000000 45000 1\n1 fps") == null,
+                    "Static screens do not produce performance recommendations");
                 Check(chart.ReadMirrorTelemetry("KARINA_RATE 8000000 4500000") && !chart.SentFps.HasValue &&
                     chart.ReadMirrorTelemetry("KARINA_RATE 8000000 4500000 57") && chart.SentFps == 57 &&
                     !chart.ReadMirrorTelemetry("KARINA_RATE 8000000 4500000 -1") && chart.SentFps == 57,
@@ -299,7 +313,7 @@ class DesktopTests
                 for (int i=0; i<140; i++) chart.Report(60, 1);
                 Check(chart.History.Count == 120 && chart.Drops == 140, "Chart history stays bounded without losing totals");
                 chart.Trim(chart.Age.Elapsed.TotalSeconds + 61);
-                Check(chart.History.Count == 0 && !chart.Fps.HasValue && !chart.SentFps.HasValue, "Chart expires old data instead of reporting stale FPS");
+                Check(chart.History.Count == 0 && !chart.Fps.HasValue && !chart.SentFps.HasValue && !chart.DecodeMs.HasValue && !chart.PresentMs.HasValue, "Chart expires old data instead of reporting stale FPS");
                 ((System.Windows.Controls.Button)window.FindName("OverviewNav")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 Check(((StackPanel)window.FindName("DashboardPage")).IsVisible && !((StackPanel)window.FindName("SettingsPage")).IsVisible, "Home navigation restores the connection dashboard");
                 var presets = (ComboBox)window.FindName("StreamPreset"); presets.SelectedIndex = 1;
@@ -584,6 +598,15 @@ class DesktopTests
                     "scrcpy measurements and skipped frames go to the chart without flooding events");
                 Check(((TextBlock)window.FindName("SessionHint")).Text.Contains("Фактически 43 FPS"), "Android session shows the engine's measured FPS beside the limit");
                 Check(mirror != null && !mirror.HasExited && !window.IsVisible, "Settings hide only after the mirror window opens; the stream stays alive");
+                using (var pictureMap = System.IO.MemoryMappedFiles.MemoryMappedFile.OpenExisting(mirror.StartInfo.EnvironmentVariables["KARINA_PICTURE"]))
+                using (var view = pictureMap.CreateViewAccessor())
+                {
+                    ((Slider)window.FindName("Brightness")).Value = 15;
+                    ((CheckBox)window.FindName("BypassPicture")).IsChecked = true;
+                    Check(view.ReadInt32(0) == 15 && view.ReadInt32(24) == 1, "Live picture controls and original comparison reach the active renderer");
+                    ((ComboBox)window.FindName("PicturePreset")).SelectedIndex = 0;
+                    Check(view.ReadInt32(0) == 0 && view.ReadInt32(24) == 0, "Restoring the standard preset clears live filters and comparison");
+                }
                 Check((GetWindowLong(mirror.MainWindowHandle, -20) & 8) != 0, "Mirror window is actually pinned at startup");
                 var toolbar = CurrentToolbar(controller);
                 IntPtr toolbarHandle = toolbar == null ? IntPtr.Zero : Field<IntPtr>(toolbar, "handle");
@@ -935,6 +958,16 @@ class DesktopTests
 
     static void CheckSettingsPersistence()
     {
+        string root = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "migration-" + Guid.NewGuid().ToString("N"));
+        string legacy = Path.Combine(root, "Morror");
+        Directory.CreateDirectory(Path.Combine(legacy,"PhotoSync"));
+        File.WriteAllText(Path.Combine(legacy,"settings.json"), "{\"Quality\":2}");
+        File.WriteAllText(Path.Combine(legacy,"PhotoSync","phone.sync"), "previous");
+        string migrated = StreamSettings.MigrateSettings(root);
+        Check((int)StreamSettings.Load(migrated)["Quality"] == 2 &&
+            File.ReadAllText(Path.Combine(root,"Karina","PhotoSync","phone.sync")) == "previous", "Existing settings and sync checkpoints migrate into Karina");
+        File.WriteAllText(migrated, "{\"Quality\":3}");
+        Check((int)StreamSettings.Load(StreamSettings.MigrateSettings(root))["Quality"] == 3, "A second migration never overwrites newer settings");
         string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings-" + Guid.NewGuid().ToString("N") + ".json");
         try
         {
@@ -1044,12 +1077,12 @@ class DesktopTests
         File.WriteAllText(path, "{\"DeviceProfiles\":{\"TEST-PHONE\":{\"Quality\":3,\"FrameRate\":3}}}");
         var devices = Protocol.ParseDevices("TEST-PHONE device model:Fixture\nSECOND-PHONE device model:Second\n192.168.1.20:5555 device model:Fixture");
         Window window = null;
-        Morror.App controller = null;
+        Karina.App controller = null;
         try
         {
             for (int launch = 0; launch < 2; launch++)
             {
-                controller = new Morror.App("Local\\Morror.Tests." + Guid.NewGuid().ToString("N"), false, path);
+                controller = new Karina.App("Local\\Karina.Tests." + Guid.NewGuid().ToString("N"), false, path);
                 Set(controller, "runtime", runtime);
                 Invoke(controller, "Initialize");
                 window = Field<Window>(controller, "window");
@@ -1068,6 +1101,26 @@ class DesktopTests
                         "A legacy phone profile initializes the USB profile");
                     await (Task)Invoke(controller, "FindVideoEncoders");
                     Check(encoder.Items.Count == 5, "The selected phone lists automatic H.264 and only its hardware encoders");
+                    var cancelled = (Task)Invoke(controller, "TestPerformance");
+                    await (Task)Invoke(controller, "TestPerformance");
+                    await cancelled;
+                    Check(((Button)window.FindName("TestPerformance")).IsEnabled && encoder.SelectedIndex == 0 &&
+                        ((Button)window.FindName("ApplyPerformance")).Visibility == Visibility.Collapsed, "Cancelling benchmark restores profile controls without changing the encoder");
+                    ((CheckBox)window.FindName("LowLatency")).IsChecked = true;
+                    Check(!((Expander)window.FindName("PicturePanel")).IsEnabled, "Low latency bypasses picture processing");
+                    ((CheckBox)window.FindName("LowLatency")).IsChecked = false;
+                    ((CheckBox)window.FindName("ManualRate")).IsChecked = true;
+                    ((Slider)window.FindName("ManualMbps")).Value = 29;
+                    ((Slider)window.FindName("MinimumMbps")).Value = 9;
+                    ((ComboBox)window.FindName("DecoderMode")).SelectedIndex = 2;
+                    ((ComboBox)window.FindName("PicturePreset")).SelectedIndex = 3;
+                    Check(((Slider)window.FindName("Sharpness")).Value == 35 && ((TextBlock)window.FindName("QuickRate")).Text.Contains("29 "),
+                        "Manual rate and gaming picture preset use independent controls");
+                    await (Task)Invoke(controller, "TestPerformance");
+                    Check(((Button)window.FindName("ApplyPerformance")).Visibility == Visibility.Visible && encoder.SelectedIndex == 0 &&
+                        ((TextBlock)window.FindName("TestProgress")).Text.Contains("H.265"), "Benchmark ranks measured streams and waits for explicit apply");
+                    ((Button)window.FindName("ApplyPerformance")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Check(encoder.SelectedIndex == 2, "Apply selects the measured encoder");
                     ((ComboBox)window.FindName("CameraFacing")).SelectedIndex = 1;
                     Invoke(controller, "StartCamera");
                     await Until(() => Field<bool>(controller, "cameraReady"));
@@ -1090,6 +1143,7 @@ class DesktopTests
                     await (Task)Invoke(controller, "Start");
                     var session = CurrentMirror(controller);
                     Check(session != null && session.Started && session.Process.StartInfo.Arguments.Contains("--video-codec=h264")
+                        && session.Process.StartInfo.Arguments.Contains("--video-bit-rate=29M")
                         && !session.Process.StartInfo.Arguments.Contains("karina-adaptive")
                         && session.Process.StartInfo.EnvironmentVariables["KARINA_ADAPTIVE_AUDIO"] == null
                         && !session.Process.StartInfo.Arguments.Contains("--video-encoder=")
@@ -1123,6 +1177,8 @@ class DesktopTests
                 await (Task)Field<Task<string>>(controller, "streamProfileLookup");
                 Check(quality.SelectedIndex == 1 && fps.SelectedIndex == 2 && encoder.SelectedIndex == 0 && screenOff.IsChecked == false,
                     "A second phone inherits the default video settings");
+                Check(((CheckBox)window.FindName("ManualRate")).IsChecked == false && ((Slider)window.FindName("Sharpness")).Value == 0,
+                    "A different phone has independent bitrate and picture controls");
                 await (Task)Invoke(controller, "FindVideoEncoders");
                 Check(encoder.Items.Count == 2 && ((ComboBoxItem)encoder.Items[1]).Content.ToString().Contains("OMX.legacy.encoder")
                     && ((TextBlock)window.FindName("VideoEncoderHint")).Text.Contains("не указал тип"),
@@ -1173,6 +1229,9 @@ class DesktopTests
                 await (Task)Field<Task<string>>(controller, "streamProfileLookup");
                 Check(quality.SelectedIndex == 2 && fps.SelectedIndex == 1 && screenOff.IsChecked == true,
                     "Editing Wi-Fi does not change the USB profile for the same phone");
+                Check(((Slider)window.FindName("Sharpness")).Value == 35 && ((Slider)window.FindName("ManualMbps")).Value == 29 &&
+                      ((ComboBox)window.FindName("DecoderMode")).SelectedIndex == 2,
+                      "Manual bitrate, decoder and picture persist per connection");
                 Check(((CheckBox)window.FindName("AdaptiveAudio")).IsChecked == false &&
                     ((CheckBox)window.FindName("AdaptiveBitrate")).IsChecked == false &&
                     ((CheckBox)window.FindName("HighFpsBitrate")).IsChecked == false &&
@@ -1196,7 +1255,7 @@ class DesktopTests
 
     static Window OpenSettingsFixture(string path)
     {
-        var controller = new Morror.App("Local\\Morror.Tests." + Guid.NewGuid().ToString("N"), false, path);
+        var controller = new Karina.App("Local\\Karina.Tests." + Guid.NewGuid().ToString("N"), false, path);
         Invoke(controller, "Initialize");
         return Field<Window>(controller, "window");
     }
@@ -1244,7 +1303,7 @@ class DesktopTests
         }
         finally
         {
-            Morror.Localization.Language = Morror.Localization.Russian;
+            Karina.Localization.Language = Karina.Localization.Russian;
             File.Delete(path);
         }
     }
@@ -1308,7 +1367,7 @@ class DesktopTests
             "The annotated PNG crops at original resolution and replaces masked source pixels");
     }
 
-    static async Task CheckRecordingLibrary(Morror.App controller, Window window)
+    static async Task CheckRecordingLibrary(Karina.App controller, Window window)
     {
         string folder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "clips-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
@@ -1356,7 +1415,7 @@ class DesktopTests
         }
     }
 
-    static void CheckUpdateNotice(Morror.App controller, Window window)
+    static void CheckUpdateNotice(Karina.App controller, Window window)
     {
         const string tag = "v9.10.0";
         const string url = "https://github.com/Lisichkinoff/Karina/releases/download/v9.10.0/Karina-9.10.0-Setup-win64.exe";
@@ -1401,17 +1460,17 @@ class DesktopTests
             "Russian update notices select the Russian highlights and omit legacy English-only notes");
         Check(withNotes(bilingualBody).ReleaseSummary == "• Обновили контролы Karina.\n• H.264 / H.265",
             "Russian Markdown highlights follow the section language even for a technical name");
-        string previousLanguage = Morror.Localization.Language;
+        string previousLanguage = Karina.Localization.Language;
         try
         {
-            Morror.Localization.Language = Morror.Localization.English;
+            Karina.Localization.Language = Karina.Localization.English;
             Check(withNotes(localizedBody).ReleaseSummary == "• English update highlights." &&
                 withNotes(githubBody + "\r\n<!-- karina-app-notes:v1 aaaa -->\r\n").ReleaseSummary == "• English release notes on GitHub.",
                 "English update notices select the English highlights and handle malformed metadata");
             Check(withNotes(bilingualBody).ReleaseSummary == "• Updated the ‘Галерея’ button.",
                 "English Markdown highlights keep Russian UI labels and skip the Russian section");
         }
-        finally { Morror.Localization.Language = previousLanguage; }
+        finally { Karina.Localization.Language = previousLanguage; }
 
         var notice = (Border)window.FindName("UpdateNotice");
         Check(!notice.IsVisible, "Update notice starts hidden");

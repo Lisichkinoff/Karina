@@ -9,7 +9,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
-using Morror;
+using Karina;
 using Brushes=System.Windows.Media.Brushes;
 
 // Explicit hardware test. Captures only its own full-screen RGB fixture on the

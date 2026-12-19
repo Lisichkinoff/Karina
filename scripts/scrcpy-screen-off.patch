@@ -38,16 +38,16 @@ diff --git a/app/src/screen.c b/app/src/screen.c
 --- a/app/src/screen.c
 +++ b/app/src/screen.c
 @@ -417,6 +417,7 @@
- static UINT morror_fullscreen_message;
- static UINT morror_topmost_message;
+ static UINT karina_fullscreen_message;
+ static UINT karina_topmost_message;
  static UINT karina_privacy_message;
 +static UINT karina_screen_off_message;
  
  static bool SDLCALL
- handle_morror_window_message(void *data, MSG *message) {
+ handle_karina_window_message(void *data, MSG *message) {
 @@ -425,7 +426,9 @@
-     bool set_topmost = morror_topmost_message
-                     && message->message == morror_topmost_message;
+     bool set_topmost = karina_topmost_message
+                     && message->message == karina_topmost_message;
      bool privacy = karina_privacy_message && message->message == karina_privacy_message;
 -    if (!toggle_fullscreen && !set_topmost && !privacy
 +    bool screen_off = karina_screen_off_message
@@ -70,11 +70,11 @@ diff --git a/app/src/screen.c b/app/src/screen.c
          if (screen->karina_recording && screen->window_shown) {
              bool paused = message->wParam != 0;
 @@ -821,6 +830,8 @@
-         morror_topmost_message =
-             RegisterWindowMessageW(L"Morror.Scrcpy.SetAlwaysOnTop");
+         karina_topmost_message =
+             RegisterWindowMessageW(L"Karina.Scrcpy.SetAlwaysOnTop");
          karina_privacy_message = RegisterWindowMessageW(L"Karina.Scrcpy.SetPrivacy");
 +        karina_screen_off_message =
 +            RegisterWindowMessageW(L"Karina.Scrcpy.TurnScreenOff");
-         SDL_SetWindowsMessageHook(handle_morror_window_message, screen);
+         SDL_SetWindowsMessageHook(handle_karina_window_message, screen);
  #endif
      }

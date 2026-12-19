@@ -228,6 +228,21 @@ class FakeDevice
             Console.Error.WriteLine("ERROR: Fixture H.265 encoder refused configuration");
             return 1;
         }
+        if (args.Contains("--time-limit=6"))
+        {
+            if (!args.Contains("--no-audio") || !args.Contains("--no-control") || args.Contains("--turn-screen-off")
+                || !args.Contains("--video-bit-rate=29M") || !args.Contains("--hwdec=disabled")
+                || !args.Any(a => a.Contains("karina-min:int=9000000"))) return 1;
+            bool best = args.Contains("--video-codec=h265");
+            for (int i=0; i<4; i++)
+            {
+                Console.WriteLine("[server] INFO: KARINA_RATE 29000000 18000000 60");
+                Console.WriteLine("INFO: KARINA_DECODE CPU fixture 2300");
+                Console.WriteLine("INFO: KARINA_PRESENT 1100");
+                Console.WriteLine(best ? "INFO: 60 fps" : "INFO: 48 fps (+12 frames skipped)");
+            }
+            return 0;
+        }
         if (args.Contains("--video-source=camera"))
         {
             if (!args.Contains("--no-audio") || !args.Contains("--no-control") || !args.Contains("--camera-facing=back")
@@ -237,12 +252,14 @@ class FakeDevice
             return 0;
         }
         Console.WriteLine("INFO: KARINA_REC ready");
+        Console.WriteLine("INFO: KARINA_DECODE D3D11VA h264 1500");
+        Console.WriteLine("INFO: KARINA_PRESENT 250");
         Console.WriteLine("[server] INFO: KARINA_RATE 6000000 4500000 58");
         if (Environment.GetEnvironmentVariable("KARINA_ADAPTIVE_AUDIO") != null)
             Console.WriteLine("INFO: KARINA_AUDIO 70");
         Console.WriteLine("INFO: 43 fps (+2 frames skipped)");
         var application = new Application();
-        var window = new Window { Title = "Morror test fixture", Width = 180, Height = 90, Left = -5000, Top = -5000, WindowStartupLocation = WindowStartupLocation.Manual };
+        var window = new Window { Title = "Karina test fixture", Width = 180, Height = 90, Left = -5000, Top = -5000, WindowStartupLocation = WindowStartupLocation.Manual };
         window.SourceInitialized += (s, e) =>
         {
             uint privacy = RegisterWindowMessageW("Karina.Scrcpy.SetPrivacy");

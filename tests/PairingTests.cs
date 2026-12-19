@@ -7,7 +7,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Media.Imaging;
-using Morror;
+using Karina;
 
 class PairingTests
 {
@@ -191,7 +191,7 @@ class PairingTests
         canceled = false; var elapsed = Stopwatch.StartNew();
         using (var source = new CancellationTokenSource(80))
         {
-            try { await Commands.RunCancellable(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Morror.Tests.exe"), 15000, source.Token, "wait"); }
+            try { await Commands.RunCancellable(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Karina.Tests.exe"), 15000, source.Token, "wait"); }
             catch (OperationCanceledException) { canceled = true; }
         }
         Check(canceled && elapsed.ElapsedMilliseconds < 5000, "Cancel terminates the owned command promptly instead of leaving it waiting");

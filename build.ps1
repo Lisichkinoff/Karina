@@ -18,6 +18,7 @@ $sources = @('Core.cs','App.cs','TrayController.cs','WirelessPairing.cs','QrPair
 $sources += 'AppUpdate.cs','MonitorCapture.cs','MonitorApkDownload.cs','MonitorApkFirewall.cs','SendFilesDialog.cs','WindowFrame.cs','MirrorToolbar.cs','MirrorRecording.cs','MirrorSession.cs','RecordingLibrary.cs','TransferQueue.cs','TransferFolderDialog.cs','AndroidShareReceiver.cs','TransferHistory.cs' | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
 $sources += $localization + $localizedWindows
 $sources += Join-Path $projectRoot 'src\StreamDiagnostics.cs'
+$sources += Join-Path $projectRoot 'src\VideoQuality.cs'
 $sources += Join-Path $projectRoot 'src\AndroidTools.cs'
 $sources += Join-Path $projectRoot 'src\PhotoSync.cs'
 $sources += 'QrFileReceiver.cs','QrFileDialog.cs','QrFileProtocol.cs','QrIncomingBatch.cs' | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
@@ -51,7 +52,7 @@ Copy-Item -Path (Join-Path $iphoneSource '*') -Destination $iphoneRuntime -Recur
 $iphoneSources = @('IPhoneApp.cs','WindowFrame.cs','AssemblyInfo.cs') | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
 $iphoneSources += $iphoneShared + $localization + $localizedWindows
 $iphoneTheme = '/resource:' + (Join-Path $projectRoot 'src\MainWindow.xaml') + ',MainWindow.xaml'
-& $compiler /nologo /target:winexe /platform:x64 /main:Morror.IPhoneApp /optimize+ /utf8output ("/out:" + (Join-Path $iphoneRuntime 'Karina.iPhone.exe')) ("/win32icon:" + $icon) $iphoneTheme $iphoneWindows $iconResource ("/win32manifest:" + (Join-Path $projectRoot 'src\app.manifest')) $references $iphoneSources
+& $compiler /nologo /target:winexe /platform:x64 /main:Karina.IPhoneApp /optimize+ /utf8output ("/out:" + (Join-Path $iphoneRuntime 'Karina.iPhone.exe')) ("/win32icon:" + $icon) $iphoneTheme $iphoneWindows $iconResource ("/win32manifest:" + (Join-Path $projectRoot 'src\app.manifest')) $references $iphoneSources
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции компонента iPhone.' }
 $nativeApk = Join-Path $nativeTools 'Karina.apk'
 $nativeEncoder = Get-ChildItem -LiteralPath (Join-Path $nativeTools 'ffmpeg') -Filter ffmpeg.exe -Recurse -File | Select-Object -First 1 -ExpandProperty FullName
@@ -81,7 +82,7 @@ Get-ChildItem -LiteralPath $engine -File | Where-Object {
         Copy-Item -LiteralPath $_.FullName -Destination $destination -Force
     }
 }
-# scrcpy loads its window icon separately from the Morror executable.
+# scrcpy loads its window icon separately from the Karina executable.
 Copy-Item -LiteralPath $liveServer -Destination (Join-Path $runtime 'scrcpy-server') -Force
 Copy-Item -LiteralPath $mirrorIcon -Destination (Join-Path $runtime 'scrcpy.png') -Force
 $brandingDir = Join-Path (Join-Path $projectRoot 'test-output') ([Guid]::NewGuid().ToString('N'))
@@ -111,6 +112,9 @@ Copy-Item -LiteralPath (Join-Path $projectRoot 'licenses\scrcpy-LICENSE.txt') -D
 $scrcpyChanges = 'scrcpy-windows-live-resize.patch','scrcpy-recording.patch','scrcpy-privacy.patch','scrcpy-screen-off.patch','scrcpy-mouse.patch','scrcpy-recording.c','scrcpy-recording.h','scrcpy-audio.patch','karina-audio.h','scrcpy-adaptive.patch','AdaptiveBitrate.java','scrcpy-camera.patch','karina-camera.h' |
     ForEach-Object { Join-Path $projectRoot ('scripts\' + $_) }
 Copy-Item -LiteralPath $scrcpyChanges -Destination $licenses -Force
+foreach ($change in 'karina-video.h','karina-video.c','scrcpy-video.patch') {
+    Copy-Item -LiteralPath (Join-Path $projectRoot "scripts\$change") -Destination $licenses -Force
+}
 Copy-Item -LiteralPath (Join-Path $projectRoot 'licenses\VDD-LICENSE.txt'),(Join-Path $projectRoot 'licenses\FFmpeg-LICENSE.txt'),(Join-Path $projectRoot 'licenses\FFmpeg-GPLv3.txt') -Destination $licenses -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot 'licenses\ZXing-LICENSE.txt'),(Join-Path $projectRoot 'licenses\ZXing-NOTICE.txt') -Destination $licenses -Force
 Copy-Item -LiteralPath $qrLibrary -Destination $output -Force
@@ -119,27 +123,27 @@ Copy-Item -LiteralPath (Join-Path $projectRoot 'tools\qrcoder-1.8.1\LICENSE.txt'
 if ($Test) {
     $testOutput = Join-Path $projectRoot 'test-output'
     New-Item -ItemType Directory -Force -Path $testOutput | Out-Null
-    $iphoneTestExe = Join-Path $testOutput 'Morror.IPhoneTests.exe'
+    $iphoneTestExe = Join-Path $testOutput 'Karina.IPhoneTests.exe'
     & $compiler /nologo /target:exe /platform:x64 /main:IPhoneTests /utf8output ("/out:" + $iphoneTestExe) $iphoneTheme $iphoneWindows $iconResource $references $iphoneSources (Join-Path $projectRoot 'tests\IPhoneTests.cs')
     if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок iPhone.' }
     & $iphoneTestExe
     if ($LASTEXITCODE -ne 0) { throw 'Проверки iPhone завершились с ошибкой.' }
-    $iphoneProcessTestExe = Join-Path $testOutput 'Morror.IPhoneProcessTests.exe'
+    $iphoneProcessTestExe = Join-Path $testOutput 'Karina.IPhoneProcessTests.exe'
     & $compiler /nologo /target:exe /platform:x64 /utf8output ("/out:" + $iphoneProcessTestExe) (Join-Path $projectRoot 'tests\IPhoneProcessTests.cs')
     if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок процесса iPhone.' }
     & $iphoneProcessTestExe (Join-Path $iphoneRuntime 'Karina.iPhone.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Проверки процесса iPhone завершились с ошибкой.' }
-    $testExe = Join-Path $testOutput 'Morror.Tests.exe'
+    $testExe = Join-Path $testOutput 'Karina.Tests.exe'
     & $compiler /nologo /target:exe /platform:x64 /utf8output ("/out:" + $testExe) /reference:System.dll /reference:System.Core.dll $localization (Join-Path $projectRoot 'src\Core.cs') (Join-Path $projectRoot 'tests\CoreTests.cs')
     if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок.' }
     & $testExe
     if ($LASTEXITCODE -ne 0) { throw 'Проверки завершились с ошибкой.' }
-    $deviceTestExe = Join-Path $testOutput 'Morror.DeviceTests.exe'
+    $deviceTestExe = Join-Path $testOutput 'Karina.DeviceTests.exe'
     & $compiler /nologo /target:exe /platform:x64 /utf8output ("/out:" + $deviceTestExe) /reference:System.dll /reference:System.Core.dll $localization (Join-Path $projectRoot 'src\Core.cs') (Join-Path $projectRoot 'src\DeviceCapabilities.cs') (Join-Path $projectRoot 'tests\DeviceTests.cs')
     if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок устройств.' }
     & $deviceTestExe
     if ($LASTEXITCODE -ne 0) { throw 'Проверки устройств завершились с ошибкой.' }
-    $trayTestExe = Join-Path $testOutput 'Morror.TrayTests.exe'
+    $trayTestExe = Join-Path $testOutput 'Karina.TrayTests.exe'
     & $compiler /nologo /target:exe /platform:x64 /utf8output ("/out:" + $trayTestExe) $iconResource /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll $localization (Join-Path $projectRoot 'src\TrayController.cs') (Join-Path $projectRoot 'tests\TrayTests.cs')
     if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок трея.' }
     & $trayTestExe
@@ -151,7 +155,7 @@ if ($Test) {
     if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции тестового устройства.' }
     Copy-Item -LiteralPath $fakeAdb -Destination (Join-Path $fakeRuntime 'scrcpy.exe') -Force
     Set-Content -LiteralPath (Join-Path $fakeRuntime 'scrcpy-server') -Value 'Test fixture only'
-    $desktopTestExe = Join-Path $testOutput 'Morror.DesktopTests.exe'
+    $desktopTestExe = Join-Path $testOutput 'Karina.DesktopTests.exe'
     Copy-Item -LiteralPath $qrLibrary -Destination $testOutput -Force
     $decoderLibrary = Join-Path $projectRoot 'tools\zxing-0.16.11\lib\net40\zxing.dll'
     if (!(Test-Path -LiteralPath $decoderLibrary)) { throw 'Для проверок QR выполните scripts\get-qr-dependencies.ps1 -IncludeTests.' }
@@ -160,12 +164,12 @@ if ($Test) {
     if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок окна.' }
     & $desktopTestExe
     if ($LASTEXITCODE -ne 0) { throw 'Проверки окна завершились с ошибкой.' }
-    $pairingTestExe = Join-Path $testOutput 'Morror.PairingTests.exe'
+    $pairingTestExe = Join-Path $testOutput 'Karina.PairingTests.exe'
     & $compiler /nologo /target:exe /platform:x64 /main:PairingTests /utf8output ("/out:" + $pairingTestExe) $resources $references ("/reference:" + $decoderLibrary) $sources (Join-Path $projectRoot 'tests\PairingTests.cs')
     if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок QR.' }
     & $pairingTestExe
     if ($LASTEXITCODE -ne 0) { throw 'Проверки QR завершились с ошибкой.' }
-    $transferTestExe = Join-Path $testOutput 'Morror.TransferTests.exe'
+    $transferTestExe = Join-Path $testOutput 'Karina.TransferTests.exe'
     & $compiler /nologo /target:exe /platform:x64 /main:TransferTests /utf8output ("/out:" + $transferTestExe) $resources $references $sources (Join-Path $projectRoot 'tests\TransferTests.cs')
     if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок передачи файлов.' }
     & $transferTestExe

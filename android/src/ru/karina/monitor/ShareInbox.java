@@ -58,7 +58,7 @@ public final class ShareInbox extends ContentProvider {
         try (Cursor metadata = context.getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
             if (metadata != null && metadata.moveToFirst() && !metadata.isNull(0)) name = metadata.getString(0);
         } catch (IllegalArgumentException error) {
-            Log.d("Morror", "Share source has no file name", error);
+            Log.d("Karina", "Share source has no file name", error);
         }
         if (name.length() > 512) name = name.substring(0, 512);
         if (name.isEmpty()) name = "file";
@@ -90,7 +90,7 @@ public final class ShareInbox extends ContentProvider {
     }
 
     private static void requireAdb() {
-        if (Binder.getCallingUid() != SHELL_UID) throw new SecurityException("Morror shares are available to ADB shell only");
+        if (Binder.getCallingUid() != SHELL_UID) throw new SecurityException("Karina shares are available to ADB shell only");
     }
 
     @Override public boolean onCreate() { return true; }
@@ -128,7 +128,7 @@ public final class ShareInbox extends ContentProvider {
                 try (DataInputStream metadata = new DataInputStream(new FileInputStream(new File(batch, item + ".info")))) {
                     return batch.getName() + "/" + item + ":" + new File(batch, file).length() + ":" + metadata.readUTF();
                 } catch (IOException error) {
-                    Log.w("Morror", "Could not read queued share metadata", error);
+                    Log.w("Karina", "Could not read queued share metadata", error);
                 }
             }
         }

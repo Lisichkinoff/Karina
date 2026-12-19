@@ -14,18 +14,18 @@ using System.Web.Script.Serialization;
 using System.Windows;
 using Microsoft.Win32;
 
-namespace Morror
+namespace Karina
 {
     internal sealed class AppUpdate
     {
         const string Repository = "Lisichkinoff/Karina";
         const string InstallerName = "Karina-Setup.exe";
-        const string WorkerName = "Morror.Updater.exe";
-        const string StagingPrefix = "Morror-update-";
-        const string UpdateMutex = "Local\\Morror.Update";
+        const string WorkerName = "Karina.Updater.exe";
+        const string StagingPrefix = "Karina-update-";
+        const string UpdateMutex = "Local\\Karina.Update";
         const string ReleaseHighlightsResource = "ReleaseHighlights.json";
         const int SummaryItems = 3;
-        const string WorkerReadyPrefix = "Local\\Morror.UpdateReady.";
+        const string WorkerReadyPrefix = "Local\\Karina.UpdateReady.";
         const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{DF58DC88-4346-493F-BCCE-9BCA671D2387}_is1";
         internal const string ApplyArgument = "--apply-update";
         internal const string SkipCheckArgument = "--skip-update-check";
@@ -364,7 +364,7 @@ namespace Morror
                     string installer = Path.Combine(folder, InstallerName);
                     VerifyInstaller(installer, args[4]);
                     string arguments = "/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RESTARTEXITCODE=3010 /CLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /DIR=" + Protocol.Quote(destination);
-                    if (!IsInstalledIn(destination)) arguments += " /MORRORPORTABLEUPDATE";
+                    if (!IsInstalledIn(destination)) arguments += " /KARINAPORTABLEUPDATE";
                     using (var setup = Process.Start(new ProcessStartInfo(installer, arguments)
                     {
                         UseShellExecute = false,

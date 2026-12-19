@@ -5,7 +5,7 @@ using System.Drawing;
 using System.Linq;
 using System.Runtime.InteropServices;
 
-namespace Morror
+namespace Karina
 {
     // Used ONLY in the explicitly selected Windows touch mode. No mouse emulation fallback.
     public sealed class ScreenTouchInjection : IDisposable

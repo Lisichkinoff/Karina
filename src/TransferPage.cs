@@ -9,7 +9,7 @@ using System.Windows.Controls;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 
-namespace Morror
+namespace Karina
 {
     internal sealed class TransferPage
     {

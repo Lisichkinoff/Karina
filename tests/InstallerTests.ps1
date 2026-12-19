@@ -107,9 +107,14 @@ try {
 $portable = Join-Path $testRoot 'portable copy'
 New-Item -ItemType Directory -Path $portable | Out-Null
 Copy-Item -LiteralPath $executable -Destination (Join-Path $portable 'Karina.exe')
+Copy-Item -LiteralPath $executable -Destination (Join-Path $portable 'Morror.exe')
+New-Item -ItemType Directory -Path (Join-Path $portable 'runtime') | Out-Null
+Set-Content -LiteralPath (Join-Path $portable 'runtime\MorrorMonitor.version') -Value '10'
+Set-Content -LiteralPath (Join-Path $portable 'runtime\MorrorMonitor.apk') -Value 'fixture'
 $sentinel = Join-Path $portable 'user-created-file.txt'
 Set-Content -LiteralPath $sentinel -Value 'This file must survive an update.'
 $exitCode = Run-Installer $testSetup @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',('/DIR="' + $portable + '"'),'/MORRORPORTABLEUPDATE')
+Assert-Installer (!(Test-Path -LiteralPath (Join-Path $portable 'Morror.exe')) -and !(Test-Path -LiteralPath (Join-Path $portable 'runtime\MorrorMonitor.apk'))) 'Upgrade retires the previous app and receiver binaries'
 Assert-Installer ($exitCode -eq 0 -and (Test-Path -LiteralPath (Join-Path $portable 'runtime\adb.exe'))) 'Portable update installs files in the existing folder'
 Assert-Installer (!(Test-Path -LiteralPath (Join-Path $portable 'unins000.exe')) -and !(Test-Path -LiteralPath (Join-Path $portable 'TestStartMenu')) -and !(Test-Path -LiteralPath (Join-Path $portable 'TestSendTo'))) 'Portable update keeps the copy portable'
 Assert-Installer (Test-Path -LiteralPath $sentinel) 'Portable update preserves unrelated user files'

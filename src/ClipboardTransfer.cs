@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media.Imaging;
 
-namespace Morror
+namespace Karina
 {
     public static class ClipboardTransfer
     {

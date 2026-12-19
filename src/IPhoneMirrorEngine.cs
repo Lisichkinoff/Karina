@@ -7,7 +7,7 @@ using System.Runtime.InteropServices;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
-namespace Morror
+namespace Karina
 {
     // Windows x64 ABI from iPhoneMirror v1.8.3, CoreApi.h (version 18).
     internal interface IIPhoneMirrorEngine : IDisposable

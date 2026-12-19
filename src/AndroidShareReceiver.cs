@@ -10,7 +10,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Morror
+namespace Karina
 {
     sealed class AndroidShareReceiver
     {
@@ -164,7 +164,7 @@ namespace Morror
         {
             string folder = receiveFolder();
             Directory.CreateDirectory(folder);
-            string partial = Path.Combine(folder, ".morror-share-" + Guid.NewGuid().ToString("N") + ".part");
+            string partial = Path.Combine(folder, ".karina-share-" + Guid.NewGuid().ToString("N") + ".part");
             try
             {
                 await CopyBytes(serial, user, id, partial, length, digest, token);

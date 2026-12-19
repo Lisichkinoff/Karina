@@ -2,7 +2,7 @@ using System;
 using System.Linq;
 using System.Threading;
 using System.IO;
-using Morror;
+using Karina;
 
 // Explicit OS smoke: applies only a mode already registered for the virtual adapter.
 class NativeResolutionSmoke

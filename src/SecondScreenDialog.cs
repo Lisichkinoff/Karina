@@ -11,7 +11,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 
-namespace Morror
+namespace Karina
 {
     public sealed class SecondScreenDialog
     {
@@ -406,10 +406,10 @@ namespace Morror
         async Task EnableSessionDriver()
         {
             string signal = Guid.NewGuid().ToString("N");
-            using (var ready = MonitorApkFirewall.CreateControlEvent(@"Local\Morror.MonitorReady." + signal, EventWaitHandleRights.Modify))
+            using (var ready = MonitorApkFirewall.CreateControlEvent(@"Local\Karina.MonitorReady." + signal, EventWaitHandleRights.Modify))
             using (var parent = Process.GetCurrentProcess())
             {
-                driverStop = MonitorApkFirewall.CreateControlEvent(@"Local\Morror.MonitorStopped." + signal, EventWaitHandleRights.Synchronize);
+                driverStop = MonitorApkFirewall.CreateControlEvent(@"Local\Karina.MonitorStopped." + signal, EventWaitHandleRights.Synchronize);
                 string arguments = Protocol.Arguments(new[] { "--monitor-driver-session", parent.Id.ToString(),
                     parent.StartTime.ToUniversalTime().Ticks.ToString(), signal });
                 driverWorker = Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, arguments)

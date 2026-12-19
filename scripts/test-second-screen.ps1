@@ -10,7 +10,7 @@ $references += '/reference:' + (Join-Path $projectRoot 'tools\qrcoder-1.8.1\lib\
 $sources = Get-ChildItem -LiteralPath (Join-Path $projectRoot 'src') -Filter '*.cs' -File | ForEach-Object FullName
 $resources = Get-ChildItem -LiteralPath (Join-Path $projectRoot 'src') -Filter '*.xaml' -File | ForEach-Object { '/resource:' + $_.FullName + ',' + $_.Name }
 
-$executable = Join-Path $output 'Morror.SecondScreenTests.exe'
+$executable = Join-Path $output 'Karina.SecondScreenTests.exe'
 & $compiler /nologo /target:exe /platform:x64 /main:SecondScreenTests /utf8output ("/out:" + $executable) $references $resources $sources (Join-Path $projectRoot 'tests\SecondScreenTests.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка сборки проверок второго экрана.' }
 Copy-Item -LiteralPath (Join-Path $projectRoot 'tools\qrcoder-1.8.1\lib\net40\QRCoder.dll') -Destination $output -Force

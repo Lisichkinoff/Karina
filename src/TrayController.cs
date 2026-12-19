@@ -3,7 +3,7 @@ using System.Drawing;
 using System.Reflection;
 using System.Windows.Forms;
 
-namespace Morror
+namespace Karina
 {
     public sealed class TrayController : IDisposable
     {

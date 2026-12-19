@@ -8,7 +8,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Web.Script.Serialization;
 
-namespace Morror
+namespace Karina
 {
     public sealed class ScreenContact
     {

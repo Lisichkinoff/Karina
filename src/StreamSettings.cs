@@ -4,7 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Web.Script.Serialization;
 
-namespace Morror
+namespace Karina
 {
     internal static class StreamSettings
     {
@@ -25,9 +25,47 @@ namespace Morror
         }
         const int MaxSettingsJsonLength = 1024 * 1024;
 
-        internal static string UserPath
+        static readonly Lazy<string> SettingsFile = new Lazy<string>(() =>
+            MigrateSettings(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)));
+        internal static string UserPath { get { return SettingsFile.Value; } }
+
+        internal static string MigrateSettings(string root)
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Morror", "settings.json"); }
+            string current = Path.Combine(root, "Karina"), previous = Path.Combine(root, "Morror");
+            string marker = Path.Combine(current, ".migration-complete");
+            string result = Path.Combine(current, "settings.json");
+            if (!Directory.Exists(previous) || File.Exists(marker)) return result;
+            try
+            {
+                Directory.CreateDirectory(current);
+                foreach (string file in new[] { "settings.json", "transfer-history.jsonl" })
+                    CopyState(previous, current, file);
+                foreach (string folder in new[] { "PhotoSync", "transfer-folders" })
+                {
+                    string source = Path.Combine(previous, folder);
+                    if (!Directory.Exists(source)) continue;
+                    foreach (string file in Directory.GetFiles(source, folder == "PhotoSync" ? "*.sync" : "*.json"))
+                        CopyState(previous, current, Path.Combine(folder, Path.GetFileName(file)));
+                }
+                File.WriteAllText(marker, "0.12.0");
+            }
+            catch (Exception error) { Trace.WriteLine(error); }
+            return result;
+        }
+
+        static void CopyState(string source, string destination, string name)
+        {
+            string from = Path.Combine(source, name), to = Path.Combine(destination, name);
+            if (!File.Exists(from) || File.Exists(to)) return;
+            Directory.CreateDirectory(Path.GetDirectoryName(to));
+            string temp = to + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.Copy(from, temp);
+                try { File.Move(temp, to); }
+                catch (IOException) { if (!File.Exists(to)) throw; }
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
         }
 
         internal static Dictionary<string, object> Load(string path)

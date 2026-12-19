@@ -11,7 +11,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 
-namespace Morror
+namespace Karina
 {
     public sealed partial class App
     {
@@ -57,14 +57,14 @@ namespace Morror
         const string LanguageSettingsArgument = "--language-settings";
         bool restartForLanguage;
         string preferredLanguage;
-        static readonly string[] SelectionSettings = { "Quality", "FrameRate", "KeyboardMode" };
+        static readonly string[] SelectionSettings = { "Quality", "FrameRate", "KeyboardMode", "DecoderMode" };
         const int CustomPreset = 3;
         static readonly int[] PresetQuality = { 1, 0, 2, -1, 0, 1, 2 };
         static readonly int[] PresetFrameRate = { 2, 1, 2, -1, 2, 4, 4 };
-        static readonly string[] ProfileToggles = { "ScreenOff", "Control", "ClipboardSync", "Audio", "AdaptiveBitrate", "HighFpsBitrate", "AdaptiveAudio", "AutoReconnect" };
+        static readonly string[] ProfileToggles = { "ScreenOff", "Control", "ClipboardSync", "Audio", "AdaptiveBitrate", "HighFpsBitrate", "AdaptiveAudio", "AutoReconnect", "ManualRate", "LowLatency" };
         static readonly string[] GlobalToggles = { "AlwaysOnTop", "AutoTray" };
         AppUpdate availableUpdate;
-        public App() : this("Local\\Morror.ShowSettings", true, StreamSettings.UserPath) { }
+        public App() : this("Local\\Karina.ShowSettings", true, StreamSettings.UserPath) { }
         internal App(string restoreSignalName, bool checkForUpdates = false, string settingsPath = null)
         {
             this.restoreSignalName = restoreSignalName;
@@ -173,11 +173,11 @@ namespace Morror
                 return;
             }
             bool restartForLanguage = false;
-            using (var mutex = new Mutex(false, "Local\\Morror.Desktop"))
+            using (var mutex = new Mutex(false, "Local\\Karina.Desktop"))
             {
                 if (!mutex.WaitOne(0))
                 {
-                    try { using (var signal = EventWaitHandle.OpenExisting("Local\\Morror.ShowSettings")) signal.Set(); }
+                    try { using (var signal = EventWaitHandle.OpenExisting("Local\\Karina.ShowSettings")) signal.Set(); }
                     catch (WaitHandleCannotBeOpenedException) { MessageBox.Show(Localization.Text("Karina уже запущен. Откройте его через значок рядом с часами или на панели задач."), "Karina"); }
                     return;
                 }
@@ -186,7 +186,7 @@ namespace Morror
                     if (AppUpdate.IsInstalling()) return;
                     var application = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
                     application.DispatcherUnhandledException += (s, e) => { MessageBox.Show(e.Exception.Message, "Karina"); e.Handled = true; };
-                    var app = new App("Local\\Morror.ShowSettings", !args.Contains(AppUpdate.SkipCheckArgument), StreamSettings.UserPath);
+                    var app = new App("Local\\Karina.ShowSettings", !args.Contains(AppUpdate.SkipCheckArgument), StreamSettings.UserPath);
                     application.SessionEnding += (s, e) => { app.exitRequested = true; };
                     app.Initialize();
                     if (args.Contains(LanguageSettingsArgument)) app.ShowPage("Settings");
@@ -269,6 +269,7 @@ namespace Morror
             Get<Button>("LaterUpdate").Click += (s, e) => Get<Border>("UpdateNotice").Visibility = Visibility.Collapsed;
             Get<TextBlock>("SidebarVersion").Text = "Karina " + AppVersion.Number;
             LoadStreamSettings();
+            InitializeQuality();
             InitializeAndroidTools();
             var language = Get<ComboBox>("InterfaceLanguage");
             language.SelectedValue = Localization.Normalize(Localization.Language);
@@ -382,6 +383,8 @@ namespace Morror
             };
             window.Closing += async (s, e) =>
             {
+                FlushQuality();
+                if (testCancellation != null) testCancellation.Cancel();
                 StopCamera();
                 if (!exitRequested && (Running || FeatureActive) && tray != null) { e.Cancel = true; HideToTray(); return; }
                 if (!featuresClosed && (iPhone != null || secondScreen != null || androidShares != null))
@@ -415,6 +418,7 @@ namespace Morror
                     return;
                 }
                 closing = true; updateLifetime.Cancel(); profileLifetime.Cancel(); if (timer != null) timer.Stop();
+                qualitySave.Stop();
                 if (photos != null) photos.Dispose();
                 if (recordingLibrary != null) recordingLibrary.Dispose();
                 StopAllMirrors();
@@ -542,6 +546,7 @@ namespace Morror
                     Get<ComboBox>("FrameRate").SelectedIndex != PresetFrameRate[preset]))
                     SelectPreset(CustomPreset);
                 RenderVideoEncoderChoices(VideoEncoder.FromSettings(values));
+                RestoreQuality(values);
             }
             finally { applyingPreset = false; }
         }
@@ -552,6 +557,7 @@ namespace Morror
             foreach (string name in SelectionSettings) values[name] = Get<ComboBox>(name).SelectedIndex;
             values["StreamPreset"] = SelectedPreset();
             foreach (string name in ProfileToggles) values[name] = Get<CheckBox>(name).IsChecked == true;
+            foreach (string name in QualitySliders) values[name] = (int)Get<Slider>(name).Value;
             var encoder = SelectedVideoEncoder();
             if (encoder != null)
             {
@@ -621,6 +627,9 @@ namespace Morror
         {
             if (device != null && !device.Ready) device = null;
             if (device == null ? streamProfileDevice == null : device.SameConnection(streamProfileDevice)) return;
+            if (testCancellation != null) testCancellation.Cancel();
+            ClearTest();
+            FlushQuality();
             streamProfileDevice = device;
             streamProfileIdentity = null;
             int generation = ++streamProfileGeneration;
@@ -687,15 +696,11 @@ namespace Morror
             hint.Text = Localization.Text("Получаем список кодировщиков…");
             try
             {
-                var start = Commands.StartInfo(Path.Combine(runtime, "scrcpy.exe"), new[] { "--serial=" + device.Serial, "--list-encoders" });
-                start.EnvironmentVariables["ADB"] = Adb;
-                var result = await Commands.RunCancellable(start, 10000, profileLifetime.Token);
+                var list = await ReadEncoders(device, profileLifetime.Token);
                 if (closing || generation != streamProfileGeneration) return;
-                if (result.ExitCode != 0 || !result.Combined.Contains("List of video encoders:"))
-                    throw new IOException(result.Combined);
                 var selected = SelectedVideoEncoder();
                 bool unclassified;
-                videoEncoders = VideoEncoder.ParseAvailable(result.Combined, out unclassified);
+                videoEncoders = VideoEncoder.ParseAvailable(list, out unclassified);
                 applyingPreset = true;
                 try { RenderVideoEncoderChoices(selected); }
                 finally { applyingPreset = false; }
@@ -1201,7 +1206,9 @@ namespace Morror
             if (quality < 0) return;
             bool boost = Get<CheckBox>("HighFpsBitrate").IsChecked == true;
             bool wireless = streamProfileDevice != null ? streamProfileDevice.Wireless : wifi;
-            int rate = Protocol.TargetMbps(quality, fps, wireless, boost);
+            int rate = Get<CheckBox>("ManualRate").IsChecked == true ? (int)Get<Slider>("ManualMbps").Value :
+                Protocol.TargetMbps(quality, fps, wireless, boost);
+            RenderQuality(rate);
             string hint = Localization.Text("Стартовый битрейт · ") + rate + Localization.Text(" Мбит/с");
             Get<TextBlock>("InitialRate").Text = Get<TextBlock>("QuickRate").Text = hint;
             Get<TextBlock>("ProfileFps").Text = fps == 0 ? Localization.Text("Без лимита") : fps + " FPS";
@@ -1541,14 +1548,16 @@ namespace Morror
                 int fps = SelectedFrameRate();
                 var settings = CaptureStreamSettings();
                 settings["AlwaysOnTop"] = Get<CheckBox>("AlwaysOnTop").IsChecked == true;
+                Get<CheckBox>("BypassPicture").IsChecked = false;
+                Get<TextBlock>("PictureHint").Text = "";
                 var encoder = VideoEncoder.FromSettings(settings);
                 if (await LaunchMirror(device, identity, settings, fps, audio, encoder) && !closing)
                 {
-                    string message = Localization.Text("Не удалось запустить трансляцию с выбранным кодировщиком. Повторяем запуск с автоматическим H.264.");
+                    string message = Localization.Text("Не удалось запустить выбранный видеорежим. Повторяем с H.264 и автоматическим декодированием.");
                     AddLog(message);
                     Notice(message);
                     Get<TextBlock>("VideoEncoderHint").Text = message;
-                    await LaunchMirror(device, identity, settings, fps, audio, null);
+                    await LaunchMirror(device, identity, FallbackVideo(settings), fps, audio, null);
                 }
             }
             catch (OperationCanceledException) { }
@@ -1572,15 +1581,13 @@ namespace Morror
             bool launched = false;
             try
             {
-                var args = Protocol.MirrorArguments(device.Serial, (int)settings["Quality"], fps, audio, (bool)settings["Control"],
-                    (bool)settings["AlwaysOnTop"], (bool)settings["ClipboardSync"], (int)settings["KeyboardMode"] == 0,
-                    (bool)settings["ScreenOff"], device.Wireless, encoder == null ? "h264" : encoder.Codec, encoder == null ? null : encoder.Name,
-                    (bool)settings["HighFpsBitrate"]);
+                var args = VideoArguments(device, settings, fps, audio, encoder, false);
                 for (int i = 0; i < args.Length; i++)
                     if (args[i].StartsWith("--window-title=", StringComparison.Ordinal))
                         args[i] = "--window-title=Karina — " + device.Model + " · " + device.Serial;
                 var process = new Process { StartInfo = Commands.StartInfo(Path.Combine(runtime, "scrcpy.exe"), args), EnableRaisingEvents = true };
                 session = new MirrorSession(device, identity, process, settings, fps, encoder != null);
+                session.Picture = ConfigureVideo(process.StartInfo, settings);
                 session.AudioEnabled = audio;
                 session.ShortRetries = retries;
                 if (audio && (bool)settings["AdaptiveAudio"])
@@ -1600,8 +1607,6 @@ namespace Morror
                     session.Recording = new MirrorRecording(process.StartInfo);
                 }
                 catch (Exception error) { AddLog(error.Message); }
-                process.StartInfo.Arguments += " --video-codec-options=i-frame-interval:int=2" +
-                    ((bool)settings["AdaptiveBitrate"] ? ",karina-adaptive:int=1" : "");
                 var owned = session;
                 process.OutputDataReceived += (s, e) => OnOutput(owned, e);
                 process.ErrorDataReceived += (s, e) => OnOutput(owned, e);
@@ -1619,7 +1624,8 @@ namespace Morror
                 session.Stats = diagnostics.Start(session.Name,
                     (encoder == null ? "H.264" : encoder.CodecLabel) +
                     (edge == 0 ? Localization.Text(" · Родное разрешение") : Localization.Text(" · До ") + edge + " px"), fps, true);
-                session.Stats.TargetMbps = Protocol.TargetMbps(quality, fps, device.Wireless, (bool)settings["HighFpsBitrate"]);
+                session.Stats.TargetMbps = VideoTarget(settings, fps, device.Wireless);
+                session.Stats.PlayerId = process.Id;
                 UpdateActiveMirrors(session);
                 process.BeginOutputReadLine(); process.BeginErrorReadLine();
                 UpdateButtons();
@@ -1668,7 +1674,12 @@ namespace Morror
             window.Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (closing || !Owns(session)) return;
-                if (session.Stats.ReadMirrorTelemetry(e.Data)) return;
+                if (session.Stats.ReadMirrorTelemetry(e.Data))
+                {
+                    if (session.Stats.FilterUnavailable && SelectedMirror == session)
+                        Get<TextBlock>("PictureHint").Text = Localization.Text("Фильтры недоступны на этом устройстве. Показан оригинал.");
+                    return;
+                }
                 var fps = ScrcpyFps.Match(e.Data.Trim());
                 if (!fps.Success) AddLog(mirrors.Count > 1 ? session.Device.Model + " · " + e.Data : e.Data);
                 string recordingFeedback;
@@ -1819,7 +1830,7 @@ namespace Morror
                             bool fallback = await LaunchMirror(device, previous.Identity, settings, previous.FpsLimit, previous.AudioEnabled, encoder, chain, retry.Token);
                             retry.Token.ThrowIfCancellationRequested();
                             if (fallback && !closing && !exitRequested)
-                                await LaunchMirror(device, previous.Identity, settings, previous.FpsLimit, previous.AudioEnabled, null, chain, retry.Token);
+                                await LaunchMirror(device, previous.Identity, FallbackVideo(settings), previous.FpsLimit, previous.AudioEnabled, null, chain, retry.Token);
                             if (!interruptedMirrors.Contains(previous))
                             {
                                 string message = device.Model + Localization.Text(" · Трансляция восстановлена.");
@@ -1860,7 +1871,7 @@ namespace Morror
         {
             if (!Owns(session)) return;
             int exitCode = session.Process.ExitCode;
-            session.EncoderStartupFailed = session.ExplicitEncoder && !session.Started && !session.StopRequested && exitCode != 0;
+            session.EncoderStartupFailed = (session.ExplicitEncoder || (int)session.Settings["DecoderMode"] == 1) && !session.Started && !session.StopRequested && exitCode != 0;
             var capture = session.Recording;
             // scrcpy returns 2 specifically for a disconnected device. Never
             // restart after normal close, manual stop, crash or a privacy pause.
@@ -1942,7 +1953,7 @@ namespace Morror
             var device = Get<ComboBox>("Devices").SelectedItem as Device;
             bool idle = SelectedMirror == null && !starting;
             bool profileReady = streamProfileDevice == null || streamProfileIdentity != null;
-            bool canEditProfile = idle && !networkBusy && profileReady;
+            bool canEditProfile = idle && !networkBusy && profileReady && testCancellation == null;
             RenderAndroidTools();
             UpdateFilesPage();
             Get<CheckBox>("ClipboardSync").IsEnabled = canEditProfile && Get<CheckBox>("Control").IsChecked == true;
@@ -1961,6 +1972,7 @@ namespace Morror
             Get<CheckBox>("ScreenOff").IsEnabled = canEditProfile && Get<CheckBox>("Control").IsChecked == true;
             Get<ComboBox>("VideoEncoder").IsEnabled = canEditProfile && !findingVideoEncoders && streamProfileDevice != null;
             Get<Button>("FindVideoEncoders").IsEnabled = CanFindVideoEncoders;
+            UpdateQualityButtons(canEditProfile);
             Get<Button>("KeyboardSettings").IsEnabled = SelectedMirror != null && (bool)SelectedMirror.Settings["Control"] && (int)SelectedMirror.Settings["KeyboardMode"] == 0;
             Get<Button>("DevicePresetButton").IsEnabled = canEditProfile && device != null && device.Ready;
         }

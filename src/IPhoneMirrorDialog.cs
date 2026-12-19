@@ -8,7 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Automation;
 using System.Windows.Threading;
 
-namespace Morror
+namespace Karina
 {
     internal sealed class IPhoneMirrorDialog
     {

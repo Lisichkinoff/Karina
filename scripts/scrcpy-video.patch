@@ -1,0 +1,62 @@
+diff --git a/app/src/decoder.c b/app/src/decoder.c
+--- a/app/src/decoder.c
++++ b/app/src/decoder.c
+@@ -8,3 +8,4 @@
+ 
+ #include "util/log.h"
++#include "karina-video.h"
+ 
+@@ -195,4 +196,5 @@
+     sc_frame_source_sinks_apply_backpressure(&decoder->frame_source);
+ 
++    Uint64 started = SDL_GetTicksNS();
+     int ret = avcodec_send_packet(decoder->ctx, packet);
+ 
+@@ -236,3 +238,5 @@
+         if (decoder->ctx->codec_type == AVMEDIA_TYPE_VIDEO) {
++            karina_decoded(started, decoder->frame->format == AV_PIX_FMT_D3D11,
++                           decoder->ctx->codec->name);
+             assert(decoder->frame->width >= 0);
+             assert(decoder->frame->height >= 0);
+@@ -261,3 +265,4 @@
+             sc_frame_source_sinks_push(&decoder->frame_source, decoder->frame);
++        started = SDL_GetTicksNS();
+         av_frame_unref(decoder->frame);
+         if (result != SC_SINK_OK) {
+@@ -337,4 +342,7 @@
+     struct sc_decoder *decoder = data;
+ 
++    if (SDL_getenv("KARINA_LOW_LATENCY")) {
++        SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_HIGH);
++    }
+     bool success = sc_decoder_decode(decoder);
+ 
+diff --git a/app/src/screen.c b/app/src/screen.c
+--- a/app/src/screen.c
++++ b/app/src/screen.c
+@@ -18,3 +18,4 @@
+ #include "karina-camera.h"
++#include "karina-video.h"
+ #include "util/sdl.h"
+ 
+@@ -350,3 +351,5 @@
+     if (!ok) {
+         LOGE("Could not render texture: %s", SDL_GetError());
++    } else if (!screen->is_icon_active) {
++        karina_filter(renderer, geometry);
+     }
+@@ -960,3 +963,4 @@
+ sc_screen_destroy(struct sc_screen *screen) {
++    karina_video_destroy();
+ #ifdef CONTINUOUS_RESIZING_WORKAROUND
+     if (screen->video) {
+@@ -1113,3 +1117,4 @@
+ 
++    Uint64 started = SDL_GetTicksNS();
+     bool ok = sc_texture_update(&screen->tex, frame);
+     if (!ok) {
+@@ -1118,3 +1123,4 @@
+     sc_screen_render(screen, false);
++    karina_presented(started);
+     return true;
+ }

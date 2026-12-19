@@ -9,7 +9,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
 
-namespace Morror
+namespace Karina
 {
     internal sealed class SendFilesDialog
     {
@@ -76,7 +76,7 @@ namespace Morror
 
         internal static void Run(IEnumerable<string> paths)
         {
-            using (var guard = new Mutex(false, @"Local\Morror.SendFiles"))
+            using (var guard = new Mutex(false, @"Local\Karina.SendFiles"))
             {
                 try
                 {

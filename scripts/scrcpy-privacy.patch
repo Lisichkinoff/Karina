@@ -37,23 +37,23 @@ index 2a669d1..6110659 100644
                           ? screen->icon_tex
 @@ -410,6 +416,7 @@ sc_screen_update_frame(struct sc_screen *screen);
  
- static UINT morror_fullscreen_message;
- static UINT morror_topmost_message;
+ static UINT karina_fullscreen_message;
+ static UINT karina_topmost_message;
 +static UINT karina_privacy_message;
  
  static bool SDLCALL
- handle_morror_window_message(void *data, MSG *message) {
-@@ -417,7 +424,8 @@ handle_morror_window_message(void *data, MSG *message) {
-                           && message->message == morror_fullscreen_message;
-     bool set_topmost = morror_topmost_message
-                     && message->message == morror_topmost_message;
+ handle_karina_window_message(void *data, MSG *message) {
+@@ -417,7 +424,8 @@ handle_karina_window_message(void *data, MSG *message) {
+                           && message->message == karina_fullscreen_message;
+     bool set_topmost = karina_topmost_message
+                     && message->message == karina_topmost_message;
 -    if (!toggle_fullscreen && !set_topmost
 +    bool privacy = karina_privacy_message && message->message == karina_privacy_message;
 +    if (!toggle_fullscreen && !set_topmost && !privacy
                             && message->message != WM_ENTERSIZEMOVE
                             && message->message != WM_EXITSIZEMOVE) {
          return true;
-@@ -429,6 +437,21 @@ handle_morror_window_message(void *data, MSG *message) {
+@@ -429,6 +437,21 @@ handle_karina_window_message(void *data, MSG *message) {
      if (message->hwnd != window) {
          return true;
      }
@@ -87,11 +87,11 @@ index 2a669d1..6110659 100644
      screen->orientation = SC_ORIENTATION_0;
      screen->disconnected = false;
 @@ -793,6 +820,7 @@ sc_screen_init(struct sc_screen *screen,
-             RegisterWindowMessageW(L"Morror.Scrcpy.ToggleFullscreen");
-         morror_topmost_message =
-             RegisterWindowMessageW(L"Morror.Scrcpy.SetAlwaysOnTop");
+             RegisterWindowMessageW(L"Karina.Scrcpy.ToggleFullscreen");
+         karina_topmost_message =
+             RegisterWindowMessageW(L"Karina.Scrcpy.SetAlwaysOnTop");
 +        karina_privacy_message = RegisterWindowMessageW(L"Karina.Scrcpy.SetPrivacy");
-         SDL_SetWindowsMessageHook(handle_morror_window_message, screen);
+         SDL_SetWindowsMessageHook(handle_karina_window_message, screen);
  #endif
      }
 diff --git a/app/src/audio_player.h b/app/src/audio_player.h

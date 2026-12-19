@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Morror
+namespace Karina
 {
     public sealed class QrSession
     {
@@ -19,7 +19,7 @@ namespace Morror
             {
                 var name = new byte[8]; var secret = new byte[16];
                 random.GetBytes(name); random.GetBytes(secret);
-                ServiceName = "studio-morror-" + BitConverter.ToString(name).Replace("-", "").ToLowerInvariant();
+                ServiceName = "studio-karina-" + BitConverter.ToString(name).Replace("-", "").ToLowerInvariant();
                 Password = BitConverter.ToString(secret).Replace("-", "").ToLowerInvariant();
             }
         }

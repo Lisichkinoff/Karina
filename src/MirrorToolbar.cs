@@ -9,7 +9,7 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Threading;
 
-namespace Morror
+namespace Karina
 {
     internal sealed class MirrorToolbar : IDisposable
     {

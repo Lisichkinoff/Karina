@@ -7,7 +7,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Morror
+namespace Karina
 {
     // One opt-in and one durable list per phone, independent of the current ADB port.
     internal sealed class PhotoSync : IDisposable

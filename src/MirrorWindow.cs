@@ -3,12 +3,12 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
-namespace Morror
+namespace Karina
 {
     public static class MirrorWindow
     {
-        static readonly uint FullscreenMessage = RegisterWindowMessageW("Morror.Scrcpy.ToggleFullscreen");
-        static readonly uint TopmostMessage = RegisterWindowMessageW("Morror.Scrcpy.SetAlwaysOnTop");
+        static readonly uint FullscreenMessage = RegisterWindowMessageW("Karina.Scrcpy.ToggleFullscreen");
+        static readonly uint TopmostMessage = RegisterWindowMessageW("Karina.Scrcpy.SetAlwaysOnTop");
         static readonly uint PrivacyMessage = RegisterWindowMessageW("Karina.Scrcpy.SetPrivacy");
         static readonly uint ScreenOffMessage = RegisterWindowMessageW("Karina.Scrcpy.TurnScreenOff");
 

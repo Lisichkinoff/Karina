@@ -5,7 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Xml;
 
-namespace Morror
+namespace Karina
 {
     public static class MonitorResolution
     {
@@ -58,8 +58,8 @@ namespace Morror
             var xml=new XmlDocument{PreserveWhitespace=true,XmlResolver=null};
             using(var reader=XmlReader.Create(path,new XmlReaderSettings{DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null}))xml.Load(reader);
             if(!AddMode(xml,width,height,fps))return false;
-            string temporary=path+".morror-"+Guid.NewGuid().ToString("N")+".tmp";
-            string backup=path+".morror-"+DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")+".bak";
+            string temporary=path+".karina-"+Guid.NewGuid().ToString("N")+".tmp";
+            string backup=path+".karina-"+DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")+".bak";
             try
             {
                 using(var writer=XmlWriter.Create(temporary,new XmlWriterSettings{Encoding=new UTF8Encoding(false),Indent=true}))xml.Save(writer);

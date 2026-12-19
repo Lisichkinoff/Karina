@@ -8,7 +8,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
 
-namespace Morror
+namespace Karina
 {
     internal sealed class RecordingLibrary : IDisposable
     {

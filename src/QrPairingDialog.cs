@@ -9,7 +9,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using QRCoder;
 
-namespace Morror
+namespace Karina
 {
     public sealed class QrPairingDialog
     {

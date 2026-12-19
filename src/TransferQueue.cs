@@ -8,7 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Controls;
 
-namespace Morror
+namespace Karina
 {
     internal sealed class LocalTransferItem
     {

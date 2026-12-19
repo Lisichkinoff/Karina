@@ -17,7 +17,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Interop;
 using System.Xml;
-using Morror;
+using Karina;
 using Point=System.Drawing.Point;
 using Size=System.Drawing.Size;
 
@@ -167,7 +167,7 @@ class SecondScreenTests
         Check(AndroidMonitorClient.InstallationError("Failure [INSTALL_FAILED_OLDER_SDK]").Contains("Android 8.0"),"Unsupported Android version is identified");
         Check(AndroidMonitorClient.InstallationError("unexpected adb failure").Contains("unexpected adb failure"),"Unknown APK failures preserve the original Android diagnostic");
     }
-    static string FixtureApk { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Android fixture","Morror Монитор.apk"); } }
+    static string FixtureApk { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Android fixture","Karina Монитор.apk"); } }
     static async Task InstallationCommands()
     {
         string fixture=Assembly.GetExecutingAssembly().Location;
@@ -393,7 +393,7 @@ class SecondScreenTests
     [DllImport("user32.dll")]static extern IntPtr GetMessageExtraInfo();
     static async Task NativeTouch()
     {
-        var button=new Button{Content="Morror touch fixture"};var window=new Window{Content=button,Width=220,Height=120,Left=100,Top=100,WindowStyle=WindowStyle.None,ShowInTaskbar=false,Topmost=true};int tapped=0;button.AddHandler(UIElement.TouchDownEvent,new EventHandler<System.Windows.Input.TouchEventArgs>((s,e)=>tapped++),true);button.Click+=(s,e)=>tapped++;
+        var button=new Button{Content="Karina touch fixture"};var window=new Window{Content=button,Width=220,Height=120,Left=100,Top=100,WindowStyle=WindowStyle.None,ShowInTaskbar=false,Topmost=true};int tapped=0;button.AddHandler(UIElement.TouchDownEvent,new EventHandler<System.Windows.Input.TouchEventArgs>((s,e)=>tapped++),true);button.Click+=(s,e)=>tapped++;
         window.Show();window.UpdateLayout();int nativeDown=0;
         var hwndSource=HwndSource.FromHwnd(new WindowInteropHelper(window).Handle);
         HwndSourceHook observer=delegate(IntPtr hwnd,int msg,IntPtr w,IntPtr l,ref bool handled){if(msg==0x246||msg==0x240||(msg==0x201&&(unchecked((uint)GetMessageExtraInfo().ToInt64())&0xffffff80u)==0xff515780u))nativeDown++;return IntPtr.Zero;};

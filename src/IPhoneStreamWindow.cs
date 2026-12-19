@@ -8,7 +8,7 @@ using System.Windows.Interop;
 using System.Windows.Media.Imaging;
 using System.Windows.Shell;
 
-namespace Morror
+namespace Karina
 {
     internal sealed class IPhoneStreamWindow
     {

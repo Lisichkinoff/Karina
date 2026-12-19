@@ -4,13 +4,14 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 
-namespace Morror
+namespace Karina
 {
     // One instance per launch, even when two phones have the same model.
     internal sealed class StreamStats
@@ -26,6 +27,14 @@ namespace Morror
         internal double? TargetMbps;
         internal int? AudioBufferMs, SentFps;
         internal bool FixedRateOnly;
+        internal int PlayerId, RateChanges;
+        internal string Decoder;
+        internal double? DecodeMs, PresentMs;
+        internal bool FilterUnavailable;
+        internal string Resources = "";
+        internal bool Sampling;
+        double decodeTime, presentTime;
+        double? previousTarget;
         double rateTime;
 
         internal bool ReadMirrorTelemetry(string line)
@@ -34,12 +43,28 @@ namespace Morror
             if (pos < 0) return false;
             string[] fields = line.Substring(pos).Trim().Split(' ');
             int target, measured, sent = 0;
+            if (fields[0] == "KARINA_DECODE" && fields.Length == 4 && int.TryParse(fields[3], out measured) && measured >= 0)
+            {
+                Decoder = fields[1] + " · " + fields[2];
+                DecodeMs = measured / 1000.0;
+                decodeTime = Age.Elapsed.TotalSeconds;
+                return true;
+            }
+            if (fields[0] == "KARINA_PRESENT" && fields.Length == 2 && int.TryParse(fields[1], out measured) && measured >= 0)
+            {
+                PresentMs = measured / 1000.0;
+                presentTime = Age.Elapsed.TotalSeconds;
+                return true;
+            }
+            if (fields[0] == "KARINA_FILTER_UNAVAILABLE") { FilterUnavailable = true; return true; }
             if (fields[0] == "KARINA_RATE" && (fields.Length == 3 ||
                 fields.Length == 4 && int.TryParse(fields[3], out sent) && sent >= 0) && int.TryParse(fields[1], out target)
                 && int.TryParse(fields[2], out measured) && target > 0 && measured >= 0)
             {
                 SentFps = fields.Length == 4 ? (int?)sent : null;
-                TargetMbps = target / 1000000.0;
+                double next = target / 1000000.0;
+                if (TargetMbps.HasValue && TargetMbps.Value != next) { previousTarget = TargetMbps; RateChanges++; }
+                TargetMbps = next;
                 Bitrate = measured / 1000000.0;
                 rateTime = Age.Elapsed.TotalSeconds;
                 return true;
@@ -93,6 +118,74 @@ namespace Morror
             while (History.Count > 120 || History.Count > 0 && History.Peek().Time < now - 60) History.Dequeue();
             if (lastSample >= 0 && now - lastSample > 3) { Fps = null; LastDrops = null; }
             if (Monitor == null && now - rateTime > 3) { Bitrate = null; SentFps = null; }
+            if (now - decodeTime > 3) DecodeMs = null;
+            if (now - presentTime > 3) PresentMs = null;
+        }
+
+        internal string PerformanceDetails()
+        {
+            double rendered = History.Sum(h => h.Values[0] ?? 0);
+            double lost = History.Sum(h => h.Values[1] ?? 0);
+            string line = Decoder ?? "";
+            if (DecodeMs.HasValue) line += Localization.Text(" · Декодирование ") + DecodeMs.Value.ToString("0.00") + Localization.Text(" мс");
+            if (PresentMs.HasValue) line += Localization.Text(" · Вывод ") + PresentMs.Value.ToString("0.00") + Localization.Text(" мс");
+            if (previousTarget.HasValue) line += Localization.Text(" · Смен битрейта ") + RateChanges + " (" + previousTarget.Value.ToString("0.##") + " → " + TargetMbps.Value.ToString("0.##") + ")";
+            if (rendered+lost > 0) line += Localization.Text(" · Пропуски за минуту ") + (lost*100/(lost+rendered)).ToString("0.0") + "%";
+            var recent = History.Where(h => h.Values[0].HasValue && h.Time >= Age.Elapsed.TotalSeconds-10).ToArray();
+            if (recent.Length >= 3 && Fps.HasValue)
+            {
+                line += " · " + recent.Min(h => h.Values[0]) + "–" + recent.Max(h => h.Values[0]) + " FPS";
+                double drops = recent.Sum(h => h.Values[1] ?? 0);
+                if (drops >= 3 && drops * 19 > recent.Sum(h => h.Values[0].Value))
+                    line += Environment.NewLine + Localization.Text("Частые пропуски на ПК. Попробуйте аппаратный декодер или меньшее разрешение.");
+            }
+            if (FilterUnavailable) line += Environment.NewLine + Localization.Text("Фильтры недоступны на этом устройстве. Показан оригинал.");
+            return line.Trim(' ', '·') + (Resources.Length == 0 ? "" : Environment.NewLine + Resources);
+        }
+
+        // Sample only the selected mirror, off the UI thread. Some Windows
+        // drivers have no VideoDecode counters. Never substitute 0% for missing data.
+        internal async void SampleResources()
+        {
+            if (PlayerId <= 0 || Sampling || !Age.IsRunning) return;
+            Sampling = true;
+            try
+            {
+                Resources = await Task.Run(() =>
+                {
+                    using (var player = Process.GetProcessById(PlayerId))
+                    {
+                        var counters = new List<PerformanceCounter>();
+                        try
+                        {
+                            try
+                            {
+                                string prefix = "pid_" + PlayerId + "_";
+                                var engines = new PerformanceCounterCategory("GPU Engine");
+                                foreach (var name in engines.GetInstanceNames().Where(n => n.StartsWith(prefix) && n.Contains("engtype_VideoDecode")))
+                                {
+                                    var counter = new PerformanceCounter("GPU Engine", "Utilization Percentage", name, true);
+                                    counters.Add(counter);
+                                    counter.NextValue();
+                                }
+                            }
+                            catch (Exception) { /* Optional GPU driver counters. */ }
+                            var start = player.TotalProcessorTime;
+                            var clock = Stopwatch.StartNew();
+                            System.Threading.Thread.Sleep(500);
+                            player.Refresh();
+                            double cpu = (player.TotalProcessorTime - start).TotalSeconds * 100 / clock.Elapsed.TotalSeconds / Environment.ProcessorCount;
+                            string gpu = "—";
+                            try { if (counters.Count > 0) gpu = Math.Min(100, counters.Max(c => c.NextValue())).ToString("0.#") + "%"; }
+                            catch (Exception) { }
+                            return "scrcpy · CPU " + cpu.ToString("0.#") + "% · RAM " + (player.WorkingSet64 / 1048576) + " MB · GPU Video Decode " + gpu;
+                        }
+                        finally { foreach (var counter in counters) counter.Dispose(); }
+                    }
+                });
+            }
+            catch (Exception) { Resources = ""; }
+            finally { Sampling = false; }
         }
 
         internal void ReadMonitor(MonitorMetrics current)
@@ -189,6 +282,8 @@ namespace Morror
 
         void Tick()
         {
+            if (Current != null && panel.IsVisible && panel.IsExpanded && Current.Age.Elapsed.Seconds % 3 == 0)
+                Current.SampleResources();
             foreach (StreamStats stream in sources.Items)
             {
                 stream.Trim(stream.Age.Elapsed.TotalSeconds);
@@ -235,6 +330,11 @@ namespace Morror
             if (current.SentFps.HasValue) details += T(" · С телефона ") + current.SentFps + " FPS";
             if (current.TracksDrops && current.Fps.HasValue) details += T(" · На ПК ") + current.Fps.Value.ToString("0.#") + " FPS";
             if (current.TracksDrops) details += T(" · Пропуски ") + current.Drops;
+            if (current.TracksDrops)
+            {
+                string performance = current.PerformanceDetails();
+                if (performance.Length > 0) details += Environment.NewLine + performance;
+            }
             if (current.Monitor != null)
             {
                 var m = current.Monitor.Metrics;

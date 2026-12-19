@@ -1,6 +1,6 @@
 using System;
 using System.Threading;
-using Morror;
+using Karina;
 
 // Local receiver startup only; does not claim an actual iPhone connection.
 class NativeIPhoneSmoke

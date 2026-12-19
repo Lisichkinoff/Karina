@@ -1,8 +1,8 @@
 # Karina
 
-Karina mirrors your Android or iPhone screen on Windows, turns an Android device into a second monitor, and transfers files between Android and your PC over USB or Wi-Fi. Karina was previously called Morror.
+Karina mirrors your Android or iPhone screen on Windows, turns an Android device into a second monitor, and transfers files between Android and your PC over USB or Wi-Fi.
 
-[Windows installer](https://github.com/Lisichkinoff/Karina/releases/download/v0.11.1/Karina-0.11.1-Setup-win64.exe) · [Portable version](https://github.com/Lisichkinoff/Karina/releases/download/v0.11.1/Karina-0.11.1-win64.zip) · [Android APK 0.10.2](https://github.com/Lisichkinoff/Karina/releases/download/v0.11.1/Karina-0.10.2.apk) · [All releases](https://github.com/Lisichkinoff/Karina/releases) · [SHA-256](https://github.com/Lisichkinoff/Karina/releases/download/v0.11.1/SHA256SUMS.txt)
+[Windows installer](https://github.com/Lisichkinoff/Karina/releases/download/v0.12.0/Karina-0.12.0-Setup-win64.exe) · [Portable version](https://github.com/Lisichkinoff/Karina/releases/download/v0.12.0/Karina-0.12.0-win64.zip) · [Android APK 0.12.0](https://github.com/Lisichkinoff/Karina/releases/download/v0.12.0/Karina-0.12.0.apk) · [All releases](https://github.com/Lisichkinoff/Karina/releases) · [SHA-256](https://github.com/Lisichkinoff/Karina/releases/download/v0.12.0/SHA256SUMS.txt)
 
 ![Karina home screen in English with a connected Android device](docs/images/overview.png)
 
@@ -19,7 +19,7 @@ Karina mirrors your Android or iPhone screen on Windows, turns an Android device
 
 - **Windows.** You need 64-bit Windows 10 version 1809 or later or 64-bit Windows 11, plus .NET Framework 4.8. Run the installer or extract the entire portable archive and open `Karina.exe`.
 - **Android.** In-app file transfer and second-screen mode require Android 8.0 or later. QR code pairing and audio streaming from the phone require Android 11 or later.
-- **Upgrading from Morror.** Exit Morror from the system tray and run the Karina installer once. Both Windows packages include the Android companion app. Connect your phone and choose **Send files from Android → Enable** in Karina on your PC to install or update it. You can also download the APK separately.
+- **Upgrading.** Exit Karina from the system tray and run the installer. Both Windows packages include the Android companion app. Connect your phone and choose **Send files from Android → Enable** in Karina on your PC to install or update it. You can also download the APK separately.
 
 Karina checks GitHub for new releases and shows the highlights in your interface language. To read the highlights for the installed version, open **Settings → What's new**.
 
@@ -39,7 +39,18 @@ To switch between English and Russian, open **Settings → Interface language**,
 - **Record and pause.** Use the mirroring toolbar to record MP4 clips and pause both the display and recording. The **Recordings** tab in the main window lists saved clips and lets you rename them or open them in your video player.
 - **Mirroring toolbar.** Use the arrow to collapse or expand the controls. Click **Turn off phone screen** or press **Alt+O** to turn the Android display off during a session with controls enabled. Press **Alt+Shift+O** to turn it back on.
 
-### Android tools in 0.11.0
+### Picture and performance in 0.12.0
+
+Select your Android phone and open **Settings → Quality and controls**. Settings are saved separately for each phone and connection.
+
+- **Performance test.** Stop mirroring and play a video or game with steady motion on the phone. Start the test to show silent, view-only previews on the PC. Karina tests one available encoder per codec for six seconds each, using the chosen resolution, FPS limit and PC decoder. It compares rendered FPS, variation, skips and processing times. A still screen can produce too few frames. Use **Apply recommendation** to save the selected encoder. Repeat the test after major changes in network conditions or device settings.
+- **Bitrate.** Set a starting target from 1 to 100 Mbps, or leave automatic selection on. Turn off adaptive bitrate for a fixed target. With adaptation on, the minimum slider sets a lower bound. Zero restores the automatic floor. Actual traffic depends on motion and the encoder.
+- **PC decoding.** Choose automatic, Direct3D 11 hardware decoding or FFmpeg software decoding. If an explicit hardware mode fails at startup, Karina retries H.264 with automatic decoding.
+- **Picture.** Select Standard, Vivid, Cinema or Gaming and adjust brightness, contrast, saturation, sharpness, gamma and temperature. Compare with the original while mirroring. The Direct3D 11 filter changes the next displayed frame and leaves the Android screen and MP4 recording untouched. Other renderers display the original.
+- **Low latency.** Raises decoder thread priority, bypasses picture filters and reduces the initial playback buffer to 25 ms over USB or 50 ms over Wi-Fi. Disable this mode if audio breaks up.
+- **Log.** Android statistics include the decoder, time spent in decoder and display calls, FPS range over the most recent ten seconds, skipped frames, bitrate changes, and scrcpy process CPU, RAM and GPU video decoder activity where available. These timings do not measure end-to-end latency.
+
+### Android tools
 
 These features use an authorized Android debugging connection over USB or Wi-Fi.
 

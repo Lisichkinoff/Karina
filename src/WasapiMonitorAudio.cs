@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Morror
+namespace Karina
 {
     // Captures the default Windows output mix. It never changes the default endpoint or volume.
     public sealed class WasapiMonitorAudio : IDisposable

@@ -5,16 +5,16 @@
 
 [Setup]
 #ifdef TestBuild
-AppId=Morror.Installer.Test
+AppId=Karina.Installer.Test
 OutputBaseFilename=Karina-{#MyAppVersion}-Setup-Test
 CreateUninstallRegKey=no
-AppMutex=Local\Morror.Installer.Test.App
-SetupMutex=Local\Morror.Installer.Test.Setup
+AppMutex=Local\Karina.Installer.Test.App
+SetupMutex=Local\Karina.Installer.Test.Setup
 #else
 AppId={{DF58DC88-4346-493F-BCCE-9BCA671D2387}
 OutputBaseFilename=Karina-{#MyAppVersion}-Setup-win64
-AppMutex=Local\Morror.Desktop,Local\Morror.iPhone,Local\Morror.SendFiles
-SetupMutex=Local\Morror.Setup
+AppMutex=Local\Karina.Desktop,Local\Karina.iPhone,Local\Karina.SendFiles,Local\Morror.Desktop,Local\Morror.iPhone,Local\Morror.SendFiles
+SetupMutex=Local\Karina.Setup,Local\Morror.Setup
 #endif
 AppName=Karina
 AppVersion={#MyAppVersion}
@@ -87,7 +87,7 @@ var
 begin
   Result := False;
   for Index := 1 to ParamCount do
-    if CompareText(ParamStr(Index), '/MORRORPORTABLEUPDATE') = 0 then
+    if (CompareText(ParamStr(Index), '/KARINAPORTABLEUPDATE') = 0) or (CompareText(ParamStr(Index), '/MORRORPORTABLEUPDATE') = 0) then
       Result := True;
 end;
 
@@ -110,4 +110,24 @@ begin
   Result := IsDotNetInstalled(net48, 0);
   if not Result then
     SuppressibleMsgBox('Для Karina требуется .NET Framework 4.8 или новее. Установите его и повторите запуск установщика.', mbCriticalError, MB_OK, IDOK);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Root: String;
+  OldVersion: String;
+begin
+  if CurStep <> ssPostInstall then Exit;
+  Root := ExpandConstant('{app}\');
+  { Only retire known binaries in an upgraded application directory. }
+  if FileExists(Root + 'Karina.exe') and FileExists(Root + 'runtime\MorrorMonitor.version')
+     and FileExists(Root + 'runtime\MorrorMonitor.apk')
+     and GetVersionNumbersString(Root + 'Morror.exe', OldVersion) then
+  begin
+    DeleteFile(Root + 'Morror.exe');
+    DeleteFile(Root + 'morror.ico');
+    DeleteFile(Root + 'runtime\iphone\Morror.iPhone.exe');
+    DeleteFile(Root + 'runtime\MorrorMonitor.apk');
+    DeleteFile(Root + 'runtime\MorrorMonitor.version');
+  end;
 end;

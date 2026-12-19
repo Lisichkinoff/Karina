@@ -18,11 +18,15 @@ final class AdaptiveBitrate {
     private int target;
 
     AdaptiveBitrate(int ceiling, long nowMs, float maxFps) {
+        this(ceiling, nowMs, maxFps, 0);
+    }
+
+    AdaptiveBitrate(int ceiling, long nowMs, float maxFps, int minimum) {
         this.ceiling = ceiling;
         // Two frame intervals at high refresh rates. Keep the original
         // threshold for automatic and standard modes, and ignore brief jitter.
         slowWriteMs = maxFps > 60 ? Math.max(12, (int) Math.ceil(2000.0 / maxFps)) : 35;
-        floor = Math.min(ceiling, Math.max(1000000, ceiling / 4));
+        floor = Math.min(ceiling, Math.max(1000000, minimum > 0 ? minimum : ceiling / 4));
         target = ceiling;
         start = nowMs;
     }

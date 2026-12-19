@@ -10,7 +10,7 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using Morror;
+using Karina;
 
 class IPhoneTests
 {
@@ -83,7 +83,7 @@ class IPhoneTests
                 var frame = Get<Border>(window, "WindowFrame");
                 Check(frame.CornerRadius.TopLeft == 26 && frame.Clip is RectangleGeometry &&
                     Get<Button>(window, "Start").ActualHeight == 44 && Get<Button>(window, "Stop").ActualHeight == 44,
-                    "iPhone uses the rounded Morror frame and matched action heights");
+                    "iPhone uses the rounded Karina frame and matched action heights");
                 Snapshot(window, "iphone-airplay.png");
                 Click(window, "MaximizeButton");
                 await Until(() => window.WindowState == WindowState.Maximized);

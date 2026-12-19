@@ -1,6 +1,6 @@
 using System;
 
-namespace Morror
+namespace Karina
 {
     internal static class Localization
     {

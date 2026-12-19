@@ -58,7 +58,7 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
         if(Build.VERSION.SDK_INT>=28){WindowManager.LayoutParams p=getWindow().getAttributes();p.layoutInDisplayCutoutMode=Build.VERSION.SDK_INT>=30?WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS:WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;getWindow().setAttributes(p);}
         if(getIntent().hasExtra("port")&&getIntent().hasExtra("token")){sessionPort=getIntent().getIntExtra("port",0);sessionToken=getIntent().getStringExtra("token");}
         if(currentActivity!=null&&currentActivity!=this){currentActivity.disconnect();currentActivity.finish();}currentActivity=this;
-        android.util.Log.i("MorrorMonitor","Activity created "+System.identityHashCode(this)+" session="+getIntent().hasExtra("port"));
+        android.util.Log.i("KarinaMonitor","Activity created "+System.identityHashCode(this)+" session="+getIntent().hasExtra("port"));
         root = new FrameLayout(this); root.setBackgroundColor(Color.BLACK);
         surface = new SurfaceView(this); surface.getHolder().addCallback(this);
         root.addView(surface, new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
@@ -77,9 +77,9 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
     private void immersive() { getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_STABLE); }
     @Override public void onWindowFocusChanged(boolean focus) { super.onWindowFocusChanged(focus); if(focus) immersive(); }
     @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent);if(!intent.hasExtra("port")||!intent.hasExtra("token"))return;setIntent(intent);sessionPort=intent.getIntExtra("port",0);sessionToken=intent.getStringExtra("token"); disconnect(); closed=false; start(); }
-    @Override public void surfaceCreated(SurfaceHolder holder) { android.util.Log.i("MorrorMonitor","Surface ready "+System.identityHashCode(this));start(); }
-    @Override public void surfaceChanged(SurfaceHolder holder,int format,int width,int height) { android.util.Log.i("MorrorMonitor","Surface size "+width+"x"+height); }
-    @Override public void surfaceDestroyed(SurfaceHolder holder) { android.util.Log.i("MorrorMonitor","Surface closed "+System.identityHashCode(this));disconnect(); }
+    @Override public void surfaceCreated(SurfaceHolder holder) { android.util.Log.i("KarinaMonitor","Surface ready "+System.identityHashCode(this));start(); }
+    @Override public void surfaceChanged(SurfaceHolder holder,int format,int width,int height) { android.util.Log.i("KarinaMonitor","Surface size "+width+"x"+height); }
+    @Override public void surfaceDestroyed(SurfaceHolder holder) { android.util.Log.i("KarinaMonitor","Surface closed "+System.identityHashCode(this));disconnect(); }
     @Override protected void onDestroy() { disconnect();if(currentActivity==this)currentActivity=null;super.onDestroy(); }
     private void show(String text) { runOnUiThread(()->{status.setText(text); status.setVisibility(View.VISIBLE);}); }
     private void resize() {
@@ -104,7 +104,7 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
             show(getString(R.string.monitor_connecting));
             Socket connection=new Socket(); socket=connection; connection.setTcpNoDelay(true); connection.connect(new InetSocketAddress("127.0.0.1",port),6000); connection.setSoTimeout(15000);
             DataOutputStream out=new DataOutputStream(new BufferedOutputStream(connection.getOutputStream(),8192));
-            out.write("MRRMN001".getBytes("US-ASCII")); out.write(token.getBytes("US-ASCII")); out.flush(); connected=true;android.util.Log.i("MorrorMonitor","Native transport connected");
+            out.write("MRRMN001".getBytes("US-ASCII")); out.write(token.getBytes("US-ASCII")); out.flush(); connected=true;android.util.Log.i("KarinaMonitor","Native transport connected");
             sender=new Thread(()->send(connection,out),"Karina touch"); sender.start();
             DataInputStream in=new DataInputStream(new BufferedInputStream(connection.getInputStream(),65536));
             while(!closed) {
@@ -124,7 +124,7 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
                 } else if(type==2) enqueueAudio(data);
                 else if(type==3) throw new IOException(new String(data,"UTF-8"));
             }
-        } catch(Exception e) { if(!closed) {android.util.Log.e("MorrorMonitor","Native receiver stopped",e);show(getString(R.string.stream_stopped, e.getMessage() == null ? getString(R.string.monitor_retry) : e.getMessage()));} }
+        } catch(Exception e) { if(!closed) {android.util.Log.e("KarinaMonitor","Native receiver stopped",e);show(getString(R.string.stream_stopped, e.getMessage() == null ? getString(R.string.monitor_retry) : e.getMessage()));} }
         finally { connected=false; closeSocket(); releaseMedia();runOnUiThread(()->getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)); }
     }
     private static byte[] nal(byte[] data,int type) {
@@ -195,7 +195,7 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
                 }
             }
         } catch(Exception error) {
-            if(!closed && connected){android.util.Log.e("MorrorMonitor","Decoder stopped",error);closeSocket();}
+            if(!closed && connected){android.util.Log.e("KarinaMonitor","Decoder stopped",error);closeSocket();}
         }
     }
     private void enqueueAudio(byte[] data) {

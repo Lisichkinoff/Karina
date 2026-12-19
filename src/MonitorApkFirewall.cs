@@ -9,12 +9,12 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Threading;
 
-namespace Morror
+namespace Karina
 {
     internal static class MonitorApkFirewall
     {
-        internal const string ReadyPrefix = @"Local\Morror.ApkFirewallReady.";
-        internal const string StopPrefix = @"Local\Morror.ApkFirewallStop.";
+        internal const string ReadyPrefix = @"Local\Karina.ApkFirewallReady.";
+        internal const string StopPrefix = @"Local\Karina.ApkFirewallStop.";
 
         internal static void Allow(string id, IPAddress address, int port, bool fileTransfer = false)
         {
@@ -26,7 +26,7 @@ namespace Morror
             using (var ready = EventWaitHandle.OpenExisting(ReadyPrefix + id, EventWaitHandleRights.Modify))
             {
                 if (stopped.WaitOne(0)) return;
-                string name = (fileTransfer ? "Karina QR files " : "Morror APK ") + id;
+                string name = (fileTransfer ? "Karina QR files " : "Karina APK ") + id;
                 string application = Assembly.GetExecutingAssembly().Location;
                 bool added = false;
                 try

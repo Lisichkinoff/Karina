@@ -21,15 +21,15 @@ index fec823e..99bee4a 100644
 +static bool
 +sc_screen_update_frame(struct sc_screen *screen);
 +
-+static UINT morror_fullscreen_message;
-+static UINT morror_topmost_message;
++static UINT karina_fullscreen_message;
++static UINT karina_topmost_message;
 +
 +static bool SDLCALL
-+handle_morror_window_message(void *data, MSG *message) {
-+    bool toggle_fullscreen = morror_fullscreen_message
-+                          && message->message == morror_fullscreen_message;
-+    bool set_topmost = morror_topmost_message
-+                    && message->message == morror_topmost_message;
++handle_karina_window_message(void *data, MSG *message) {
++    bool toggle_fullscreen = karina_fullscreen_message
++                          && message->message == karina_fullscreen_message;
++    bool set_topmost = karina_topmost_message
++                    && message->message == karina_topmost_message;
 +    if (!toggle_fullscreen && !set_topmost
 +                           && message->message != WM_ENTERSIZEMOVE
 +                           && message->message != WM_EXITSIZEMOVE) {
@@ -106,11 +106,11 @@ index fec823e..99bee4a 100644
                   SDL_GetError());
          }
 +#ifdef _WIN32
-+        morror_fullscreen_message =
-+            RegisterWindowMessageW(L"Morror.Scrcpy.ToggleFullscreen");
-+        morror_topmost_message =
-+            RegisterWindowMessageW(L"Morror.Scrcpy.SetAlwaysOnTop");
-+        SDL_SetWindowsMessageHook(handle_morror_window_message, screen);
++        karina_fullscreen_message =
++            RegisterWindowMessageW(L"Karina.Scrcpy.ToggleFullscreen");
++        karina_topmost_message =
++            RegisterWindowMessageW(L"Karina.Scrcpy.SetAlwaysOnTop");
++        SDL_SetWindowsMessageHook(handle_karina_window_message, screen);
 +#endif
      }
  #endif

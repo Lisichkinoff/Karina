@@ -3,7 +3,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
-using Morror;
+using Karina;
 
 class CoreTests
 {
@@ -95,6 +95,11 @@ class CoreTests
             for (int quality = 0; quality < edges.Length; quality++)
                 Check(Protocol.MirrorArguments("PHONE", quality, 240, true, true).Contains("--max-size=" + edges[quality]), edges[quality] + " px resolution maps to the correct long-edge limit");
             Check(Reject(() => Protocol.MirrorArguments("PHONE", 7, 60, true, true)), "Invalid resolution selection is rejected");
+            var fastUsb = Protocol.MirrorArguments("PHONE", 2, 120, true, true, manualMbps: 70, decoderMode: 1, lowLatency: true);
+            Check(fastUsb.Contains("--hwdec=d3d11va") && fastUsb.Contains("--audio-buffer=25") &&
+                fastUsb.Contains("--video-bit-rate=70M") && !fastUsb.Any(a => a.StartsWith("--video-buffer")), "Low latency USB honors explicit GPU and bitrate");
+            Check(Protocol.MirrorArguments("PHONE", 2, 60, true, true, wireless:true, lowLatency:true).Contains("--audio-buffer=50")
+                && Reject(() => Protocol.MirrorArguments("PHONE", 2, 60, false, false, manualMbps:101)), "Wi-Fi latency and custom bitrate bounds");
             Check(Protocol.MirrorArguments("PIXEL8", 1, 120, true, true, true).Contains("--always-on-top"), "Pinning is passed to the mirror engine at startup");
             Check(!Protocol.MirrorArguments("PIXEL8", 1, 120, true, true).Contains("--always-on-top"), "Pinning remains optional");
             Check(!Protocol.MirrorArguments("PHONE",1,60,true,true).Contains("--no-clipboard-autosync"), "Text clipboard synchronization is enabled by default while control is enabled");

@@ -1,7 +1,7 @@
 using System;
 using System.Reflection;
 using System.Windows.Forms;
-using Morror;
+using Karina;
 
 class TrayTests
 {

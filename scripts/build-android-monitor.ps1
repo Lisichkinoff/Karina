@@ -9,7 +9,7 @@ if (!(Test-Path -LiteralPath $androidQr) -or
     (Get-FileHash -LiteralPath $androidQr -Algorithm SHA256).Hash -ne '71DE5D89341B5FCF5DD89DA7F44E84D825D0E084CDF3EC77C9ABE26B0F0CEB13') {
     throw 'Выполните scripts/get-qr-dependencies.ps1 для установки ZXing Core.'
 }
-$nativeSdkCache = Join-Path ([IO.Path]::GetTempPath()) 'Morror-Android-SDK35'
+$nativeSdkCache = Join-Path ([IO.Path]::GetTempPath()) 'Karina-Android-SDK35'
 New-Item -ItemType Directory -Force -Path $nativeSdkCache | Out-Null
 $nativeAndroidJar = Join-Path $nativeSdkCache 'android.jar'
 if (!(Test-Path -LiteralPath $nativeAndroidJar) -or (Get-FileHash -LiteralPath $nativeAndroidJar).Hash -ne (Get-FileHash -LiteralPath $androidJar).Hash) { Copy-Item -LiteralPath $androidJar -Destination $nativeAndroidJar -Force }
@@ -44,14 +44,20 @@ try {
 $aligned = Join-Path $buildDir 'aligned.apk'
 & (Join-Path $androidTools 'zipalign.exe') -f 4 $unsigned $aligned
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка zipalign.' }
-$keyStore = Join-Path $toolRoot 'morror-monitor.keystore'
+$keyStore = Join-Path $toolRoot 'karina-monitor.keystore'
+$keyAlias = 'karina'
+# Keep the existing app signing identity for in-place upgrades.
+if (Test-Path -LiteralPath (Join-Path $toolRoot 'morror-monitor.keystore')) {
+    $keyStore = Join-Path $toolRoot 'morror-monitor.keystore'
+    $keyAlias = 'morror'
+}
 if (!(Test-Path -LiteralPath $keyStore)) {
     # Local development identity, not a production publishing certificate. Keep this file for APK updates.
-    & (Join-Path $jdk 'bin\keytool.exe') -genkeypair -keystore $keyStore -storepass morror-local-build -keypass morror-local-build -alias morror -keyalg RSA -keysize 3072 -validity 10000 -dname 'CN=Morror Local Build' -storetype JKS
+    & (Join-Path $jdk 'bin\keytool.exe') -genkeypair -keystore $keyStore -storepass karina-local-build -keypass karina-local-build -alias karina -keyalg RSA -keysize 3072 -validity 10000 -dname 'CN=Karina Local Build' -storetype JKS
     if ($LASTEXITCODE -ne 0) { throw 'Не удалось создать локальный ключ APK.' }
 }
 $output = Join-Path $toolRoot 'Karina.apk'
-& (Join-Path $jdk 'bin\java.exe') -jar (Join-Path $androidTools 'lib\apksigner.jar') sign --ks $keyStore --ks-key-alias morror --ks-pass pass:morror-local-build --key-pass pass:morror-local-build --out $output $aligned
+& (Join-Path $jdk 'bin\java.exe') -jar (Join-Path $androidTools 'lib\apksigner.jar') sign --ks $keyStore --ks-key-alias $keyAlias --ks-pass "pass:$keyAlias-local-build" --key-pass "pass:$keyAlias-local-build" --out $output $aligned
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка подписи APK.' }
 & (Join-Path $jdk 'bin\java.exe') -jar (Join-Path $androidTools 'lib\apksigner.jar') verify $output
 if ($LASTEXITCODE -ne 0) { throw 'APK не прошёл проверку подписи.' }

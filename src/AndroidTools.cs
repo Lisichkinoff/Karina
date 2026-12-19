@@ -10,7 +10,7 @@ using System.Windows.Data;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
-namespace Morror
+namespace Karina
 {
     public sealed partial class App
     {

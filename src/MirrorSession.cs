@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 
-namespace Morror
+namespace Karina
 {
     internal sealed class MirrorSession : IDisposable
     {
@@ -16,6 +16,7 @@ namespace Morror
         internal MirrorRecording Recording;
         internal int? ActualFps;
         internal StreamStats Stats;
+        internal PictureControls Picture;
         internal bool Started, StopRequested, Pinned, EncoderStartupFailed;
         internal bool AudioEnabled;
         internal int ShortRetries;
@@ -38,6 +39,7 @@ namespace Morror
         {
             if (Toolbar != null) { Toolbar.Dispose(); Toolbar = null; }
             if (Recording != null) { Recording.Dispose(); Recording = null; }
+            if (Picture != null) { Picture.Dispose(); Picture = null; }
             Process.Dispose();
         }
     }

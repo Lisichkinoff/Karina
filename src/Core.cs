@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Morror
+namespace Karina
 {
     public sealed class Device
     {
@@ -138,12 +138,16 @@ namespace Morror
             return null;
         }
 
-        public static string[] MirrorArguments(string serial, int quality, int fps, bool audio, bool control, bool alwaysOnTop = false, bool clipboardSync = true, bool physicalKeyboard = true, bool screenOff = false, bool wireless = false, string videoCodec = "h264", string videoEncoder = null, bool highFpsBitrate = true)
+        public static string[] MirrorArguments(string serial, int quality, int fps, bool audio, bool control, bool alwaysOnTop = false, bool clipboardSync = true, bool physicalKeyboard = true, bool screenOff = false, bool wireless = false, string videoCodec = "h264", string videoEncoder = null, bool highFpsBitrate = true, int manualMbps = 0, int decoderMode = 0, bool lowLatency = false)
         {
             if (quality < 0 || quality >= MaxEdges.Length || !new[] { 0, 30, 60, 90, 120, 144, 165, 180, 240 }.Contains(fps)) throw new ArgumentException(Localization.Text("Некорректные параметры трансляции."));
             if (!VideoEncoder.ValidCodec(videoCodec) || videoEncoder != null && !VideoEncoder.ValidName(videoEncoder))
                 throw new ArgumentException(Localization.Text("Некорректные параметры трансляции."));
-            var result = new List<string> { "--serial=" + serial, "--window-title=Karina — Android", "--print-fps", "--video-codec=" + videoCodec, "--video-bit-rate=" + TargetMbps(quality, fps, wireless, highFpsBitrate) + "M" };
+            if (manualMbps < 0 || manualMbps > 100 || decoderMode < 0 || decoderMode > 2)
+                throw new ArgumentException(Localization.Text("Некорректные параметры трансляции."));
+            int rate = manualMbps == 0 ? TargetMbps(quality, fps, wireless, highFpsBitrate) : manualMbps;
+            var result = new List<string> { "--serial=" + serial, "--window-title=Karina — Android", "--print-fps", "--video-codec=" + videoCodec, "--video-bit-rate=" + rate + "M" };
+            if (decoderMode != 0) result.Add(decoderMode == 1 ? "--hwdec=d3d11va" : "--hwdec=disabled");
             if (videoEncoder != null)
             {
                 result.Add("--video-encoder=" + videoEncoder);
@@ -152,8 +156,11 @@ namespace Morror
             if (fps != 0) result.Add("--max-fps=" + fps);
             if (MaxEdges[quality] != 0) result.Add("--max-size=" + MaxEdges[quality]);
             if (!audio) result.Add("--no-audio");
-            // Wi-Fi packet jitter needs more headroom than scrcpy's 50 ms default.
-            // Keep USB latency unchanged and do not buffer video/control input.
+            else if (lowLatency)
+            {
+                result.Add(wireless ? "--audio-buffer=50" : "--audio-buffer=25");
+                result.Add("--audio-output-buffer=3");
+            }
             else if (wireless) result.Add("--audio-buffer=120");
             if (!control) result.Add("--no-control");
             else result.Add(physicalKeyboard ? "--keyboard=uhid" : "--keyboard=sdk");

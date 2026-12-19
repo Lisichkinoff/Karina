@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 
-namespace Morror
+namespace Karina
 {
     internal sealed class TransferFolderDialog
     {

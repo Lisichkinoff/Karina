@@ -34,6 +34,9 @@ public final class AdaptiveBitrateTest {
             check(interval(fast, 3000, 4, 20) == (fps >= 120 ? 12000000 : 16000000));
         }
         AdaptiveBitrate idle = new AdaptiveBitrate(8000000, 0, 120);
+        AdaptiveBitrate limited = new AdaptiveBitrate(8000000, 0, 120, 7000000);
+        for (int i = 1; i <= 8; i++) check(limited.sample(i * 1000, 400, 500000) >= 7000000);
+        check(limited.sample(9000, 0, 500000) == 7000000);
         check(idle.sample(5000, 0, 100) == 8000000 && idle.sentFps() == 0);
         check(interval(idle, 5000, 0, 0) == 8000000);
         System.out.println("PASS Adaptive bitrate, high FPS stalls, hysteresis, idle screen, limits, recovery and measured throughput");

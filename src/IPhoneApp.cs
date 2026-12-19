@@ -3,11 +3,11 @@ using System.Diagnostics;
 using System.Threading;
 using System.Windows;
 
-namespace Morror
+namespace Karina
 {
     internal static class IPhoneApp
     {
-        internal const string ActivationEvent = @"Local\Morror.iPhone.Activate";
+        internal const string ActivationEvent = @"Local\Karina.iPhone.Activate";
 
         [STAThread]
         internal static int Main(string[] args)
@@ -19,7 +19,7 @@ namespace Morror
                 catch (Exception error) { Trace.WriteLine(error); return 1; }
             }
             using (var activate = new EventWaitHandle(false, EventResetMode.AutoReset, ActivationEvent))
-            using (var mutex = new Mutex(false, @"Local\Morror.iPhone"))
+            using (var mutex = new Mutex(false, @"Local\Karina.iPhone"))
             {
                 try { if (!mutex.WaitOne(0)) { activate.Set(); return 0; } }
                 catch (AbandonedMutexException) { }
