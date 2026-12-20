@@ -1,0 +1,12 @@
+{
+  "en": [
+    "Wi-Fi pairing now explains ADB errors and can correct swapped ports.",
+    "Karina discovers encoders automatically when your phone connects over USB or Wi-Fi.",
+    "Settings are grouped into collapsible sections. Quality presets show resolution and FPS."
+  ],
+  "ru": [
+    "При сопряжении по Wi-Fi Karina объясняет ошибки ADB и распознаёт перепутанные порты.",
+    "При подключении телефона по USB или Wi-Fi Karina автоматически находит кодировщики.",
+    "Настройки собраны в раскрывающиеся разделы. В списке качества видны разрешение и FPS."
+  ]
+}

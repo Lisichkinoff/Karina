@@ -93,6 +93,7 @@ namespace Karina
         {
             LinkQuick("QuickQuality", "Quality");
             LinkQuick("QuickFps", "FrameRate");
+            LinkQuick("SettingsAudio", "Audio");
             LinkQuick("QuickControl", "Control");
             LinkQuick("QuickClipboard", "ClipboardSync");
             LinkQuick("QuickAdaptive", "AdaptiveBitrate");

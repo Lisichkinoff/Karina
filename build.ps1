@@ -20,6 +20,7 @@ $sources += $localization + $localizedWindows
 $sources += Join-Path $projectRoot 'src\StreamDiagnostics.cs'
 $sources += Join-Path $projectRoot 'src\VideoQuality.cs'
 $sources += Join-Path $projectRoot 'src\AndroidTools.cs'
+$sources += Join-Path $projectRoot 'src\AdbPairing.cs'
 $sources += Join-Path $projectRoot 'src\PhotoSync.cs'
 $sources += 'QrFileReceiver.cs','QrFileDialog.cs','QrFileProtocol.cs','QrIncomingBatch.cs' | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
 $iphoneShared = @('IPhoneMirrorDialog.cs','IPhoneStreamWindow.cs','IPhoneMirrorEngine.cs','IPhoneNetwork.cs') | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }

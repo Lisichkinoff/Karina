@@ -16,6 +16,65 @@ class PairingTests
     static CommandResult Reply(string text, int exitCode = 0) { return new CommandResult { ExitCode = exitCode, Output = text, Error = "" }; }
     static Task<CommandResult> Done(string text, int exitCode = 0) { return Task.FromResult(Reply(text, exitCode)); }
 
+    static Task<CommandResult> ServerReply(string frame)
+    {
+        return AdbPairing.ReadResponse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(frame)));
+    }
+
+    static async Task CheckManualWifi()
+    {
+        var failed = await ServerReply("OKAYFAIL0027Failed: Unable to start pairing client.");
+        Check(failed.ExitCode != 0 && failed.Error == "Failed: Unable to start pairing client.",
+            "ADB 37 nested FAIL preserves the reason hidden by the CLI protocol fault");
+        var wrongCode = await ServerReply("FAIL0031Failed: Wrong password or connection was dropped.");
+        Check(wrongCode.ExitCode != 0 && wrongCode.Error.Contains("Wrong password"), "An immediate ADB rejection preserves its reason");
+        var ok = await ServerReply("OKAY0013Successfully paired");
+        Check(ok.ExitCode == 0 && ok.Output == "Successfully paired", "A length-prefixed success is accepted");
+        bool truncated = false;
+        try { await ServerReply("OKAY0014Successfully paired"); } catch (EndOfStreamException) { truncated = true; }
+        Check(truncated, "A partial ADB reply cannot confirm pairing");
+
+        const string pairing = "192.168.1.20:37123", connection = "192.168.1.20:40001";
+        const string records = "phone _adb-tls-pairing._tcp " + pairing + "\nphone _adb-tls-connect._tcp " + connection +
+            "\nother _adb-tls-pairing._tcp 192.168.1.21:41234\n";
+        var log = new List<string>();
+        string discovery = records;
+        int pairs = 0;
+        var engine = new WirelessPairing((args, token) =>
+        {
+            if (args[0] == "mdns") return Done(discovery);
+            if (args[0] == "pair" && args[1] == pairing && args[2] == "012345")
+            { pairs++; return Done("Successfully paired [guid=phone]"); }
+            if (args[0] == "devices") return Done("");
+            if (args[0] == "connect" && args[1] == connection) return Done("connected to " + connection);
+            if (args[0] == "-s" && args[1] == connection) return Done("device");
+            throw new Exception("Unexpected Wi-Fi command or wrong destination");
+        }, token => Task.FromResult(0), log.Add);
+        var result = await engine.PairByCode(connection, "012345", null, CancellationToken.None);
+        Check(result.Connected && result.Serial == connection && pairs == 1 && !log.Any(s => s.Contains("012345")),
+            "A confirmed port mix-up uses the unique pairing port on the same host and keeps the code out of logs");
+        Check((await engine.ConnectByAddress(pairing, CancellationToken.None)).Address == connection && pairs == 1,
+            "Address-only connection uses the advertised connection port without pairing again");
+        discovery += "another _adb-tls-pairing._tcp 192.168.1.20:37124\n";
+        bool ambiguous = false;
+        try { await engine.PairByCode(connection, "012345", null, CancellationToken.None); }
+        catch (InvalidOperationException) { ambiguous = true; }
+        Check(ambiguous && pairs == 1, "Multiple pairing ports are never guessed");
+        discovery = "";
+        Check((await engine.PairByCode(pairing, "012345", connection, CancellationToken.None)).Connected,
+            "Explicit ports work without discovery");
+        var denied = new WirelessPairing((args, token) => args[0] == "mdns" ? Done("") :
+            Done(wrongCode.Error + " " + args[2], 1), token => Task.FromResult(0), log.Add);
+        bool explained = false;
+        try { await denied.PairByCode(pairing, "012345", null, CancellationToken.None); }
+        catch (InvalidOperationException e) { explained = e.Message.Contains("Код не подошёл"); }
+        Check(explained && log.Any(s => s.Contains("Wrong password")) && !log.Any(s => s.Contains("012345")),
+            "A rejected code yields guidance and a redacted diagnostic even when echoed by ADB");
+        var lost = new WirelessPairing((args, token) => args[0] == "connect" ?
+            Done("error: protocol fault (couldn't read status message): No error", 1) : Done("device"), token => Task.FromResult(0));
+        Check(await lost.Connect(connection, CancellationToken.None), "A lost connect reply is recovered through the exact transport state");
+    }
+
     static void CheckApkDownloadQr()
     {
         const string url = "http://192.168.1.10:55001/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/Karina.apk";
@@ -63,6 +122,7 @@ class PairingTests
         }
         Check(decoded, "Independent ZXing decoder reads the exact payload from generated QR images");
         CheckApkDownloadQr();
+        await CheckManualWifi();
         var services = WirelessPairing.ParseServices("List of discovered mdns services\r\n" + session.ServiceName + " _adb-tls-pairing._tcp. 192.168.1.20:37123\nold _adb._tcp 192.168.1.20:5555\nbad _adb-tls-connect._tcp 999.1.1.1:42\nfull._adb-tls-connect._tcp. _adb-tls-connect._tcp 192.168.1.20:40000\n");
         Check(services.Count == 2 && services[0].Name == session.ServiceName && services[1].Name == "full", "mDNS parser handles suffixes and ignores invalid or legacy services");
         var calls = new List<string[]>();

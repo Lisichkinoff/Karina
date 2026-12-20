@@ -311,6 +311,63 @@
         <ControlTemplate.Triggers><Trigger Property="IsExpanded" Value="True"><Setter TargetName="ExpandedContent" Property="Visibility" Value="Visible"/></Trigger></ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
+    <Style x:Key="SettingsSection" TargetType="Expander">
+      <Setter Property="Margin" Value="0,0,0,6"/>
+      <Setter Property="Foreground" Value="#F2EFFA"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Expander">
+            <Border x:Name="Surface" Background="{StaticResource PanelFill}" BorderBrush="{StaticResource PanelLine}" BorderThickness="1" CornerRadius="12">
+              <StackPanel>
+                <ToggleButton x:Name="SectionButton" Cursor="Hand" MinHeight="42" FocusVisualStyle="{x:Null}"
+                              AutomationProperties.Name="{Binding Header, RelativeSource={RelativeSource TemplatedParent}}"
+                              IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                  <ToggleButton.Template>
+                    <ControlTemplate TargetType="ToggleButton">
+                      <Border Background="Transparent" Padding="16,6">
+                        <ContentPresenter VerticalAlignment="Center"/>
+                      </Border>
+                    </ControlTemplate>
+                  </ToggleButton.Template>
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="30"/><ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="*"/><ColumnDefinition Width="24"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Style="{StaticResource Icon}" FontSize="16" Foreground="{StaticResource Accent}" VerticalAlignment="Center"
+                               Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"/>
+                    <TextBlock Grid.Column="1" Text="{Binding Header, RelativeSource={RelativeSource TemplatedParent}}"
+                               FontSize="15" FontWeight="SemiBold" Foreground="#F2EFFA" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" Text="{Binding Path=(AutomationProperties.HelpText), RelativeSource={RelativeSource TemplatedParent}}"
+                               Foreground="{StaticResource Muted}" FontSize="13" TextAlignment="Right" VerticalAlignment="Center"
+                               Margin="12,0,4,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+                    <Path x:Name="Chevron" Grid.Column="3" Data="M 0 0 L 5 5 L 10 0" Stroke="{StaticResource Accent}" StrokeThickness="1.5"
+                          HorizontalAlignment="Right" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"/>
+                  </Grid>
+                </ToggleButton>
+                <Border x:Name="SectionBody" Visibility="Collapsed" BorderThickness="0,1,0,0" BorderBrush="{StaticResource PanelLine}" Margin="16,0" Padding="0,14,0,14">
+                  <ContentPresenter/>
+                </Border>
+              </StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger SourceName="SectionButton" Property="IsMouseOver" Value="True">
+                <Setter TargetName="Surface" Property="Background" Value="#3A354D"/>
+              </Trigger>
+              <Trigger Property="IsExpanded" Value="True">
+                <Setter TargetName="Surface" Property="BorderBrush" Value="#9483CB"/>
+                <Setter TargetName="SectionBody" Property="Visibility" Value="Visible"/>
+                <Setter TargetName="Chevron" Property="RenderTransform"><Setter.Value><RotateTransform Angle="180"/></Setter.Value></Setter>
+              </Trigger>
+              <Trigger SourceName="SectionButton" Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Surface" Property="BorderBrush" Value="#E0D6FF"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value="0.6"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style TargetType="ScrollBar">
       <Setter Property="Width" Value="8"/><Setter Property="Background" Value="Transparent"/>
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar"><Track x:Name="PART_Track" IsDirectionReversed="True" Orientation="{TemplateBinding Orientation}">
@@ -443,10 +500,10 @@
                 <Button x:Name="QrButton" Content="Подключить по QR-коду" Margin="0,0,0,8"/>
                 <Button x:Name="UsbWifiButton" Content="Перейти с USB на Wi-Fi" ToolTip="Телефон и ПК в одной сети. Сначала подключите USB и разрешите отладку. Включает ADB TCP/IP на порту 5555 до перезагрузки телефона; используйте доверенную сеть."/>
                 <Expander x:Name="ManualWifi" Header="Код или IP-адрес" Foreground="#C1B6EE" Margin="0,12,0,0"><StackPanel Margin="0,12,0,0">
-                  <TextBlock Text="Беспроводная отладка → Сопряжение по коду" Style="{StaticResource Label}" FontSize="14"/>
+                  <TextBlock Text="Из окна сопряжения на телефоне — IP:порт и 6 цифр" Style="{StaticResource Label}" FontSize="14" TextWrapping="Wrap"/>
                   <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="110"/></Grid.ColumnDefinitions><TextBox x:Name="PairAddress" AutomationProperties.Name="IP и порт сопряжения" ToolTip="IP:порт из окна с кодом"/><PasswordBox x:Name="PairCode" Grid.Column="1" MaxLength="6" Margin="8,0,0,0" AutomationProperties.Name="Код сопряжения" ToolTip="6 цифр с телефона"/></Grid>
                   <Button x:Name="PairButton" Content="Сопряжение и подключение" Margin="0,8,0,14"/>
-                  <TextBlock Text="Уже сопряжён? IP:порт с главной страницы отладки" Style="{StaticResource Label}" FontSize="14"/>
+                  <TextBlock Text="Для подключения — IP:порт с главной страницы беспроводной отладки. Порт отличается от окна с кодом." Style="{StaticResource Label}" FontSize="14" TextWrapping="Wrap"/>
                   <TextBox x:Name="ConnectAddress" AutomationProperties.Name="IP и порт подключения"/>
                   <Button x:Name="ConnectButton" Content="Подключить по адресу" Margin="0,8,0,0"/>
                 </StackPanel></Expander>
@@ -466,13 +523,13 @@
 
                 <Border Style="{StaticResource Card}" Padding="15,14" Margin="0,12,0,0"><StackPanel>
                   <Grid Margin="0,0,0,10"><TextBlock Text="Трансляция" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/><Button x:Name="OpenSettingsButton" Style="{StaticResource PanelIconButton}" Content="&#xE713;" HorizontalAlignment="Right" ToolTip="Настройки трансляции" AutomationProperties.Name="Настройки трансляции"/></Grid>
-                  <ComboBox x:Name="StreamPreset" SelectedIndex="0" SelectedValuePath="Tag" AutomationProperties.Name="Режим трансляции">
-                    <ComboBoxItem Tag="0" Content="Баланс · HD / 60 FPS"/>
-                    <ComboBoxItem Tag="1" Content="Меньше нагрев · 720 px / 30 FPS"/>
-                    <ComboBoxItem Tag="2" Content="Чётко · Full HD / 60 FPS"/>
-                    <ComboBoxItem Tag="4" Content="Плавно · 720 px / 60 FPS"/>
-                    <ComboBoxItem Tag="5" Content="Игры · HD / 120 FPS"/>
-                    <ComboBoxItem Tag="6" Content="Игры · Full HD / 120 FPS"/>
+                  <ComboBox x:Name="StreamPreset" SelectedValuePath="Tag" SelectedValue="0" AutomationProperties.Name="Режим трансляции">
+                    <ComboBoxItem Tag="1" Content="SD / 30 FPS"/>
+                    <ComboBoxItem Tag="4" Content="SD / 60 FPS"/>
+                    <ComboBoxItem Tag="0" Content="HD / 60 FPS"/>
+                    <ComboBoxItem Tag="5" Content="HD / 120 FPS"/>
+                    <ComboBoxItem Tag="2" Content="Full HD / 60 FPS"/>
+                    <ComboBoxItem Tag="6" Content="Full HD / 120 FPS"/>
                     <ComboBoxItem Tag="3" Content="Свои настройки"/>
                   </ComboBox>
                   <CheckBox x:Name="Audio" Content="Звук на ПК" IsChecked="True" Margin="0,12,0,0"/>
@@ -535,32 +592,20 @@
             <ContentControl x:Name="SecondScreenSetup" Visibility="Collapsed" HorizontalContentAlignment="Stretch"/>
           </StackPanel>
           <StackPanel x:Name="SettingsPage" Visibility="Collapsed">
-            <Border Style="{StaticResource Card}" Padding="24,16" Margin="0,0,0,12">
+            <TextBlock x:Name="StreamProfileLabel" Text="Профиль по умолчанию" Foreground="#CDBBFF" FontWeight="SemiBold" Margin="2,0,0,4"/>
+            <TextBlock Text="Изменения сохраняются автоматически. Качество видео применяется при следующем запуске трансляции." Foreground="{StaticResource Muted}" FontSize="13" Margin="2,0,0,12"/>
+            <TextBlock x:Name="SettingsSaveStatus" Text="Не удалось сохранить настройки. Подробности в журнале." Foreground="#F7AFBD" Visibility="Collapsed" Margin="0,0,0,12"/>
+            <Expander x:Name="VideoPanel" Style="{StaticResource SettingsSection}" Header="Качество видео" Tag="&#xE7F4;">
               <StackPanel>
-                <TextBlock Text="Язык интерфейса" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,10"/>
-                <WrapPanel>
-                  <ComboBox x:Name="InterfaceLanguage" SelectedValuePath="Tag" Width="140" SelectedIndex="0"
-                            AutomationProperties.Name="Язык интерфейса" Margin="0,0,10,4">
-                    <ComboBoxItem Tag="ru" Content="Русский" Language="ru"/>
-                    <ComboBoxItem Tag="en" Content="English" Language="en"/>
-                  </ComboBox>
-                  <Button x:Name="ApplyLanguage" Content="Применить и перезапустить" IsEnabled="False" Margin="0,0,0,4"/>
-                </WrapPanel>
-                <TextBlock x:Name="LanguageStatus" Visibility="Collapsed" Foreground="{StaticResource Muted}"
-                           AutomationProperties.LiveSetting="Polite" Margin="0,8,0,0"/>
-              </StackPanel>
-            </Border>
-            <Border Style="{StaticResource Card}" Padding="24"><StackPanel>
-              <TextBlock Text="Качество и управление" FontSize="21" FontWeight="SemiBold"/>
-              <TextBlock x:Name="StreamProfileLabel" Text="Профиль по умолчанию" Foreground="#CDBBFF" Margin="0,7,0,4" TextWrapping="Wrap"/>
-              <TextBlock Text="Изменения сохраняются автоматически. Качество видео применяется при следующем запуске трансляции." Foreground="{StaticResource Muted}" Margin="0,0,0,12" TextWrapping="Wrap"/>
-              <TextBlock x:Name="SettingsSaveStatus" Text="Не удалось сохранить настройки. Подробности в журнале." Foreground="#F7AFBD" Visibility="Collapsed" Margin="0,0,0,12"/>
-
                 <TextBlock Text="Разрешение" Style="{StaticResource Label}"/>
-                <ComboBox x:Name="Quality" SelectedIndex="1" AutomationProperties.Name="Разрешение трансляции"><ComboBoxItem Content="720 px"/><ComboBoxItem Content="HD · 1280 px"/><ComboBoxItem Content="Full HD · 1920 px"/><ComboBoxItem Content="2K · 2048 px"/><ComboBoxItem Content="QHD · 2560 px"/><ComboBoxItem Content="4K · 3840 px"/><ComboBoxItem Content="Исходное"/></ComboBox>
+                <ComboBox x:Name="Quality" SelectedIndex="1" AutomationProperties.Name="Разрешение трансляции"><ComboBoxItem Content="SD" ToolTip="720 px"/><ComboBoxItem Content="HD" ToolTip="1280 px"/><ComboBoxItem Content="Full HD" ToolTip="1920 px"/><ComboBoxItem Content="2K" ToolTip="2048 px"/><ComboBoxItem Content="QHD" ToolTip="2560 px"/><ComboBoxItem Content="4K" ToolTip="3840 px"/><ComboBoxItem Content="Исходное"/></ComboBox>
                 <TextBlock Text="Частота кадров" Style="{StaticResource Label}" Margin="0,12,0,8"/>
                 <ComboBox x:Name="FrameRate" SelectedIndex="2" AutomationProperties.Name="Частота кадров"><ComboBoxItem Content="Без ограничения" Tag="0"/><ComboBoxItem Content="30 FPS" Tag="30"/><ComboBoxItem Content="60 FPS" Tag="60"/><ComboBoxItem Content="90 FPS" Tag="90"/><ComboBoxItem Content="120 FPS" Tag="120"/><ComboBoxItem Content="144 FPS" Tag="144"/><ComboBoxItem Content="165 FPS" Tag="165"/><ComboBoxItem Content="180 FPS" Tag="180"/><ComboBoxItem Content="240 FPS" Tag="240"/></ComboBox>
-                <TextBlock x:Name="FpsHint" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,7,0,14" TextWrapping="Wrap"/>
+                <TextBlock x:Name="FpsHint" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,7,0,0" TextWrapping="Wrap"/>
+              </StackPanel>
+            </Expander>
+            <Expander x:Name="BitratePanel" Style="{StaticResource SettingsSection}" Header="Битрейт" Tag="&#xE9D9;">
+              <StackPanel>
                 <CheckBox x:Name="ManualRate" Content="Задать битрейт вручную" Margin="0,0,0,8"/>
                   <DockPanel x:Name="ManualMbpsRow" Margin="0,6" LastChildFill="True">
                     <TextBlock Text="Битрейт, Мбит/с" Width="155" VerticalAlignment="Center"/>
@@ -569,11 +614,66 @@
                   </DockPanel>
                 <CheckBox x:Name="HighFpsBitrate" Content="Повышать битрейт выше 60 FPS" IsChecked="True" Margin="0,0,0,6"/>
                 <TextBlock x:Name="InitialRate" FontSize="13" Foreground="{StaticResource Muted}" Margin="0,0,0,14" TextWrapping="Wrap"/>
+                <CheckBox x:Name="AdaptiveBitrate" Content="Адаптивный битрейт" IsChecked="True" Margin="0,0,0,6"/>
+                  <DockPanel x:Name="MinimumMbpsRow" Margin="0,6" LastChildFill="True">
+                    <TextBlock Text="Минимум, Мбит/с" Width="155" VerticalAlignment="Center"/>
+                    <TextBlock DockPanel.Dock="Right" x:Name="MinimumMbpsValue" Width="65" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF"/>
+                    <Slider x:Name="MinimumMbps" Minimum="0" Maximum="100" Value="0" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" Foreground="{StaticResource Accent}" AutomationProperties.Name="Минимум, Мбит/с"/>
+                  </DockPanel>
+                <TextBlock Text="При задержках передачи Karina снижает битрейт и постепенно возвращает его к значению выбранного качества." FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0"/>
+              </StackPanel>
+            </Expander>
+            <Expander x:Name="PicturePanel" Style="{StaticResource SettingsSection}" Header="Изображение" Tag="&#xE790;">
+              <StackPanel>
+                  <TextBlock Text="Фильтры Direct3D 11 действуют только на окно трансляции. Изменения видны со следующего кадра." Foreground="{StaticResource Muted}" FontSize="13"/>
+                  <ComboBox x:Name="PicturePreset" AutomationProperties.Name="Профиль изображения" SelectedIndex="0" Margin="0,10,0,6">
+                    <ComboBoxItem Content="Стандартный"/>
+                    <ComboBoxItem Content="Насыщенный"/>
+                    <ComboBoxItem Content="Кино"/>
+                    <ComboBoxItem Content="Игровой"/>
+                    <ComboBoxItem Content="Свои настройки"/>
+                  </ComboBox>
+                <DockPanel x:Name="BrightnessRow" Margin="0,6" LastChildFill="True">
+                  <TextBlock Text="Яркость" Width="155" VerticalAlignment="Center"/>
+                  <TextBlock DockPanel.Dock="Right" x:Name="BrightnessValue" Width="65" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF"/>
+                  <Slider x:Name="Brightness" Minimum="-100" Maximum="100" Value="0" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" Foreground="{StaticResource Accent}" AutomationProperties.Name="Яркость"/>
+                </DockPanel>
+                <DockPanel x:Name="ContrastRow" Margin="0,6" LastChildFill="True">
+                  <TextBlock Text="Контрастность" Width="155" VerticalAlignment="Center"/>
+                  <TextBlock DockPanel.Dock="Right" x:Name="ContrastValue" Width="65" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF"/>
+                  <Slider x:Name="Contrast" Minimum="0" Maximum="200" Value="100" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" Foreground="{StaticResource Accent}" AutomationProperties.Name="Контрастность"/>
+                </DockPanel>
+                <DockPanel x:Name="SaturationRow" Margin="0,6" LastChildFill="True">
+                  <TextBlock Text="Насыщенность" Width="155" VerticalAlignment="Center"/>
+                  <TextBlock DockPanel.Dock="Right" x:Name="SaturationValue" Width="65" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF"/>
+                  <Slider x:Name="Saturation" Minimum="0" Maximum="200" Value="100" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" Foreground="{StaticResource Accent}" AutomationProperties.Name="Насыщенность"/>
+                </DockPanel>
+                <DockPanel x:Name="SharpnessRow" Margin="0,6" LastChildFill="True">
+                  <TextBlock Text="Резкость" Width="155" VerticalAlignment="Center"/>
+                  <TextBlock DockPanel.Dock="Right" x:Name="SharpnessValue" Width="65" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF"/>
+                  <Slider x:Name="Sharpness" Minimum="0" Maximum="100" Value="0" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" Foreground="{StaticResource Accent}" AutomationProperties.Name="Резкость"/>
+                </DockPanel>
+                <DockPanel x:Name="GammaRow" Margin="0,6" LastChildFill="True">
+                  <TextBlock Text="Гамма" Width="155" VerticalAlignment="Center"/>
+                  <TextBlock DockPanel.Dock="Right" x:Name="GammaValue" Width="65" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF"/>
+                  <Slider x:Name="Gamma" Minimum="50" Maximum="250" Value="100" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" Foreground="{StaticResource Accent}" AutomationProperties.Name="Гамма"/>
+                </DockPanel>
+                <DockPanel x:Name="TemperatureRow" Margin="0,6" LastChildFill="True">
+                  <TextBlock Text="Температура" Width="155" VerticalAlignment="Center"/>
+                  <TextBlock DockPanel.Dock="Right" x:Name="TemperatureValue" Width="65" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF"/>
+                  <Slider x:Name="Temperature" Minimum="-100" Maximum="100" Value="0" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" Foreground="{StaticResource Accent}" AutomationProperties.Name="Температура"/>
+                </DockPanel>
+                  <CheckBox x:Name="BypassPicture" Content="Показать оригинал" Margin="0,8,0,6"/>
+                  <TextBlock x:Name="PictureHint" Foreground="#F7AFBD" FontSize="13"/>
+              </StackPanel>
+            </Expander>
+            <Expander x:Name="CodecPanel" Style="{StaticResource SettingsSection}" Header="Кодеки и задержка" Tag="&#xE714;" AutomationProperties.HelpText="Кодировщик телефона, декодер ПК">
+              <StackPanel>
                 <TextBlock Text="Видеокодировщик" Style="{StaticResource Label}" Margin="0,0,0,8"/>
                 <Grid>
                   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                   <ComboBox x:Name="VideoEncoder" AutomationProperties.Name="Видеокодировщик"/>
-                  <Button x:Name="FindVideoEncoders" Grid.Column="1" Content="Найти кодировщики" Margin="8,0,0,0"
+                  <Button x:Name="FindVideoEncoders" Grid.Column="1" Content="Обновить список" Margin="8,0,0,0"
                           ToolTip="Проверяет доступность H.264, H.265, AV1 и VP9 на выбранном Android-устройстве."/>
                 </Grid>
                 <TextBlock x:Name="VideoEncoderHint" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,7,0,14" TextWrapping="Wrap"
@@ -584,114 +684,84 @@
                   <ComboBoxItem Content="Видеокарта · Direct3D 11"/>
                   <ComboBoxItem Content="Процессор · FFmpeg"/>
                 </ComboBox>
-                <Expander x:Name="PerformancePanel" Header="Тест производительности" Margin="0,0,0,10">
-                  <StackPanel Margin="0,4,0,6">
-                    <TextBlock Text="Откройте на телефоне видео или игру. Karina по очереди покажет экран на ПК без звука и управления. Поддерживайте одинаковое движение во время всех проб." Foreground="{StaticResource Muted}" FontSize="13"/>
-                    <WrapPanel Margin="0,10,0,4">
-                      <Button x:Name="TestPerformance" Content="Проверить производительность" Margin="0,0,8,4"/>
-                      <Button x:Name="ApplyPerformance" Content="Применить рекомендацию" Visibility="Collapsed" Margin="0,0,0,4"/>
-                    </WrapPanel>
-                    <TextBlock x:Name="TestProgress" Foreground="#CDBBFF" AutomationProperties.LiveSetting="Polite"/>
-                    <TextBlock x:Name="TestResults" Margin="0,5,0,0" FontSize="13"/>
-                  </StackPanel>
-                </Expander>
-                <Expander x:Name="PicturePanel" Header="Изображение" Margin="0,0,0,12">
-                  <StackPanel Margin="0,5,0,6">
-                    <TextBlock Text="Фильтры Direct3D 11 действуют только на окно трансляции. Изменения видны со следующего кадра." Foreground="{StaticResource Muted}" FontSize="13"/>
-                    <ComboBox x:Name="PicturePreset" AutomationProperties.Name="Профиль изображения" SelectedIndex="0" Margin="0,10,0,6">
-                      <ComboBoxItem Content="Стандартный"/>
-                      <ComboBoxItem Content="Насыщенный"/>
-                      <ComboBoxItem Content="Кино"/>
-                      <ComboBoxItem Content="Игровой"/>
-                      <ComboBoxItem Content="Свои настройки"/>
-                    </ComboBox>
-                  <DockPanel x:Name="BrightnessRow" Margin="0,6" LastChildFill="True">
-                    <TextBlock Text="Яркость" Width="155" VerticalAlignment="Center"/>
-                    <TextBlock DockPanel.Dock="Right" x:Name="BrightnessValue" Width="65" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF"/>
-                    <Slider x:Name="Brightness" Minimum="-100" Maximum="100" Value="0" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" Foreground="{StaticResource Accent}" AutomationProperties.Name="Яркость"/>
-                  </DockPanel>
-                  <DockPanel x:Name="ContrastRow" Margin="0,6" LastChildFill="True">
-                    <TextBlock Text="Контрастность" Width="155" VerticalAlignment="Center"/>
-                    <TextBlock DockPanel.Dock="Right" x:Name="ContrastValue" Width="65" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF"/>
-                    <Slider x:Name="Contrast" Minimum="0" Maximum="200" Value="100" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" Foreground="{StaticResource Accent}" AutomationProperties.Name="Контрастность"/>
-                  </DockPanel>
-                  <DockPanel x:Name="SaturationRow" Margin="0,6" LastChildFill="True">
-                    <TextBlock Text="Насыщенность" Width="155" VerticalAlignment="Center"/>
-                    <TextBlock DockPanel.Dock="Right" x:Name="SaturationValue" Width="65" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF"/>
-                    <Slider x:Name="Saturation" Minimum="0" Maximum="200" Value="100" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" Foreground="{StaticResource Accent}" AutomationProperties.Name="Насыщенность"/>
-                  </DockPanel>
-                  <DockPanel x:Name="SharpnessRow" Margin="0,6" LastChildFill="True">
-                    <TextBlock Text="Резкость" Width="155" VerticalAlignment="Center"/>
-                    <TextBlock DockPanel.Dock="Right" x:Name="SharpnessValue" Width="65" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF"/>
-                    <Slider x:Name="Sharpness" Minimum="0" Maximum="100" Value="0" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" Foreground="{StaticResource Accent}" AutomationProperties.Name="Резкость"/>
-                  </DockPanel>
-                  <DockPanel x:Name="GammaRow" Margin="0,6" LastChildFill="True">
-                    <TextBlock Text="Гамма" Width="155" VerticalAlignment="Center"/>
-                    <TextBlock DockPanel.Dock="Right" x:Name="GammaValue" Width="65" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF"/>
-                    <Slider x:Name="Gamma" Minimum="50" Maximum="250" Value="100" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" Foreground="{StaticResource Accent}" AutomationProperties.Name="Гамма"/>
-                  </DockPanel>
-                  <DockPanel x:Name="TemperatureRow" Margin="0,6" LastChildFill="True">
-                    <TextBlock Text="Температура" Width="155" VerticalAlignment="Center"/>
-                    <TextBlock DockPanel.Dock="Right" x:Name="TemperatureValue" Width="65" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF"/>
-                    <Slider x:Name="Temperature" Minimum="-100" Maximum="100" Value="0" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" Foreground="{StaticResource Accent}" AutomationProperties.Name="Температура"/>
-                  </DockPanel>
-                    <CheckBox x:Name="BypassPicture" Content="Показать оригинал" Margin="0,8,0,6"/>
-                    <TextBlock x:Name="PictureHint" Foreground="#F7AFBD" FontSize="13"/>
-                  </StackPanel>
-                </Expander>
                 <CheckBox x:Name="LowLatency" Content="Минимальная задержка" Margin="0,0,0,6"/>
-                <TextBlock Text="Повышает приоритет декодирования, отключает фильтры и уменьшает буфер звука. При нестабильной связи возможны перебои." FontSize="13" Foreground="{StaticResource Muted}" Margin="0,0,0,12"/>
-                <CheckBox x:Name="AdaptiveBitrate" Content="Адаптивный битрейт" IsChecked="True" Margin="0,0,0,6"/>
-                  <DockPanel x:Name="MinimumMbpsRow" Margin="0,6" LastChildFill="True">
-                    <TextBlock Text="Минимум, Мбит/с" Width="155" VerticalAlignment="Center"/>
-                    <TextBlock DockPanel.Dock="Right" x:Name="MinimumMbpsValue" Width="65" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF"/>
-                    <Slider x:Name="MinimumMbps" Minimum="0" Maximum="100" Value="0" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" Foreground="{StaticResource Accent}" AutomationProperties.Name="Минимум, Мбит/с"/>
-                  </DockPanel>
-                <TextBlock Text="При задержках передачи Karina снижает битрейт и постепенно возвращает его к значению выбранного качества." FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,14"/>
+                <TextBlock Text="Повышает приоритет декодирования, отключает фильтры и уменьшает буфер звука. При нестабильной связи возможны перебои." FontSize="13" Foreground="{StaticResource Muted}" Margin="0"/>
+              </StackPanel>
+            </Expander>
+            <Expander x:Name="AudioPanel" Style="{StaticResource SettingsSection}" Header="Звук и подключение" Tag="&#xE767;" AutomationProperties.HelpText="Вывод звука, буфер, переподключение">
+              <StackPanel>
+                <CheckBox x:Name="SettingsAudio" Content="Звук на ПК" Margin="0,0,0,14"/>
                 <CheckBox x:Name="AdaptiveAudio" Content="Автоподстройка буфера звука" IsChecked="True" Margin="0,0,0,6"/>
                 <TextBlock Text="При перебоях буфер растёт. Когда звук стабилен, задержка постепенно уменьшается." FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,14"/>
                 <CheckBox x:Name="AutoReconnect" Content="Автопереподключение" IsChecked="True" Margin="0,0,0,6"/>
-                <TextBlock Text="После обрыва Karina до минуты ищет тот же телефон по тому же типу подключения. Запись нужно начать заново." FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,14"/>
-                <CheckBox x:Name="ScreenOff" Content="Гасить экран телефона при старте" IsChecked="False" Margin="0,0,0,14"
-                          ToolTip="Во время трансляции Alt+O гасит экран телефона, а Alt+Shift+O включает его обратно."/>
+                <TextBlock Text="После обрыва Karina до минуты ищет тот же телефон по тому же типу подключения. Запись нужно начать заново." FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0"/>
+              </StackPanel>
+            </Expander>
+            <Expander x:Name="ControlPanel" Style="{StaticResource SettingsSection}" Header="Управление" Tag="&#xE765;" AutomationProperties.HelpText="Мышь, клавиатура, буфер обмена">
+              <StackPanel>
                 <CheckBox x:Name="Control" Content="Мышь и клавиатура" IsChecked="True" Margin="0,0,0,14"/>
                 <ComboBox x:Name="KeyboardMode" SelectedIndex="0" AutomationProperties.Name="Режим клавиатуры"><ComboBoxItem Content="Физическая клавиатура · все языки"/><ComboBoxItem Content="Совместимость · SDK"/></ComboBox>
                 <Button x:Name="KeyboardSettings" Content="Языки клавиатуры на телефоне" Margin="0,8,0,0"/>
                 <TextBlock Text="Во время трансляции добавьте русский и английский в раскладки физической клавиатуры Android. Обычно язык переключается Ctrl+Пробел. Alt+K открывает настройки." Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,14"/>
                 <CheckBox x:Name="ClipboardSync" Content="Общий текстовый буфер" IsChecked="True" Margin="0,0,0,14"/>
-                <CheckBox x:Name="AlwaysOnTop" Content="Поверх остальных окон" IsChecked="False" Margin="0,0,0,14"/>
-                <CheckBox x:Name="AutoTray" Content="Скрывать Karina в трей при старте" IsChecked="True"/>
-
-            </StackPanel></Border>
-            <Border x:Name="ToolbarCard" Style="{StaticResource Card}" Padding="24,18" Margin="0,12,0,0"><StackPanel>
-              <TextBlock Text="Панель трансляции" FontSize="18" FontWeight="SemiBold"/>
-              <TextBlock Text="Положение в окне Android" Style="{StaticResource Label}" Margin="0,12,0,6"/>
-              <ComboBox x:Name="BarCorner" SelectedIndex="0" AutomationProperties.Name="Положение в окне Android">
-                <ComboBoxItem Content="Справа вверху"/><ComboBoxItem Content="Слева вверху"/>
-                <ComboBoxItem Content="Справа внизу"/><ComboBoxItem Content="Слева внизу"/>
-              </ComboBox>
-              <CheckBox x:Name="BarCollapsed" Content="Сворачивать панель при запуске" Margin="0,14,0,8"/>
-              <TextBlock Text="Видимые кнопки" Style="{StaticResource Label}" Margin="0,6,0,0"/>
-              <UniformGrid Columns="2">
-                <CheckBox x:Name="BarPin" Content="Закрепление" IsChecked="True" Margin="0,9,24,0"/>
-                <CheckBox x:Name="BarFullscreen" Content="Полный экран" IsChecked="True" Margin="0,9,0,0"/>
-                <CheckBox x:Name="BarScreenOff" Content="Экран телефона" IsChecked="True" Margin="0,9,24,0"/>
-                <CheckBox x:Name="BarScreenshot" Content="Снимок экрана" IsChecked="True" Margin="0,9,0,0"/>
-                <CheckBox x:Name="BarAnnotate" Content="Пометки" IsChecked="True" Margin="0,9,24,0"/>
-                <CheckBox x:Name="BarRecord" Content="Запись MP4" IsChecked="True" Margin="0,9,0,0"/>
-                <CheckBox x:Name="BarPause" Content="Пауза" IsChecked="True" Margin="0,9,24,0"/>
-                <CheckBox x:Name="BarFps" Content="FPS" IsChecked="True" Margin="0,9,0,0"/>
-              </UniformGrid>
-              <Button x:Name="BarReset" Content="Вернуть стандартную панель" HorizontalAlignment="Left" Margin="0,16,0,0"/>
-            </StackPanel></Border>
-            <Border Style="{StaticResource Card}" Padding="24,16" Margin="0,12,0,0">
+                <CheckBox x:Name="ScreenOff" Content="Гасить экран телефона при старте" IsChecked="False" Margin="0"
+                          ToolTip="Во время трансляции Alt+O гасит экран телефона, а Alt+Shift+O включает его обратно."/>
+              </StackPanel>
+            </Expander>
+            <Expander x:Name="ToolbarCard" Style="{StaticResource SettingsSection}" Header="Окно и панель" Tag="&#xE8A7;" AutomationProperties.HelpText="Закрепление, положение и кнопки">
               <StackPanel>
+                <CheckBox x:Name="AlwaysOnTop" Content="Поверх остальных окон" IsChecked="False" Margin="0,0,0,14"/>
+                <TextBlock Text="Положение в окне Android" Style="{StaticResource Label}" Margin="0,0,0,6"/>
+                <ComboBox x:Name="BarCorner" SelectedIndex="0" AutomationProperties.Name="Положение в окне Android">
+                  <ComboBoxItem Content="Справа вверху"/><ComboBoxItem Content="Слева вверху"/>
+                  <ComboBoxItem Content="Справа внизу"/><ComboBoxItem Content="Слева внизу"/>
+                </ComboBox>
+                <CheckBox x:Name="BarCollapsed" Content="Сворачивать панель при запуске" Margin="0,14,0,8"/>
+                <TextBlock Text="Видимые кнопки" Style="{StaticResource Label}" Margin="0,6,0,0"/>
+                <UniformGrid Columns="2">
+                  <CheckBox x:Name="BarPin" Content="Закрепление" IsChecked="True" Margin="0,9,24,0"/>
+                  <CheckBox x:Name="BarFullscreen" Content="Полный экран" IsChecked="True" Margin="0,9,0,0"/>
+                  <CheckBox x:Name="BarScreenOff" Content="Экран телефона" IsChecked="True" Margin="0,9,24,0"/>
+                  <CheckBox x:Name="BarScreenshot" Content="Снимок экрана" IsChecked="True" Margin="0,9,0,0"/>
+                  <CheckBox x:Name="BarAnnotate" Content="Пометки" IsChecked="True" Margin="0,9,24,0"/>
+                  <CheckBox x:Name="BarRecord" Content="Запись MP4" IsChecked="True" Margin="0,9,0,0"/>
+                  <CheckBox x:Name="BarPause" Content="Пауза" IsChecked="True" Margin="0,9,24,0"/>
+                  <CheckBox x:Name="BarFps" Content="FPS" IsChecked="True" Margin="0,9,0,0"/>
+                </UniformGrid>
+                <Button x:Name="BarReset" Content="Вернуть стандартную панель" HorizontalAlignment="Left" Margin="0,16,0,0"/>
+              </StackPanel>
+            </Expander>
+            <Expander x:Name="PerformancePanel" Style="{StaticResource SettingsSection}" Header="Тест производительности" Tag="&#xE945;" AutomationProperties.HelpText="Подбор кодировщика">
+              <StackPanel>
+                  <TextBlock Text="Откройте на телефоне видео или игру. Karina по очереди покажет экран на ПК без звука и управления. Поддерживайте одинаковое движение во время всех проб." Foreground="{StaticResource Muted}" FontSize="13"/>
+                  <WrapPanel Margin="0,10,0,4">
+                    <Button x:Name="TestPerformance" Content="Проверить производительность" Margin="0,0,8,4"/>
+                    <Button x:Name="ApplyPerformance" Content="Применить рекомендацию" Visibility="Collapsed" Margin="0,0,0,4"/>
+                  </WrapPanel>
+                  <TextBlock x:Name="TestProgress" Foreground="#CDBBFF" AutomationProperties.LiveSetting="Polite"/>
+                  <TextBlock x:Name="TestResults" Margin="0,5,0,0" FontSize="13"/>
+              </StackPanel>
+            </Expander>
+            <Expander x:Name="ApplicationPanel" Style="{StaticResource SettingsSection}" Header="Приложение" Tag="&#xE713;" AutomationProperties.HelpText="Язык, трей, записи и обновления" Margin="0">
+              <StackPanel>
+                <TextBlock Text="Язык интерфейса" Style="{StaticResource Label}" Margin="0,0,0,10"/>
+                <WrapPanel>
+                  <ComboBox x:Name="InterfaceLanguage" SelectedValuePath="Tag" Width="140" SelectedIndex="0"
+                            AutomationProperties.Name="Язык интерфейса" Margin="0,0,10,4">
+                    <ComboBoxItem Tag="ru" Content="Русский" Language="ru"/>
+                    <ComboBoxItem Tag="en" Content="English" Language="en"/>
+                  </ComboBox>
+                  <Button x:Name="ApplyLanguage" Content="Применить и перезапустить" IsEnabled="False" Margin="0,0,0,4"/>
+                </WrapPanel>
+                <TextBlock x:Name="LanguageStatus" Visibility="Collapsed" Foreground="{StaticResource Muted}"
+                           AutomationProperties.LiveSetting="Polite" Margin="0,8,0,0"/>
+                <CheckBox x:Name="AutoTray" Content="Скрывать Karina в трей при старте" IsChecked="True" Margin="0,12,0,14"/>
                 <Button x:Name="OpenRecordings" Content="Папка записей" HorizontalAlignment="Left"/>
                 <Expander x:Name="InstalledChanges" Visibility="Collapsed" Margin="0,10,0,0">
                   <TextBlock x:Name="InstalledSummary" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
                 </Expander>
               </StackPanel>
-            </Border>
+            </Expander>
           </StackPanel>
           <StackPanel x:Name="LogPage" Visibility="Collapsed">
             <Border Style="{StaticResource Card}" Padding="20,10,20,16">

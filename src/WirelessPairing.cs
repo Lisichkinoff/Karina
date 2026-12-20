@@ -44,9 +44,12 @@ namespace Karina
     {
         readonly Func<string[], CancellationToken, Task<CommandResult>> execute;
         readonly Func<CancellationToken, Task> pause;
-        public WirelessPairing(string adb) : this((args, token) => Commands.RunCancellable(adb,
-            args[0] == "pair" ? 10000 : args[0] == "connect" ? 5000 : 2000, token, args), token => Task.Delay(450, token)) { }
-        internal WirelessPairing(Func<string[], CancellationToken, Task<CommandResult>> execute, Func<CancellationToken, Task> pause) { this.execute = execute; this.pause = pause; }
+        readonly Action<string> log;
+        public WirelessPairing(string adb, Action<string> log = null, int connectTimeout = 5000) : this((args, token) =>
+            args[0] == "pair" ? AdbPairing.Run(adb, args, token) : Commands.RunCancellable(adb,
+            args[0] == "connect" ? connectTimeout : 2000, token, args), token => Task.Delay(450, token), log) { }
+        internal WirelessPairing(Func<string[], CancellationToken, Task<CommandResult>> execute, Func<CancellationToken, Task> pause, Action<string> log = null)
+        { this.execute = execute; this.pause = pause; this.log = log ?? delegate { }; }
 
         public static List<MdnsService> ParseServices(string output)
         {
@@ -84,6 +87,8 @@ namespace Karina
         }
 
         const string ConnectType = "_adb-tls-connect._tcp";
+        const string PairType = "_adb-tls-pairing._tcp";
+        static string Host(string endpoint) { return endpoint.Substring(0, endpoint.LastIndexOf(':')); }
         static bool MatchesAlias(string serial, string name)
         {
             return !string.IsNullOrEmpty(name) && string.Equals(serial.TrimEnd('.'), name + "." + ConnectType, StringComparison.OrdinalIgnoreCase);
@@ -138,7 +143,7 @@ namespace Karina
 
         async Task<PairingResult> FindConnection(string endpoint, string guid, List<MdnsService> snapshot, int attempts, CancellationToken cancellation)
         {
-            string host = endpoint.Substring(0, endpoint.LastIndexOf(':'));
+            string host = Host(endpoint);
             var tried = new Dictionary<string, int>();
             using (var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellation))
             {
@@ -180,33 +185,101 @@ namespace Karina
         {
             endpoint = Protocol.Endpoint(endpoint);
             var connected = await execute(new[] { "connect", endpoint }, cancellation);
-            if (connected.ExitCode != 0 || !Regex.IsMatch(connected.Combined, @"(?im)^\s*(?:already )?connected to ")) return false;
+            log("ADB connect " + endpoint + " · " + connected.Combined);
+            // A lost CLI response can still leave a usable transport.
+            if (!ProtocolFault(connected) && (connected.ExitCode != 0 ||
+                !Regex.IsMatch(connected.Combined, @"(?im)^\s*(?:already )?connected to "))) return false;
             for (int i = 0; i < 3; i++)
             {
                 if (i > 0) await pause(cancellation);
                 var state = await execute(new[] { "-s", endpoint, "get-state" }, cancellation);
                 if (state.ExitCode == 0 && state.Output.Trim() == "device") return true;
+                if (i == 2) log("ADB get-state " + endpoint + " · " + state.Combined);
             }
             return false;
         }
 
-        public async Task<PairingResult> PairByCode(string endpoint, string code, string connectAddress, CancellationToken cancellation)
+        static bool ProtocolFault(CommandResult result)
+        {
+            return result.Combined.IndexOf("protocol fault", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        public async Task<PairingResult> ConnectByAddress(string endpoint, CancellationToken cancellation)
+        {
+            endpoint = Protocol.Endpoint(endpoint);
+            var services = await Discover(cancellation);
+            if (services != null && services.Any(s => s.Type == PairType && s.Address == endpoint))
+            {
+                var addresses = services.Where(s => s.Type == ConnectType && s.Host == Host(endpoint) && s.Address != endpoint)
+                    .Select(s => s.Address).Distinct().ToList();
+                if (addresses.Count != 1)
+                    throw new InvalidOperationException(Localization.Text("Введите IP:порт с главной страницы «Беспроводная отладка» на телефоне. Код для этого шага не нужен."));
+                log("ADB mDNS · pair " + endpoint + " · connect " + addresses[0]);
+                endpoint = addresses[0];
+            }
+            if (!await Connect(endpoint, cancellation))
+                throw new InvalidOperationException(Localization.Text("Подключение не подтверждено. Проверьте адрес на главной странице беспроводной отладки и сопряжение с ПК."));
+            return new PairingResult { Connected = true, Address = endpoint, Serial = endpoint };
+        }
+
+        public async Task<PairingResult> PairByCode(string endpoint, string code, string connectAddress, CancellationToken cancellation, Action<string> progress = null)
         {
             endpoint = Protocol.Endpoint(endpoint);
             code = Protocol.PairingCode(code);
+            List<MdnsService> services = null;
             if (!string.IsNullOrWhiteSpace(connectAddress)) connectAddress = Protocol.Endpoint(connectAddress);
+            if (string.IsNullOrWhiteSpace(connectAddress) || connectAddress == endpoint)
+            {
+                connectAddress = null;
+                services = await Discover(cancellation);
+                // Only correct a confirmed mix-up. Never guess a host, choose among
+                // multiple pairing sessions or send a manual code to a QR session.
+                if (services != null && services.Any(s => s.Type == ConnectType && s.Address == endpoint) &&
+                    !services.Any(s => s.Type == PairType && s.Address == endpoint))
+                {
+                    var ports = services.Where(s => s.Type == PairType && s.Host == Host(endpoint) &&
+                        !s.Name.StartsWith("studio-", StringComparison.OrdinalIgnoreCase)).Select(s => s.Address).Distinct().ToList();
+                    if (ports.Count != 1)
+                        throw new InvalidOperationException(Localization.Text("Указан порт подключения. Откройте на телефоне окно с кодом и введите IP:порт из этого окна."));
+                    log("ADB mDNS · connect " + endpoint + " · pair " + ports[0]);
+                    endpoint = ports[0];
+                }
+            }
+            else if (Host(connectAddress) != Host(endpoint))
+                throw new ArgumentException(Localization.Text("IP-адреса сопряжения и подключения должны совпадать. Проверьте оба поля или очистите поле подключения."));
             string guid = await PairEndpoint(endpoint, code, cancellation);
-            if (string.IsNullOrWhiteSpace(connectAddress)) return await FindConnection(endpoint, guid, null, 12, cancellation);
-            try { return new PairingResult { Connected = await Connect(connectAddress, cancellation), Address = connectAddress }; }
-            catch (TimeoutException) { return new PairingResult(); }
+            if (progress != null) progress(Localization.Text("Сопряжение выполнено. Ищем порт подключения…"));
+            if (connectAddress != null)
+            {
+                try
+                {
+                    if (await Connect(connectAddress, cancellation))
+                        return new PairingResult { Connected = true, Address = connectAddress, Serial = connectAddress };
+                }
+                catch (TimeoutException) { }
+            }
+            return await FindConnection(endpoint, guid, services, 12, cancellation);
         }
 
         async Task<string> PairEndpoint(string endpoint, string secret, CancellationToken cancellation)
         {
+            log("ADB pair " + endpoint);
             var paired = await execute(new[] { "pair", endpoint, secret }, cancellation);
             cancellation.ThrowIfCancellationRequested();
-            if (paired.ExitCode != 0 || paired.Combined.IndexOf("Successfully paired", StringComparison.OrdinalIgnoreCase) < 0)
+            if (paired.ExitCode != 0 || !Regex.IsMatch(paired.Combined, @"(?im)^\s*Successfully paired\b"))
+            {
+                log("ADB pair " + endpoint + " · error: " + paired.Combined.Replace(secret, "***"));
+                if (secret.Length != 6)
+                    throw new InvalidOperationException(Localization.Text("Не удалось выполнить сопряжение. Создайте новый QR-код и повторите сканирование на телефоне."));
+                if (paired.Combined.IndexOf("wrong password", StringComparison.OrdinalIgnoreCase) >= 0)
+                    throw new InvalidOperationException(Localization.Text("Код не подошёл или связь прервалась. Откройте окно сопряжения заново и введите новый код и порт."));
+                if (paired.Combined.IndexOf("Unable to start pairing client", StringComparison.OrdinalIgnoreCase) >= 0)
+                    throw new InvalidOperationException(Localization.Text("Не удалось открыть соединение для сопряжения. Проверьте общую сеть и IP:порт из окна с кодом. Оставьте это окно открытым."));
+                if (ProtocolFault(paired))
+                    throw new InvalidOperationException(Localization.Text("ADB не подтвердил сопряжение. Если ПК уже есть в списке на телефоне, подключитесь по адресу с главной страницы. Иначе получите новый код и порт."));
                 throw new InvalidOperationException(Localization.Text("Сопряжение не завершено. Проверьте адрес и код на телефоне и повторите попытку."));
+            }
+            log(Localization.Text("Сопряжение выполнено. Ищем порт подключения…"));
             return Regex.Match(paired.Combined, @"\[guid=([^\]\s]+)\]", RegexOptions.IgnoreCase).Groups[1].Value;
         }
 
@@ -229,7 +302,7 @@ namespace Karina
                 var services = await Discover(cancellation);
                 errors = services == null ? errors + 1 : 0;
                 if (errors >= 3) throw new InvalidOperationException(Localization.Text("Не удалось включить обнаружение телефона. Попробуйте ручное сопряжение по коду."));
-                var phone = services == null ? null : services.Where(s => s.Type == "_adb-tls-pairing._tcp" &&
+                var phone = services == null ? null : services.Where(s => s.Type == PairType &&
                     string.Equals(s.Name, session.ServiceName, StringComparison.OrdinalIgnoreCase))
                     .OrderBy(s => s.Address == previous).FirstOrDefault();
                 if (phone == null && previous == null && ++scans == 25)

@@ -92,21 +92,17 @@ namespace Karina
                 Get<TextBlock>("QrStatus").Text = pair ? Localization.Text("Выполняем сопряжение…") : Localization.Text("Подключаем телефон по IP и порту…");
                 PairingResult connection;
                 if (pair)
-                    connection = await pairing.PairByCode(Get<TextBox>("QrPairAddress").Text, Get<PasswordBox>("QrPairCode").Password, address, source.Token);
+                    connection = await pairing.PairByCode(Get<TextBox>("QrPairAddress").Text, Get<PasswordBox>("QrPairCode").Password, address, source.Token,
+                        message => { if (!closed) Get<TextBlock>("QrStatus").Text = message; });
                 else
-                {
-                    address = Protocol.Endpoint(address);
-                    connection = new PairingResult { Connected = await pairing.Connect(address, source.Token), Address = address };
-                }
+                    connection = await pairing.ConnectByAddress(address, source.Token);
                 if (closed) return;
                 if (connection.Connected)
                 {
                     result = connection;
                     window.Close();
                 }
-                else Get<TextBlock>("QrStatus").Text = pair
-                    ? Localization.Text("Сопряжение выполнено. Укажите IP:порт с главной страницы беспроводной отладки и нажмите «Подключить по IP:порту».")
-                    : Localization.Text("Подключение не подтверждено. Проверьте адрес на главной странице беспроводной отладки и сопряжение с ПК.");
+                else Get<TextBlock>("QrStatus").Text = Localization.Text("Сопряжение выполнено. Укажите IP:порт с главной страницы беспроводной отладки и нажмите «Подключить по IP:порту».");
             }
             catch (Exception error) { if (!closed) Get<TextBlock>("QrStatus").Text = error is OperationCanceledException ? Localization.Text("Время подключения истекло.") : error.Message; }
             finally
@@ -147,6 +143,10 @@ namespace Karina
             catch (OperationCanceledException)
             {
                 if (!closed && !manualBusy) { Get<TextBlock>("QrStatus").Text = Localization.Text("Время ожидания истекло. Создайте новый QR-код или подключитесь по коду."); Get<TextBlock>("QrFinished").Text = "↻"; Get<TextBlock>("QrCountdown").Text = Localization.Text("Ожидание завершено."); ShowManual(); }
+            }
+            catch (InvalidOperationException error)
+            {
+                if (!closed && !manualBusy) { Get<TextBlock>("QrStatus").Text = error.Message; Get<TextBlock>("QrFinished").Text = "↻"; Get<TextBlock>("QrCountdown").Text = Localization.Text("Попробуйте создать новый QR-код."); ShowManual(); }
             }
             catch (Exception)
             {

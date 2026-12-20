@@ -219,7 +219,17 @@ namespace Karina
             floor.Maximum = rate;
             adjustingPicture = wasAdjusting;
             Get<TextBlock>("MinimumMbpsValue").Text = floor.Value == 0 ? Localization.Text("Авто") : floor.Value.ToString();
-            Get<Expander>("PicturePanel").IsEnabled = Get<CheckBox>("LowLatency").IsChecked != true && testCancellation == null;
+            UpdatePictureAvailability();
+        }
+
+        void UpdatePictureAvailability()
+        {
+            var panel = Get<Expander>("PicturePanel");
+            bool lowLatency = Get<CheckBox>("LowLatency").IsChecked == true;
+            panel.IsEnabled = !lowLatency && testCancellation == null;
+            System.Windows.Automation.AutomationProperties.SetHelpText(panel, lowLatency
+                ? Localization.Text("Отключите минимальную задержку в разделе «Кодеки и задержка»")
+                : Localization.Text("Цвет, яркость, резкость"));
         }
 
         void UpdateQualityButtons(bool editable)
@@ -229,7 +239,7 @@ namespace Karina
             Get<Button>("TestPerformance").IsEnabled = CanFindVideoEncoders || testCancellation != null;
             Get<CheckBox>("BypassPicture").IsEnabled = SelectedMirror != null;
             Get<Button>("ApplyPerformance").IsEnabled = CanFindVideoEncoders;
-            Get<Expander>("PicturePanel").IsEnabled = Get<CheckBox>("LowLatency").IsChecked != true && testCancellation == null;
+            UpdatePictureAvailability();
         }
 
         void ClearTest()
@@ -295,7 +305,6 @@ namespace Karina
             var trials = new List<Trial>();
             testCancellation = CancellationTokenSource.CreateLinkedTokenSource(profileLifetime.Token);
             var token = testCancellation.Token;
-            findingVideoEncoders = true;
             button.Content = Localization.Text("Отменить");
             UpdateButtons();
             try
@@ -371,7 +380,6 @@ namespace Karina
             {
                 testCancellation.Dispose();
                 testCancellation = null;
-                findingVideoEncoders = false;
                 button.Content = Localization.Text("Проверить производительность");
                 UpdateButtons();
             }

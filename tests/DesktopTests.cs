@@ -277,8 +277,29 @@ class DesktopTests
                 ((Expander)window.FindName("CameraPanel")).IsExpanded = false;
                 ((Expander)window.FindName("PhotosPanel")).IsExpanded = false;
                 ((System.Windows.Controls.Button)window.FindName("SettingsNav")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-                Check(((StackPanel)window.FindName("SettingsPage")).IsVisible && !((StackPanel)window.FindName("DashboardPage")).IsVisible && ((ComboBox)window.FindName("Quality")).IsVisible, "Settings navigation exposes the existing quality controls and hides the dashboard");
+                window.UpdateLayout();
+                var categories = ((StackPanel)window.FindName("SettingsPage")).Children.OfType<Expander>().ToList();
+                Check(categories.Count == 9 && categories.All(panel => panel.IsVisible && !panel.IsExpanded) &&
+                    !((StackPanel)window.FindName("DashboardPage")).IsVisible && !((ComboBox)window.FindName("Quality")).IsVisible,
+                    "Settings initially shows collapsed categories without exposing individual controls");
                 Snapshot(window, "main-settings.png");
+                ((Button)window.FindName("OpenSettingsButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                window.UpdateLayout();
+                Check(((ComboBox)window.FindName("Quality")).IsVisible && ((ComboBox)window.FindName("FrameRate")).IsVisible &&
+                    !((CheckBox)window.FindName("ManualRate")).IsVisible, "Stream shortcut opens just the resolution and FPS controls");
+                Snapshot(window, "main-settings-quality.png");
+                var bitratePanel = (Expander)window.FindName("BitratePanel");
+                var toggle = (System.Windows.Controls.Primitives.ToggleButton)bitratePanel.Template.FindName("SectionButton", bitratePanel);
+                toggle.SetCurrentValue(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, true);
+                window.UpdateLayout();
+                Check(((CheckBox)window.FindName("ManualRate")).IsVisible && ((CheckBox)window.FindName("AdaptiveBitrate")).IsVisible &&
+                    !((ComboBox)window.FindName("Quality")).IsVisible, "Opening bitrate groups its controls and collapses video quality");
+                ((Expander)window.FindName("AudioPanel")).IsExpanded = true;
+                var audioSetting = (CheckBox)window.FindName("SettingsAudio");
+                bool audioBefore = audioSetting.IsChecked == true;
+                audioSetting.IsChecked = !audioBefore;
+                Check(((CheckBox)window.FindName("Audio")).IsChecked == !audioBefore, "Audio preference is shared with the dashboard");
+                audioSetting.IsChecked = audioBefore;
                 var picturePanel = (Expander)window.FindName("PicturePanel");
                 picturePanel.IsExpanded = true;
                 ((ComboBox)window.FindName("PicturePreset")).SelectedIndex = 3;
@@ -316,8 +337,12 @@ class DesktopTests
                 Check(chart.History.Count == 0 && !chart.Fps.HasValue && !chart.SentFps.HasValue && !chart.DecodeMs.HasValue && !chart.PresentMs.HasValue, "Chart expires old data instead of reporting stale FPS");
                 ((System.Windows.Controls.Button)window.FindName("OverviewNav")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 Check(((StackPanel)window.FindName("DashboardPage")).IsVisible && !((StackPanel)window.FindName("SettingsPage")).IsVisible, "Home navigation restores the connection dashboard");
-                var presets = (ComboBox)window.FindName("StreamPreset"); presets.SelectedIndex = 1;
-                Check(((ComboBox)window.FindName("Quality")).SelectedIndex == 0 && ((ComboBox)window.FindName("FrameRate")).SelectedIndex == 1, "Low heat preset actually selects 720 px and 30 FPS");
+                var presets = (ComboBox)window.FindName("StreamPreset");
+                Check((string)presets.SelectedValue == "0" && presets.Items.Cast<ComboBoxItem>().Select(item => item.Content.ToString()).SequenceEqual(
+                    new[] { "SD / 30 FPS", "SD / 60 FPS", "HD / 60 FPS", "HD / 120 FPS", "Full HD / 60 FPS", "Full HD / 120 FPS", "Свои настройки" }),
+                    "Quality labels are ordered by resolution and FPS and HD at 60 FPS is still the default");
+                presets.SelectedValue = "1";
+                Check(((ComboBox)window.FindName("Quality")).SelectedIndex == 0 && ((ComboBox)window.FindName("FrameRate")).SelectedIndex == 1, "SD at 30 FPS selects a 720 px limit and 30 FPS");
                 presets.SelectedValue = "5";
                 Check(((ComboBox)window.FindName("Quality")).SelectedIndex == 1 && ((ComboBox)window.FindName("FrameRate")).SelectedIndex == 4 &&
                     ((TextBlock)window.FindName("QuickRate")).Text.Contains("12 Мбит/с"), "HD gaming preset and USB bitrate preview");
@@ -380,6 +405,16 @@ class DesktopTests
                     "Compact layout keeps the aligned stream controls accessible");
                 window.Width = 760; window.Height = 650;
                 Snapshot(window, "main-minimum.png");
+                ((Button)window.FindName("SettingsNav")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Snapshot(window, "main-settings-compact.png");
+                var applicationPanel = (Expander)window.FindName("ApplicationPanel");
+                applicationPanel.IsExpanded = true;
+                ((Expander)window.FindName("InstalledChanges")).IsExpanded = true;
+                window.UpdateLayout();
+                Check(applicationPanel.IsExpanded && ((TextBlock)window.FindName("InstalledSummary")).IsVisible &&
+                    categories.Count(panel => panel.IsExpanded) == 1, "Nested release notes keep the application category open at minimum width");
+                ((Expander)window.FindName("InstalledChanges")).IsExpanded = applicationPanel.IsExpanded = false;
+                ((Button)window.FindName("OverviewNav")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 window.Width = 1380; window.Height = 960;
                 var secondScreenDialog = new SecondScreenDialog(window, Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"FakeRuntime","adb.exe"), null);
                 var secondScreenWindow = Field<Window>(secondScreenDialog, "window");
@@ -687,6 +722,7 @@ class DesktopTests
                 await Until(() => ((ScrollViewer)window.FindName("MainScroll")).VerticalOffset > 0);
                 Snapshot(window, "main-quick-settings.png");
                 ((Button)window.FindName("EditToolbar")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(((Expander)window.FindName("ToolbarCard")).IsExpanded, "Toolbar shortcut opens its settings category directly");
                 ((ComboBox)window.FindName("BarCorner")).SelectedIndex = 2;
                 ((CheckBox)window.FindName("BarScreenshot")).IsChecked = false;
                 await Until(() => screenshotButton.Visibility == Visibility.Collapsed);
@@ -974,7 +1010,7 @@ class DesktopTests
             var first = OpenSettingsFixture(path);
             try
             {
-                ((ComboBox)first.FindName("StreamPreset")).SelectedIndex = 2;
+                ((ComboBox)first.FindName("StreamPreset")).SelectedValue = "2";
                 var preset = StreamSettings.Load(path);
                 Check((int)preset["StreamPreset"] == 2 && (int)preset["Quality"] == 2 && (int)preset["FrameRate"] == 2,
                     "A preset change saves its final resolution and frame rate together");
@@ -1074,6 +1110,8 @@ class DesktopTests
     {
         string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "profiles-" + Guid.NewGuid().ToString("N") + ".json");
         string reject = Path.Combine(runtime, "Storage", "reject-hevc");
+        string stallScan = Path.Combine(runtime, "Storage", "stall-encoder-scan");
+        string failScan = Path.Combine(runtime, "Storage", "fail-encoder-scan");
         File.WriteAllText(path, "{\"DeviceProfiles\":{\"TEST-PHONE\":{\"Quality\":3,\"FrameRate\":3}}}");
         var devices = Protocol.ParseDevices("TEST-PHONE device model:Fixture\nSECOND-PHONE device model:Second\n192.168.1.20:5555 device model:Fixture");
         Window window = null;
@@ -1091,16 +1129,22 @@ class DesktopTests
                 var quality = (ComboBox)window.FindName("Quality");
                 var fps = (ComboBox)window.FindName("FrameRate");
                 var encoder = (ComboBox)window.FindName("VideoEncoder");
+                var rescan = (Button)window.FindName("FindVideoEncoders");
                 var screenOff = (CheckBox)window.FindName("ScreenOff");
                 selectDevices.Invoke(controller, new object[] { devices, "TEST-PHONE" });
                 await (Task)Field<Task<string>>(controller, "streamProfileLookup");
+                await Until(() => rescan.IsEnabled);
+                Check(encoder.Items.Count == 5, "USB automatically lists H.264 and available hardware encoders after loading the saved profile");
                 if (launch == 0)
                 {
                     Check(quality.SelectedIndex == 3 && fps.SelectedIndex == 3 &&
                         ((TextBlock)window.FindName("StreamProfileLabel")).Text.Contains("USB"),
                         "A legacy phone profile initializes the USB profile");
+                    var originalChoices = encoder.Items[1];
+                    selectDevices.Invoke(controller, new object[] { devices, "TEST-PHONE" });
+                    Check(rescan.IsEnabled && ReferenceEquals(originalChoices, encoder.Items[1]), "Routine polling keeps the existing encoder list without scanning again");
                     await (Task)Invoke(controller, "FindVideoEncoders");
-                    Check(encoder.Items.Count == 5, "The selected phone lists automatic H.264 and only its hardware encoders");
+                    Check(encoder.Items.Count == 5 && !ReferenceEquals(originalChoices, encoder.Items[1]), "Manual refresh still queries the phone");
                     var cancelled = (Task)Invoke(controller, "TestPerformance");
                     await (Task)Invoke(controller, "TestPerformance");
                     await cancelled;
@@ -1173,26 +1217,44 @@ class DesktopTests
                         && ((VideoEncoder)((ComboBoxItem)encoder.SelectedItem).Tag).Codec == "h265",
                         "Restart restores the phone's resolution, FPS, screen power preference and hardware encoder");
 
+                File.WriteAllText(stallScan, "test only");
+                var staleScan = (Task)Invoke(controller, "FindVideoEncoders");
+                Check(!rescan.IsEnabled && ((Button)window.FindName("StartButton")).IsEnabled, "An encoder scan does not block mirroring");
                 selectDevices.Invoke(controller, new object[] { devices, "SECOND-PHONE" });
+                File.Delete(stallScan);
+                await staleScan;
                 await (Task)Field<Task<string>>(controller, "streamProfileLookup");
                 Check(quality.SelectedIndex == 1 && fps.SelectedIndex == 2 && encoder.SelectedIndex == 0 && screenOff.IsChecked == false,
                     "A second phone inherits the default video settings");
                 Check(((CheckBox)window.FindName("ManualRate")).IsChecked == false && ((Slider)window.FindName("Sharpness")).Value == 0,
                     "A different phone has independent bitrate and picture controls");
-                await (Task)Invoke(controller, "FindVideoEncoders");
+                await Until(() => rescan.IsEnabled);
                 Check(encoder.Items.Count == 2 && ((ComboBoxItem)encoder.Items[1]).Content.ToString().Contains("OMX.legacy.encoder")
                     && ((TextBlock)window.FindName("VideoEncoderHint")).Text.Contains("не указал тип"),
                     "A legacy phone gets its own encoder list with no hardware claim or choices from the other phone");
                 setMode.Invoke(controller, new object[] { true });
+                if (launch == 0) File.WriteAllText(failScan, "test only");
                 selectDevices.Invoke(controller, new object[] { devices, "192.168.1.20:5555" });
                 await (Task)Field<Task<string>>(controller, "streamProfileLookup");
+                await Until(() => rescan.IsEnabled);
+                if (launch == 0)
+                {
+                    File.Delete(failScan);
+                    Check(encoder.Items.Count == 1 && ((Button)window.FindName("StartButton")).IsEnabled &&
+                        ((TextBlock)window.FindName("VideoEncoderHint")).Text.Contains("Не удалось"),
+                        "A failed automatic scan leaves default H.264 and manual refresh available");
+                    selectDevices.Invoke(controller, new object[] { new List<Device>(), null });
+                    selectDevices.Invoke(controller, new object[] { devices, "192.168.1.20:5555" });
+                    await (Task)Field<Task<string>>(controller, "streamProfileLookup");
+                    await Until(() => rescan.IsEnabled);
+                }
+                Check(encoder.Items.Count == 5, "A Wi-Fi connection discovers encoders automatically, including after reconnect");
                 Check(((TextBlock)window.FindName("StreamProfileLabel")).Text.Contains("Wi-Fi") &&
                     (launch == 0 ? encoder.SelectedIndex == 0 : ((VideoEncoder)((ComboBoxItem)encoder.SelectedItem).Tag).Codec == "av1") &&
                     quality.SelectedIndex == (launch == 0 ? 3 : 0) && fps.SelectedIndex == (launch == 0 ? 3 : 2) && screenOff.IsChecked == false,
                     "Wi-Fi inherits the original legacy profile and restores independent changes after restart");
                 if (launch == 0)
                 {
-                    await (Task)Invoke(controller, "FindVideoEncoders");
                     encoder.SelectedIndex = 3;
                     string drop = Path.Combine(runtime, "Storage", "disconnect-mirror");
                     string newPort = Path.Combine(runtime, "Storage", "wifi-return");
@@ -1219,6 +1281,8 @@ class DesktopTests
                         ((Button)window.FindName("StopButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         await Until(() => CurrentMirror(controller) == null);
                         await (Task)Field<Task<string>>(controller, "streamProfileLookup");
+                        await Until(() => rescan.IsEnabled);
+                        Check(encoder.Items.Count == 5, "A scan deferred during mirror recovery runs after the stream stops");
                     }
                     finally { File.Delete(drop); File.Delete(newPort); }
                 }
@@ -1249,6 +1313,8 @@ class DesktopTests
                 window.Close();
             }
             File.Delete(reject);
+            File.Delete(stallScan);
+            File.Delete(failScan);
             File.Delete(path);
         }
     }

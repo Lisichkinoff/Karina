@@ -210,6 +210,8 @@ class FakeDevice
         }
         if (args.Contains("--list-encoders"))
         {
+            if (File.Exists(Path.Combine(Storage, "stall-encoder-scan"))) Thread.Sleep(15000);
+            if (File.Exists(Path.Combine(Storage, "fail-encoder-scan"))) { Console.Error.WriteLine("Fixture scan failure"); return 1; }
             Console.WriteLine("[server] INFO: List of video encoders:");
             if (args.Contains("--serial=SECOND-PHONE"))
             {

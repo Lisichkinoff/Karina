@@ -2,7 +2,7 @@
 
 Karina mirrors your Android or iPhone screen on Windows, turns an Android device into a second monitor, and transfers files between Android and your PC over USB or Wi-Fi.
 
-[Windows installer](https://github.com/Lisichkinoff/Karina/releases/download/v0.12.0/Karina-0.12.0-Setup-win64.exe) · [Portable version](https://github.com/Lisichkinoff/Karina/releases/download/v0.12.0/Karina-0.12.0-win64.zip) · [Android APK 0.12.0](https://github.com/Lisichkinoff/Karina/releases/download/v0.12.0/Karina-0.12.0.apk) · [All releases](https://github.com/Lisichkinoff/Karina/releases) · [SHA-256](https://github.com/Lisichkinoff/Karina/releases/download/v0.12.0/SHA256SUMS.txt)
+[Windows installer](https://github.com/Lisichkinoff/Karina/releases/download/v0.12.1/Karina-0.12.1-Setup-win64.exe) · [Portable version](https://github.com/Lisichkinoff/Karina/releases/download/v0.12.1/Karina-0.12.1-win64.zip) · [Android APK 0.12.0](https://github.com/Lisichkinoff/Karina/releases/download/v0.12.1/Karina-0.12.0.apk) · [All releases](https://github.com/Lisichkinoff/Karina/releases) · [SHA-256](https://github.com/Lisichkinoff/Karina/releases/download/v0.12.1/SHA256SUMS.txt)
 
 ![Karina home screen in English with a connected Android device](docs/images/overview.png)
 
@@ -21,27 +21,27 @@ Karina mirrors your Android or iPhone screen on Windows, turns an Android device
 - **Android.** In-app file transfer and second-screen mode require Android 8.0 or later. QR code pairing and audio streaming from the phone require Android 11 or later.
 - **Upgrading.** Exit Karina from the system tray and run the installer. Both Windows packages include the Android companion app. Connect your phone and choose **Send files from Android → Enable** in Karina on your PC to install or update it. You can also download the APK separately.
 
-Karina checks GitHub for new releases and shows the highlights in your interface language. To read the highlights for the installed version, open **Settings → What's new**.
+Karina checks GitHub for new releases and shows the highlights in your interface language. To read the highlights for the installed version, open **Settings → Application → What's new**.
 
 ## Connecting devices
 
-To switch between English and Russian, open **Settings → Interface language**, select a language, and choose **Apply and restart**.
+To switch between English and Russian, open **Settings → Application → Interface language**, select a language, and choose **Apply and restart**.
 
 ### Android
 
 - **USB.** Connect your phone with a USB data cable, enable **USB debugging** in Developer options, and authorize the connection on your phone. In Karina, select **Show Android on PC** and start mirroring.
 - **Wi-Fi.** Connect both devices to the same network. In Karina, select **Connect with a QR code**. On your phone, open **Developer options → Wireless debugging → Pair device with QR code** and scan the code. You can also enter a pairing code manually.
-- **Phone profiles.** Select a phone and connection, then open **Settings → Quality and controls**. Karina saves resolution, FPS, video encoder, sound and control preferences separately for USB and Wi-Fi. Both profiles inherit your previous settings when upgrading from 0.10.1. If Android cannot provide a stable identifier over Wi-Fi, changes apply only to the current connection. Use **Find encoders** to check the selected device for hardware H.264, H.265, AV1 and VP9 encoders. On older Android versions the list may include software encoders because Android does not report acceleration. Automatic H.264 remains the default and is retried if the selected encoder fails at startup.
-- **High frame rates.** Select **Gaming · HD / 120 FPS** or **Gaming · Full HD / 120 FPS** on the Android dashboard. These presets limit the longer side to 1280 or 1920 pixels. The FPS setting is a ceiling. Motion, phone refresh rate, capture, encoder, connection and PC display all affect what you see. Static screens can send very few frames.
-- **Video quality.** With **Boost bitrate above 60 FPS** enabled, the Full HD target rises from 16 Mbps at 60 FPS to 24 Mbps over USB or 20 Mbps over Wi-Fi at 120 FPS. The increase stops at 120 FPS. Unlimited mode keeps the base bitrate. Quick settings show the starting target. Disable the boost under **Settings → Quality and controls** to keep the base bitrate for the selected connection.
-- **Adaptive streaming.** Under **Settings → Quality and controls**, adaptive bitrate reduces the video target when the phone repeatedly blocks while sending frames. At higher FPS it reacts to shorter stalls. It gradually restores the selected bitrate after recovery. The adaptive audio buffer grows after underruns and shrinks after stable playback. These settings are independent for USB and Wi-Fi.
+- **Phone profiles.** Select a phone and connection, then open **Settings → Video quality**. Karina saves resolution, FPS, video encoder, sound and control preferences separately for USB and Wi-Fi. Both profiles inherit your previous settings when upgrading from 0.10.1. If Android cannot provide a stable identifier over Wi-Fi, changes apply only to the current connection. Karina automatically checks the selected phone for hardware H.264, H.265, AV1 and VP9 encoders when it connects. Open **Settings → Codecs and latency** to choose an encoder or use **Refresh list** to check again. Discovery keeps your saved selection. On older Android versions the list may include software encoders because Android does not report acceleration. Automatic H.264 remains the default and is retried if the selected encoder fails at startup.
+- **High frame rates.** Select **HD / 120 FPS** or **Full HD / 120 FPS** on the Android dashboard. These presets limit the longer side to 1280 or 1920 pixels. The FPS setting is a ceiling. Motion, phone refresh rate, capture, encoder, connection and PC display all affect what you see. Static screens can send very few frames.
+- **Video quality.** With **Boost bitrate above 60 FPS** enabled, the Full HD target rises from 16 Mbps at 60 FPS to 24 Mbps over USB or 20 Mbps over Wi-Fi at 120 FPS. The increase stops at 120 FPS. Unlimited mode keeps the base bitrate. Quick settings show the starting target. Disable the boost under **Settings → Bitrate** to keep the base bitrate for the selected connection.
+- **Adaptive streaming.** Under **Settings → Bitrate**, adaptive bitrate reduces the video target when the phone repeatedly blocks while sending frames. At higher FPS it reacts to shorter stalls. It gradually restores the selected bitrate after recovery. Under **Audio and connection**, the adaptive audio buffer grows after underruns and shrinks after stable playback. These settings are independent for USB and Wi-Fi.
 - **Auto-reconnect.** Karina looks for the same phone on the same transport for up to one minute after a disconnect. Wi-Fi requires a stable device ID. Choose **Cancel** to stop searching or **Resume** to retry manually. A manual stop or privacy pause prevents automatic restart. Recordings must be restarted manually.
 - **Record and pause.** Use the mirroring toolbar to record MP4 clips and pause both the display and recording. The **Recordings** tab in the main window lists saved clips and lets you rename them or open them in your video player.
 - **Mirroring toolbar.** Use the arrow to collapse or expand the controls. Click **Turn off phone screen** or press **Alt+O** to turn the Android display off during a session with controls enabled. Press **Alt+Shift+O** to turn it back on.
 
-### Picture and performance in 0.12.0
+### Picture and performance
 
-Select your Android phone and open **Settings → Quality and controls**. Settings are saved separately for each phone and connection.
+Select your Android phone and open **Settings**. Expand a category to edit it. Karina saves streaming preferences separately for each phone and connection.
 
 - **Performance test.** Stop mirroring and play a video or game with steady motion on the phone. Start the test to show silent, view-only previews on the PC. Karina tests one available encoder per codec for six seconds each, using the chosen resolution, FPS limit and PC decoder. It compares rendered FPS, variation, skips and processing times. A still screen can produce too few frames. Use **Apply recommendation** to save the selected encoder. Repeat the test after major changes in network conditions or device settings.
 - **Bitrate.** Set a starting target from 1 to 100 Mbps, or leave automatic selection on. Turn off adaptive bitrate for a fixed target. With adaptation on, the minimum slider sets a lower bound. Zero restores the automatic floor. Actual traffic depends on motion and the encoder.
@@ -55,7 +55,7 @@ Select your Android phone and open **Settings → Quality and controls**. Settin
 These features use an authorized Android debugging connection over USB or Wi-Fi.
 
 - **Quick settings.** Open **Show Android on PC → Quick settings** or click the gear in the mirror toolbar. Stream options follow the selected phone and connection. Stop mirroring before changing stream parameters. Pinning and toolbar customization work during a stream.
-- **Mirror toolbar.** Under **Settings → Mirror toolbar**, choose a corner, visible buttons, the FPS counter and whether to start collapsed. Reset the defaults at any time.
+- **Mirror toolbar.** Under **Settings → Window and toolbar**, choose a corner, visible buttons, the FPS counter and whether to start collapsed. Reset the defaults at any time.
 - **Webcam.** On a compatible Android 12+ phone, open **Webcam**, choose the front or rear camera and click **Start camera**. For video calls, install the OBS Virtual Camera driver from OBS Studio before launching Karina. Leave virtual camera output off in OBS and select **OBS Virtual Camera** in your video app. Without the driver, Karina shows a preview. The camera does not capture audio. Close the preview or click **Stop camera** to end capture.
 
 ### iPhone

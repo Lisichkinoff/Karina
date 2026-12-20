@@ -18,7 +18,7 @@ namespace Karina
         Window window;
         StreamDiagnostics diagnostics;
         string runtime = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runtime");
-        bool wifi, refreshing, replacingDevices, networkBusy, starting, closing, exitRequested, hiddenToTray, trayHintShown, applyingPreset, findingVideoEncoders;
+        bool wifi, refreshing, replacingDevices, networkBusy, starting, closing, exitRequested, hiddenToTray, trayHintShown, applyingPreset;
         readonly Dictionary<string, MirrorSession> mirrors = new Dictionary<string, MirrorSession>(StringComparer.Ordinal);
         RecordingLibrary recordingLibrary;
         IPhoneMirrorDialog iPhone;
@@ -48,6 +48,8 @@ namespace Karina
         int streamProfileGeneration;
         Dictionary<string, object> defaultStreamSettings, deviceStreamProfiles;
         VideoEncoder[] videoEncoders = new VideoEncoder[0];
+        CancellationTokenSource encoderScan;
+        bool encoderScanPending;
         readonly CancellationTokenSource profileLifetime = new CancellationTokenSource();
         readonly CancellationTokenSource updateLifetime = new CancellationTokenSource();
         readonly bool checkForUpdates;
@@ -189,7 +191,7 @@ namespace Karina
                     var app = new App("Local\\Karina.ShowSettings", !args.Contains(AppUpdate.SkipCheckArgument), StreamSettings.UserPath);
                     application.SessionEnding += (s, e) => { app.exitRequested = true; };
                     app.Initialize();
-                    if (args.Contains(LanguageSettingsArgument)) app.ShowPage("Settings");
+                    if (args.Contains(LanguageSettingsArgument)) { app.ShowPage("Settings"); app.Reveal("ApplicationPanel"); }
                     try { VirtualMonitorDriver.DetachIdleScreens(); }
                     catch (Exception error)
                     {
@@ -257,7 +259,20 @@ namespace Karina
             Get<Button>("IPhoneTask").Click += (s, e) => OpenIPhone();
             Get<Button>("MonitorTask").Click += async (s, e) => await OpenSecondScreen();
             Get<Button>("SettingsNav").Click += (s, e) => ShowPage("Settings");
-            Get<Button>("OpenSettingsButton").Click += (s, e) => ShowPage("Settings");
+            Get<Button>("OpenSettingsButton").Click += (s, e) => { ShowPage("Settings"); Reveal("VideoPanel"); };
+            var sections = Get<StackPanel>("SettingsPage").Children.OfType<Expander>().ToArray();
+            foreach (var section in sections)
+                section.Expanded += (s, e) =>
+                {
+                    if (e.OriginalSource != section) return;
+                    foreach (var other in sections) if (other != section) other.IsExpanded = false;
+                    window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+                    {
+                        if (!section.IsExpanded || !section.IsVisible) return;
+                        double height = Math.Min(section.ActualHeight, Get<ScrollViewer>("MainScroll").ViewportHeight);
+                        section.BringIntoView(new Rect(0, 0, section.ActualWidth, height));
+                    }));
+                };
             Get<Button>("LogNav").Click += (s, e) => ShowPage("Log");
             using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Karina.ico"))
             {
@@ -627,6 +642,8 @@ namespace Karina
         {
             if (device != null && !device.Ready) device = null;
             if (device == null ? streamProfileDevice == null : device.SameConnection(streamProfileDevice)) return;
+            encoderScanPending = false;
+            if (encoderScan != null) encoderScan.Cancel();
             if (testCancellation != null) testCancellation.Cancel();
             ClearTest();
             FlushQuality();
@@ -654,6 +671,7 @@ namespace Karina
                 foreach (var value in saved) settings[value.Key] = value.Value;
             ApplyStreamSettings(settings);
             RenderStreamProfileLabel();
+            encoderScanPending = true;
             UpdateButtons();
             return identity;
         }
@@ -685,18 +703,32 @@ namespace Karina
             box.SelectedItem = choice;
         }
 
+        // A live stream takes priority over scrcpy --list-encoders. Retry a
+        // deferred scan when the selected phone is idle, never on every poll.
+        async void UpdateEncoderDiscovery()
+        {
+            if (starting && encoderScan != null && !encoderScan.IsCancellationRequested)
+            {
+                encoderScanPending = true;
+                encoderScan.Cancel();
+            }
+            if (encoderScanPending && CanFindVideoEncoders) await FindVideoEncoders();
+        }
+
         async Task FindVideoEncoders()
         {
             if (!CanFindVideoEncoders) return;
             var device = streamProfileDevice;
             int generation = streamProfileGeneration;
-            findingVideoEncoders = true;
+            encoderScanPending = false;
+            encoderScan = CancellationTokenSource.CreateLinkedTokenSource(profileLifetime.Token);
             UpdateButtons();
             var hint = Get<TextBlock>("VideoEncoderHint");
             hint.Text = Localization.Text("Получаем список кодировщиков…");
             try
             {
-                var list = await ReadEncoders(device, profileLifetime.Token);
+                var list = await ReadEncoders(device, encoderScan.Token);
+                encoderScan.Token.ThrowIfCancellationRequested();
                 if (closing || generation != streamProfileGeneration) return;
                 var selected = SelectedVideoEncoder();
                 bool unclassified;
@@ -710,14 +742,22 @@ namespace Karina
                     : unclassified ? Localization.Text("Android не указал тип кодировщиков. В списке могут быть программные варианты.")
                     : Localization.Text("Выберите кодировщик для следующего запуска трансляции.");
             }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException)
+            {
+                if (!closing && generation == streamProfileGeneration) hint.Text = "";
+            }
             catch (Exception error)
             {
                 if (closing || generation != streamProfileGeneration) return;
                 AddLog(error.Message);
                 hint.Text = Localization.Text("Не удалось получить список кодировщиков. Проверьте подключение и повторите попытку.");
             }
-            finally { findingVideoEncoders = false; UpdateButtons(); }
+            finally
+            {
+                encoderScan.Dispose();
+                encoderScan = null;
+                UpdateButtons();
+            }
         }
 
         void ApplyLanguage()
@@ -1212,6 +1252,9 @@ namespace Karina
             string hint = Localization.Text("Стартовый битрейт · ") + rate + Localization.Text(" Мбит/с");
             Get<TextBlock>("InitialRate").Text = Get<TextBlock>("QuickRate").Text = hint;
             Get<TextBlock>("ProfileFps").Text = fps == 0 ? Localization.Text("Без лимита") : fps + " FPS";
+            System.Windows.Automation.AutomationProperties.SetHelpText(Get<Expander>("VideoPanel"),
+                ((ComboBoxItem)Get<ComboBox>("Quality").SelectedItem).Content + " / " + Get<TextBlock>("ProfileFps").Text);
+            System.Windows.Automation.AutomationProperties.SetHelpText(Get<Expander>("BitratePanel"), rate + Localization.Text(" Мбит/с"));
             Get<TextBlock>("FpsHint").Text = fps == 0 ? Localization.Text("Реальная частота зависит от контента и захвата телефона.") : Localization.Text("До ") + fps + Localization.Text(" FPS, если экран и захват телефона поддерживают эту частоту.");
         }
 
@@ -1313,7 +1356,8 @@ namespace Karina
 
         async Task Network(bool pairing)
         {
-            if (networkBusy || starting) return;
+            if (networkBusy || starting || closing) return;
+            string connectedSerial = null;
             try
             {
                 string address = Get<TextBox>(pairing ? "PairAddress" : "ConnectAddress").Text;
@@ -1322,36 +1366,30 @@ namespace Karina
                 if (pairing && string.IsNullOrWhiteSpace(Get<PasswordBox>("PairCode").Password)) throw new ArgumentException(Localization.Text("Шестизначный код появится на телефоне: «Беспроводная отладка → Подключить устройство с помощью кода сопряжения». Оставьте это окно открытым и введите код в Karina."));
                 string code = pairing ? Protocol.PairingCode(Get<PasswordBox>("PairCode").Password) : null;
                 networkBusy = true; UpdateButtons(); Notice(pairing ? Localization.Text("Ожидаем сопряжение с телефоном…") : Localization.Text("Подключаемся к телефону по Wi-Fi…"));
-                var result = pairing ? await Commands.Run(Adb, 25000, "pair", endpoint, code) : await Commands.Run(Adb, 20000, "connect", endpoint);
+                var wireless = new WirelessPairing(Adb, AddLog, 20000);
+                var connection = pairing
+                    ? await wireless.PairByCode(endpoint, code, Get<TextBox>("ConnectAddress").Text, profileLifetime.Token, Notice)
+                    : await wireless.ConnectByAddress(endpoint, profileLifetime.Token);
                 if (closing) return;
-                AddLog(result.Combined);
-                bool success = result.ExitCode == 0 && (pairing ? result.Combined.IndexOf("Successfully paired", StringComparison.OrdinalIgnoreCase) >= 0 : result.Combined.IndexOf("connected to", StringComparison.OrdinalIgnoreCase) >= 0);
-                if (success && pairing)
+                string message;
+                if (connection.Connected)
                 {
-                    Notice(Localization.Text("Сопряжение выполнено. Ищем порт подключения…"));
-                    PairingResult connection = null;
-                    try
-                    {
-                        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(profileLifetime.Token))
-                        { timeout.CancelAfter(25000); connection = await new WirelessPairing(Adb).ConnectHost(endpoint, timeout.Token); }
-                    }
-                    catch (InvalidOperationException) { }
-                    catch (TimeoutException) { }
-                    catch (OperationCanceledException) { if (closing) return; }
-                    if (connection != null && connection.Connected) Get<TextBox>("ConnectAddress").Text = connection.Address;
-                    else Get<Expander>("ManualWifi").IsExpanded = true;
-                    Notice(connection != null && connection.Connected ? Localization.Text("Телефон подключён. Можно начать трансляцию.") : Localization.Text("Сопряжение сохранено. Введите IP:порт с главной страницы беспроводной отладки — порт отличается от окна с кодом."));
+                    connectedSerial = connection.Serial ?? connection.Address;
+                    Get<TextBox>("ConnectAddress").Text = connection.Address ?? "";
+                    message = Localization.Text("Телефон подключён. Можно начать трансляцию.");
                 }
-                else if (success)
+                else
                 {
-                    var state = await Commands.Run(Adb, 8000, "-s", endpoint, "get-state");
-                    Notice(state.ExitCode == 0 && state.Output.Trim() == "device" ? Localization.Text("Телефон подключён. Можно начать трансляцию.") : Localization.Text("Телефон ещё не готов. Разблокируйте его и проверьте разрешение отладки."));
+                    Get<Expander>("ManualWifi").IsExpanded = true;
+                    message = Localization.Text("Сопряжение сохранено. Введите IP:порт с главной страницы беспроводной отладки — порт отличается от окна с кодом.");
                 }
-                else Notice(Localization.Text("Не удалось подключиться. Проверьте общую сеть, IP и порт. Обычной USB-отладки для беспроводного сопряжения недостаточно."));
+                Notice(message);
+                AddLog(message);
             }
-            catch (Exception e) { Notice(e.Message); }
+            catch (OperationCanceledException) { }
+            catch (Exception e) { Notice(e.Message); AddLog(e.Message); }
             finally { Get<PasswordBox>("PairCode").Clear(); networkBusy = false; UpdateButtons(); }
-            await Refresh();
+            await Refresh(connectedSerial);
         }
 
         async Task ConnectWithQr()
@@ -1361,7 +1399,7 @@ namespace Karina
             networkBusy = true; UpdateButtons();
             try
             {
-                var dialog = new QrPairingDialog(window, new WirelessPairing(Adb));
+                var dialog = new QrPairingDialog(window, new WirelessPairing(Adb, AddLog));
                 var paired = dialog.Show();
                 if (closing || paired == null) return;
                 if (paired.Connected)
@@ -1491,7 +1529,7 @@ namespace Karina
 
         async Task StartMirror(bool resume)
         {
-            if (closing || starting || networkBusy || findingVideoEncoders) return;
+            if (closing || starting || networkBusy || testCancellation != null) return;
             var interrupted = resume ? InterruptedMirror : null;
             var device = resume ? (interrupted == null ? null : interrupted.Device) : Get<ComboBox>("Devices").SelectedItem as Device;
             if (device == null || !device.Ready || mirrors.ContainsKey(device.Serial) || !resume && device.Wireless != wifi) return;
@@ -1708,7 +1746,7 @@ namespace Karina
                     RenderStreamFps();
                 }
                 if (e.Data.IndexOf("uhid", StringComparison.OrdinalIgnoreCase) >= 0 && e.Data.IndexOf("ERROR", StringComparison.OrdinalIgnoreCase) >= 0)
-                    Notice(Localization.Text("Телефон не поддерживает UHID. Остановите трансляцию и выберите Настройки → Клавиатура → Совместимость. Для русского текста используйте вставку из буфера."));
+                    Notice(Localization.Text("Телефон не поддерживает UHID. Остановите трансляцию и выберите Настройки → Управление → Совместимость. Для русского текста используйте вставку из буфера."));
                 string pushed = Protocol.FilePushNotice(e.Data);
                 if (pushed != null)
                 {
@@ -1803,7 +1841,7 @@ namespace Karina
                     {
                         await Task.Delay(Math.Min(8000, 1000 << Math.Min(attempt, 3)), retry.Token);
                         if (closing || closingFeatures || exitRequested || !interruptedMirrors.Contains(previous)) return;
-                        if (starting || networkBusy || findingVideoEncoders) continue;
+                        if (starting || networkBusy || testCancellation != null) continue;
                         Device device;
                         List<Device> available;
                         try
@@ -1817,7 +1855,7 @@ namespace Karina
                         retry.Token.ThrowIfCancellationRequested();
                         if (closing || closingFeatures || exitRequested || !interruptedMirrors.Contains(previous)
                             || mirrors.Values.Any(m => m.Identity == previous.Identity)) return;
-                        if (device == null || starting || networkBusy || findingVideoEncoders || mirrors.ContainsKey(device.Serial)) continue;
+                        if (device == null || starting || networkBusy || testCancellation != null || mirrors.ContainsKey(device.Serial)) continue;
                         starting = true;
                         launches++;
                         try
@@ -1942,7 +1980,7 @@ namespace Karina
         {
             get
             {
-                return !closing && !starting && !networkBusy && !findingVideoEncoders && streamProfileIdentity != null &&
+                return !closing && !starting && !networkBusy && encoderScan == null && testCancellation == null && streamProfileIdentity != null &&
                     !mirrors.Values.Any(session => session.Identity == streamProfileIdentity);
             }
         }
@@ -1957,12 +1995,12 @@ namespace Karina
             RenderAndroidTools();
             UpdateFilesPage();
             Get<CheckBox>("ClipboardSync").IsEnabled = canEditProfile && Get<CheckBox>("Control").IsChecked == true;
-            Get<Button>("StartButton").IsEnabled = idle && !networkBusy && !findingVideoEncoders && device != null && device.Ready && device.Wireless == wifi;
+            Get<Button>("StartButton").IsEnabled = idle && !networkBusy && testCancellation == null && device != null && device.Ready && device.Wireless == wifi;
             var resume = Get<Button>("ResumeButton");
             resume.Visibility = InterruptedMirror != null ? Visibility.Visible : Visibility.Collapsed;
             bool retrying = InterruptedMirror != null && InterruptedMirror.Reconnect != null;
             resume.Content = retrying ? Localization.Text("Отменить") : Localization.Text("Возобновить");
-            resume.IsEnabled = retrying || idle && !networkBusy && !findingVideoEncoders;
+            resume.IsEnabled = retrying || idle && !networkBusy && testCancellation == null;
             Get<Button>("StopButton").IsEnabled = SelectedMirror != null;
             foreach (string name in new[] { "PairButton", "ConnectButton", "QrButton", "Devices", "UsbButton", "WifiButton" }) Get<Control>(name).IsEnabled = !starting && !networkBusy;
             Get<Button>("UsbWifiButton").IsEnabled = !Running && !starting && !networkBusy;
@@ -1970,11 +2008,12 @@ namespace Karina
             Get<CheckBox>("AdaptiveAudio").IsEnabled = canEditProfile && Get<CheckBox>("Audio").IsChecked == true;
             Get<ComboBox>("KeyboardMode").IsEnabled = canEditProfile && Get<CheckBox>("Control").IsChecked == true;
             Get<CheckBox>("ScreenOff").IsEnabled = canEditProfile && Get<CheckBox>("Control").IsChecked == true;
-            Get<ComboBox>("VideoEncoder").IsEnabled = canEditProfile && !findingVideoEncoders && streamProfileDevice != null;
+            Get<ComboBox>("VideoEncoder").IsEnabled = canEditProfile && encoderScan == null && streamProfileDevice != null;
             Get<Button>("FindVideoEncoders").IsEnabled = CanFindVideoEncoders;
             UpdateQualityButtons(canEditProfile);
             Get<Button>("KeyboardSettings").IsEnabled = SelectedMirror != null && (bool)SelectedMirror.Settings["Control"] && (int)SelectedMirror.Settings["KeyboardMode"] == 0;
             Get<Button>("DevicePresetButton").IsEnabled = canEditProfile && device != null && device.Ready;
+            UpdateEncoderDiscovery();
         }
         void Notice(string value) { if (!closing) { Get<TextBlock>("Notice").Text = value; Get<TextBlock>("Notice").Visibility = Visibility.Visible; } }
         void Badge(string value, bool ready = false)
