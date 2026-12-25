@@ -215,13 +215,24 @@
       <Setter Property="Foreground" Value="#E6E4F2"/><Setter Property="Padding" Value="11,10"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem"><Border x:Name="Row" Background="Transparent" CornerRadius="6" Padding="{TemplateBinding Padding}" Margin="3,1"><ContentPresenter/></Border><ControlTemplate.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Row" Property="Background" Value="#3A374E"/></Trigger><Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="#4C426D"/><Setter Property="Foreground" Value="#D9D0FF"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
     </Style>
+    <Style x:Key="DisclosureArrow" TargetType="Path">
+      <Setter Property="Width" Value="10"/>
+      <Setter Property="Height" Value="10"/>
+      <Setter Property="Data" Value="M 1 3 L 5 7 L 9 3"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="RenderTransformOrigin" Value="0.5,0.5"/>
+      <Setter Property="StrokeThickness" Value="1.5"/>
+      <Setter Property="StrokeLineJoin" Value="Round"/>
+      <Setter Property="StrokeStartLineCap" Value="Round"/>
+      <Setter Property="StrokeEndLineCap" Value="Round"/>
+    </Style>
     <Style TargetType="ComboBox">
       <Setter Property="Background" Value="#252631"/><Setter Property="Foreground" Value="#E6E4F2"/><Setter Property="BorderBrush" Value="#454657"/>
       <Setter Property="MinHeight" Value="38"/><Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
         <Grid>
           <ToggleButton Focusable="False" IsChecked="{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}" ClickMode="Press">
-            <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border x:Name="Selector" Background="#242530" BorderBrush="#4A4B60" BorderThickness="1" CornerRadius="12"><Path Data="M 0 0 L 4 4 L 8 0" Stroke="#B4B1C6" StrokeThickness="1.5" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,16,0"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Selector" Property="BorderBrush" Value="#9483DB"/></Trigger><Trigger Property="IsChecked" Value="True"><Setter TargetName="Selector" Property="BorderBrush" Value="#C4B4FF"/></Trigger></ControlTemplate.Triggers></ControlTemplate></ToggleButton.Template>
+            <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border x:Name="Selector" Background="#242530" BorderBrush="#4A4B60" BorderThickness="1" CornerRadius="12"><Path Style="{StaticResource DisclosureArrow}" Stroke="#B4B1C6" HorizontalAlignment="Right" Margin="0,0,16,0"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Selector" Property="BorderBrush" Value="#9483DB"/></Trigger><Trigger Property="IsChecked" Value="True"><Setter TargetName="Selector" Property="BorderBrush" Value="#C4B4FF"/></Trigger></ControlTemplate.Triggers></ControlTemplate></ToggleButton.Template>
           </ToggleButton>
           <ContentPresenter Margin="13,10,35,10" VerticalAlignment="Center" IsHitTestVisible="False" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"/>
           <TextBlock x:Name="Empty" Text="Подключите телефон…" Foreground="#9593A9" Margin="13,10,35,10" VerticalAlignment="Center" Visibility="Collapsed" IsHitTestVisible="False"/>
@@ -306,7 +317,25 @@
     <Style TargetType="Expander">
       <Setter Property="Foreground" Value="#C1B6EE"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Expander">
         <StackPanel><ToggleButton IsChecked="{Binding IsExpanded,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}" Foreground="{TemplateBinding Foreground}" HorizontalContentAlignment="Left" Cursor="Hand">
-          <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border x:Name="HeaderBody" Background="Transparent" Padding="0,8"><DockPanel><TextBlock x:Name="Arrow" Text="›" FontSize="20" Foreground="#A99AFF" Margin="0,0,10,0" RenderTransformOrigin="0.5,0.5"/><ContentPresenter Content="{Binding Header,RelativeSource={RelativeSource AncestorType=Expander}}" VerticalAlignment="Center"/></DockPanel></Border><ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="Arrow" Property="RenderTransform"><Setter.Value><RotateTransform Angle="90"/></Setter.Value></Setter></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="HeaderBody" Property="Background" Value="#3A374E"/></Trigger></ControlTemplate.Triggers></ControlTemplate></ToggleButton.Template>
+          <ToggleButton.Template>
+            <ControlTemplate TargetType="ToggleButton">
+              <Border x:Name="HeaderBody" Background="Transparent" Padding="0,8">
+                <DockPanel MinHeight="28">
+                  <Path x:Name="Arrow" Style="{StaticResource DisclosureArrow}" Data="M 3 1 L 7 5 L 3 9"
+                        Stroke="#A99AFF" Margin="0,0,6,0"/>
+                  <ContentPresenter Content="{Binding Header,RelativeSource={RelativeSource AncestorType=Expander}}" VerticalAlignment="Center"/>
+                </DockPanel>
+              </Border>
+              <ControlTemplate.Triggers>
+                <Trigger Property="IsChecked" Value="True">
+                  <Setter TargetName="Arrow" Property="RenderTransform"><Setter.Value><RotateTransform Angle="90"/></Setter.Value></Setter>
+                </Trigger>
+                <Trigger Property="IsKeyboardFocused" Value="True">
+                  <Setter TargetName="HeaderBody" Property="Background" Value="#3A374E"/>
+                </Trigger>
+              </ControlTemplate.Triggers>
+            </ControlTemplate>
+          </ToggleButton.Template>
         </ToggleButton><ContentPresenter x:Name="ExpandedContent" Visibility="Collapsed"/></StackPanel>
         <ControlTemplate.Triggers><Trigger Property="IsExpanded" Value="True"><Setter TargetName="ExpandedContent" Property="Visibility" Value="Visible"/></Trigger></ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
@@ -341,8 +370,8 @@
                     <TextBlock Grid.Column="2" Text="{Binding Path=(AutomationProperties.HelpText), RelativeSource={RelativeSource TemplatedParent}}"
                                Foreground="{StaticResource Muted}" FontSize="13" TextAlignment="Right" VerticalAlignment="Center"
                                Margin="12,0,4,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
-                    <Path x:Name="Chevron" Grid.Column="3" Data="M 0 0 L 5 5 L 10 0" Stroke="{StaticResource Accent}" StrokeThickness="1.5"
-                          HorizontalAlignment="Right" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"/>
+                    <Path x:Name="Chevron" Grid.Column="3" Style="{StaticResource DisclosureArrow}"
+                          Stroke="{StaticResource Accent}" HorizontalAlignment="Right"/>
                   </Grid>
                 </ToggleButton>
                 <Border x:Name="SectionBody" Visibility="Collapsed" BorderThickness="0,1,0,0" BorderBrush="{StaticResource PanelLine}" Margin="16,0" Padding="0,14,0,14">
@@ -535,7 +564,17 @@
                   <CheckBox x:Name="Audio" Content="Звук на ПК" IsChecked="True" Margin="0,12,0,0"/>
                   <Expander x:Name="QuickSettings" Header="Быстрые настройки" Margin="0,6,0,0">
                     <StackPanel>
-                      <TextBlock x:Name="QuickLock" Visibility="Collapsed" Text="Остановите трансляцию, чтобы изменить параметры потока. Закрепление и панель доступны сейчас." TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,2,0,8"/>
+                      <TextBlock x:Name="QuickLock" Visibility="Collapsed" Text="Масштаб и громкость меняются сразу. Для смены FPS, разрешения или кодека остановите трансляцию." TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,2,0,8"/>
+                      <DockPanel Margin="0,6,0,10">
+                        <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Text="Масштаб" Margin="0,0,12,0"/>
+                        <TextBlock DockPanel.Dock="Right" Width="54" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF" Text="{Binding ElementName=ViewZoom, Path=Value, StringFormat={}{0:0}%}"/>
+                        <Slider x:Name="QuickViewZoom" Minimum="50" Maximum="200" Value="100" TickFrequency="5" SmallChange="5" IsSnapToTickEnabled="True" AutomationProperties.Name="Масштаб"/>
+                      </DockPanel>
+                      <DockPanel Margin="0,6,0,10">
+                        <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Text="Громкость на ПК" Margin="0,0,12,0"/>
+                        <TextBlock DockPanel.Dock="Right" Width="54" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF" Text="{Binding ElementName=PlaybackVolume, Path=Value, StringFormat={}{0:0}%}"/>
+                        <Slider x:Name="QuickPlaybackVolume" Minimum="0" Maximum="100" Value="100" TickFrequency="1" SmallChange="1" IsSnapToTickEnabled="True" AutomationProperties.Name="Громкость на ПК"/>
+                      </DockPanel>
                       <TextBlock Text="Разрешение" Style="{StaticResource Label}"/>
                       <ComboBox x:Name="QuickQuality" AutomationProperties.Name="Разрешение трансляции"/>
                       <TextBlock Text="Частота кадров" Style="{StaticResource Label}" Margin="0,10,0,6"/>
@@ -595,6 +634,7 @@
             <TextBlock x:Name="StreamProfileLabel" Text="Профиль по умолчанию" Foreground="#CDBBFF" FontWeight="SemiBold" Margin="2,0,0,4"/>
             <TextBlock Text="Изменения сохраняются автоматически. Качество видео применяется при следующем запуске трансляции." Foreground="{StaticResource Muted}" FontSize="13" Margin="2,0,0,12"/>
             <TextBlock x:Name="SettingsSaveStatus" Text="Не удалось сохранить настройки. Подробности в журнале." Foreground="#F7AFBD" Visibility="Collapsed" Margin="0,0,0,12"/>
+            <TextBlock x:Name="LiveHint" Text="Масштаб и громкость меняются сразу. Для смены FPS, разрешения или кодека остановите трансляцию." Visibility="Collapsed" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,12"/>
             <Expander x:Name="VideoPanel" Style="{StaticResource SettingsSection}" Header="Качество видео" Tag="&#xE7F4;">
               <StackPanel>
                 <TextBlock Text="Разрешение" Style="{StaticResource Label}"/>
@@ -607,6 +647,7 @@
             <Expander x:Name="BitratePanel" Style="{StaticResource SettingsSection}" Header="Битрейт" Tag="&#xE9D9;">
               <StackPanel>
                 <CheckBox x:Name="ManualRate" Content="Задать битрейт вручную" Margin="0,0,0,8"/>
+                <TextBlock x:Name="RateStatus" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#CDBBFF" FontSize="13" Margin="0,0,0,8"/>
                   <DockPanel x:Name="ManualMbpsRow" Margin="0,6" LastChildFill="True">
                     <TextBlock Text="Битрейт, Мбит/с" Width="155" VerticalAlignment="Center"/>
                     <TextBlock DockPanel.Dock="Right" x:Name="ManualMbpsValue" Width="65" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF"/>
@@ -691,6 +732,11 @@
             <Expander x:Name="AudioPanel" Style="{StaticResource SettingsSection}" Header="Звук и подключение" Tag="&#xE767;" AutomationProperties.HelpText="Вывод звука, буфер, переподключение">
               <StackPanel>
                 <CheckBox x:Name="SettingsAudio" Content="Звук на ПК" Margin="0,0,0,14"/>
+                <DockPanel Margin="0,6,0,10">
+                  <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Text="Громкость на ПК" Margin="0,0,12,0"/>
+                  <TextBlock DockPanel.Dock="Right" Width="54" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF" Text="{Binding ElementName=PlaybackVolume, Path=Value, StringFormat={}{0:0}%}"/>
+                  <Slider x:Name="PlaybackVolume" Minimum="0" Maximum="100" Value="100" TickFrequency="1" SmallChange="1" IsSnapToTickEnabled="True" AutomationProperties.Name="Громкость на ПК"/>
+                </DockPanel>
                 <CheckBox x:Name="AdaptiveAudio" Content="Автоподстройка буфера звука" IsChecked="True" Margin="0,0,0,6"/>
                 <TextBlock Text="При перебоях буфер растёт. Когда звук стабилен, задержка постепенно уменьшается." FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,14"/>
                 <CheckBox x:Name="AutoReconnect" Content="Автопереподключение" IsChecked="True" Margin="0,0,0,6"/>
@@ -701,8 +747,9 @@
               <StackPanel>
                 <CheckBox x:Name="Control" Content="Мышь и клавиатура" IsChecked="True" Margin="0,0,0,14"/>
                 <ComboBox x:Name="KeyboardMode" SelectedIndex="0" AutomationProperties.Name="Режим клавиатуры"><ComboBoxItem Content="Физическая клавиатура · все языки"/><ComboBoxItem Content="Совместимость · SDK"/></ComboBox>
+                <CheckBox x:Name="SyncKeyboard" Content="Синхронизировать раскладку с Windows" IsChecked="True" Margin="0,14,0,4"/>
                 <Button x:Name="KeyboardSettings" Content="Языки клавиатуры на телефоне" Margin="0,8,0,0"/>
-                <TextBlock Text="Во время трансляции добавьте русский и английский в раскладки физической клавиатуры Android. Обычно язык переключается Ctrl+Пробел. Alt+K открывает настройки." Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,14"/>
+                <TextBlock x:Name="KeyboardHint" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,14"/>
                 <CheckBox x:Name="ClipboardSync" Content="Общий текстовый буфер" IsChecked="True" Margin="0,0,0,14"/>
                 <CheckBox x:Name="ScreenOff" Content="Гасить экран телефона при старте" IsChecked="False" Margin="0"
                           ToolTip="Во время трансляции Alt+O гасит экран телефона, а Alt+Shift+O включает его обратно."/>
@@ -711,6 +758,33 @@
             <Expander x:Name="ToolbarCard" Style="{StaticResource SettingsSection}" Header="Окно и панель" Tag="&#xE8A7;" AutomationProperties.HelpText="Закрепление, положение и кнопки">
               <StackPanel>
                 <CheckBox x:Name="AlwaysOnTop" Content="Поверх остальных окон" IsChecked="False" Margin="0,0,0,14"/>
+                <CheckBox x:Name="RememberWindows" Content="Запоминать положение, размер и режим окон" IsChecked="True" Margin="0,0,0,10"/>
+                <DockPanel Margin="0,6,0,10">
+                  <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Text="Масштаб" Margin="0,0,12,0"/>
+                  <TextBlock DockPanel.Dock="Right" Width="54" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF" Text="{Binding ElementName=ViewZoom, Path=Value, StringFormat={}{0:0}%}"/>
+                  <Slider x:Name="ViewZoom" Minimum="50" Maximum="200" Value="100" TickFrequency="5" SmallChange="5" IsSnapToTickEnabled="True" AutomationProperties.Name="Масштаб"/>
+                </DockPanel>
+                <Button x:Name="ResetZoom" Content="Сбросить масштаб" HorizontalAlignment="Left" Margin="0,0,0,14"/>
+                <TextBlock Text="Монитор для полного экрана" Style="{StaticResource Label}" Margin="0,0,0,6"/>
+                <ComboBox x:Name="FullscreenMonitor" AutomationProperties.Name="Монитор для полного экрана"/>
+                <TextBlock Text="Выбранный монитор используется при следующем входе в полный экран." Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="13" Margin="0,6,0,10"/>
+                <Grid Margin="0,0,0,12">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
+                  <StackPanel Margin="0,0,12,0">
+                    <TextBlock Text="Режим полного экрана" Style="{StaticResource Label}" Margin="0,0,0,6"/>
+                    <ComboBox x:Name="ScreenFit" SelectedIndex="0" AutomationProperties.Name="Режим полного экрана">
+                      <ComboBoxItem Content="Вписать целиком"/><ComboBoxItem Content="Заполнить с обрезкой"/>
+                    </ComboBox>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1">
+                    <TextBlock Text="Цвет полей" Style="{StaticResource Label}" Margin="0,0,0,6"/>
+                    <ComboBox x:Name="ScreenBars" SelectedIndex="0" AutomationProperties.Name="Цвет полей">
+                      <ComboBoxItem Content="Чёрный"/><ComboBoxItem Content="Графитовый"/><ComboBoxItem Content="Тёмно-синий"/>
+                    </ComboBox>
+                  </StackPanel>
+                </Grid>
+                <CheckBox x:Name="FullscreenHide" Content="Автоматически скрывать панель и курсор" IsChecked="True"/>
+                <TextBlock Text="Alt+F открывает полный экран, Esc возвращает окно. Для показа панели подведите мышь к её краю экрана." TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,6,0,16"/>
                 <TextBlock Text="Положение в окне Android" Style="{StaticResource Label}" Margin="0,0,0,6"/>
                 <ComboBox x:Name="BarCorner" SelectedIndex="0" AutomationProperties.Name="Положение в окне Android">
                   <ComboBoxItem Content="Справа вверху"/><ComboBoxItem Content="Слева вверху"/>

@@ -120,6 +120,53 @@ class FakeDevice
             if (args.Length > 3 && args[2] == "shell")
             {
                 string command = args[3];
+                if (command == "-T")
+                {
+                    string path = Local(LastShellArgument(args[4]));
+                    if (args[4].StartsWith("cat > "))
+                    {
+                        using (var file = File.Create(path)) Console.OpenStandardInput().CopyTo(file);
+                    }
+                    else
+                    {
+                        if (!File.Exists(path)) return 1;
+                        using (var file = File.OpenRead(path))
+                        {
+                            var output = Console.OpenStandardOutput();
+                            if (Path.GetFileName(path) == "corrupt-in-transit.bin") output.WriteByte((byte)(file.ReadByte() ^ 1));
+                            file.CopyTo(output);
+                        }
+                    }
+                    return 0;
+                }
+                if (command.StartsWith("sha256sum < "))
+                {
+                    using (var sha = System.Security.Cryptography.SHA256.Create())
+                    using (var file = File.OpenRead(Local(LastShellArgument(command))))
+                        Console.WriteLine(BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "") + "  -");
+                    return 0;
+                }
+                if (command.StartsWith("stat -c '%s:%Y' -- "))
+                {
+                    var file = new FileInfo(Local(LastShellArgument(command.Substring(command.IndexOf("-- ")))));
+                    if (!file.Exists) return 1;
+                    Console.WriteLine(file.Length + ":" + new DateTimeOffset(file.LastWriteTimeUtc).ToUnixTimeSeconds());
+                    return 0;
+                }
+                if (command.StartsWith("mkdir -- "))
+                {
+                    string path = Local(LastShellArgument(command));
+                    if (Directory.Exists(path)) return 1;
+                    Directory.CreateDirectory(path);
+                    return 0;
+                }
+                if (command.StartsWith("rm -r -- "))
+                {
+                    string path = Local(LastShellArgument(command));
+                    if (Directory.Exists(path)) Directory.Delete(path, false);
+                    else File.Delete(path);
+                    return 0;
+                }
                 if (command == "ip -o -4 addr show") { Console.WriteLine("1: lo inet 127.0.0.1/8\n4: wlan0 inet 192.168.1.20/24 brd 192.168.1.255"); return 0; }
                 if (command == "getprop ro.serialno")
                 {
@@ -133,12 +180,13 @@ class FakeDevice
                     string remote = LastShellArgument(command.Substring(0, command.IndexOf(" -mindepth ", StringComparison.Ordinal)));
                     string folder = Local(remote);
                     if (!Directory.Exists(folder)) return 1;
-                    foreach (string path in Directory.EnumerateFileSystemEntries(folder))
+                    var depth = command.Contains("-maxdepth 1") ? SearchOption.TopDirectoryOnly : SearchOption.AllDirectories;
+                    foreach (string path in Directory.EnumerateFileSystemEntries(folder, "*", depth))
                     {
                         bool directory = Directory.Exists(path);
                         long bytes = directory ? 0 : new FileInfo(path).Length;
                         long seconds = (long)(File.GetLastWriteTimeUtc(path) - new DateTime(1970, 1, 1)).TotalSeconds;
-                        Console.WriteLine((directory ? "41ff" : "81ff") + "|" + bytes + "|" + seconds + "|" + remote + "/" + Path.GetFileName(path));
+                        Console.WriteLine((directory ? "41ff" : "81ff") + "|" + bytes + "|" + seconds + "|" + remote + "/" + path.Substring(folder.TrimEnd('\\').Length + 1).Replace('\\','/'));
                     }
                     return 0;
                 }
@@ -153,6 +201,15 @@ class FakeDevice
                 if (command.StartsWith("mkdir -p -- ")) { Directory.CreateDirectory(Local(LastShellArgument(command))); return 0; }
                 if (command.StartsWith("test ! -e "))
                 {
+                    if (command.Contains(" && cp -Rn -- ") || command.Contains(" && mv -nT -- "))
+                    {
+                        var paths = Regex.Matches(command, @"'((?:[^']|'\\'')*)'").Cast<Match>()
+                            .Select(match => Local(match.Groups[1].Value.Replace("'\\''", "'"))).ToArray();
+                        if (File.Exists(paths[0]) || Directory.Exists(paths[0])) return 1;
+                        if (command.Contains(" && cp -Rn -- ")) File.Copy(paths[1], paths[0]);
+                        else File.Move(paths[1], paths[0]);
+                        return 0;
+                    }
                     string path = Local(LastShellArgument(command));
                     return File.Exists(path) || Directory.Exists(path) ? 1 : 0;
                 }
@@ -163,6 +220,15 @@ class FakeDevice
                     string partial = Local(LastShellArgument(sizeCheck.Groups["path"].Value));
                     if (!File.Exists(partial) || new FileInfo(partial).Length != long.Parse(sizeCheck.Groups["size"].Value)) return 42;
                     command = sizeCheck.Groups["commit"].Value;
+                    if (command.Contains(" || exit 43; mv -fT -- "))
+                    {
+                        var paths = Regex.Matches(command.Substring(command.IndexOf("mv -fT -- ")), @"'((?:[^']|'\\'')*)'").Cast<Match>()
+                            .Select(match => Local(match.Groups[1].Value.Replace("'\\''", "'"))).ToArray();
+                        var file = new FileInfo(paths[1]);
+                        if (!file.Exists || !command.Contains("= '" + file.Length + ":" + new DateTimeOffset(file.LastWriteTimeUtc).ToUnixTimeSeconds() + "'")) return 43;
+                        File.Replace(paths[0], paths[1], null);
+                        return 0;
+                    }
                 }
                 if (command.StartsWith("mv -nT -- "))
                 {
@@ -266,9 +332,28 @@ class FakeDevice
         {
             uint privacy = RegisterWindowMessageW("Karina.Scrcpy.SetPrivacy");
             uint screenOff = RegisterWindowMessageW("Karina.Scrcpy.TurnScreenOff");
+            uint view = RegisterWindowMessageW("Karina.Scrcpy.View");
+            uint rate = RegisterWindowMessageW("Karina.Scrcpy.Rate");
+            uint keyboard = RegisterWindowMessageW("Karina.Scrcpy.SyncKeyboard");
             var source = (System.Windows.Interop.HwndSource)System.Windows.PresentationSource.FromVisual(window);
             source.AddHook(delegate(IntPtr handle, int message, IntPtr value, IntPtr data, ref bool handled)
             {
+                if (message == keyboard)
+                {
+                    if (value != IntPtr.Zero) Console.WriteLine("[server] INFO: KARINA_LAYOUT_OK");
+                    handled = true;
+                }
+                if (message == view)
+                {
+                    Console.WriteLine("INFO: mirror-view " + (value.ToInt32() & 65535) + " " + (value.ToInt32() >> 16));
+                    handled = true;
+                }
+                if (message == rate)
+                {
+                    Console.WriteLine(value.ToInt32() == 71 ? "[server] WARN: KARINA_RATE_UNSUPPORTED" :
+                        "[server] INFO: KARINA_RATE_APPLIED " + (value.ToInt32() * 1000000));
+                    handled = true;
+                }
                 if (message == privacy)
                 {
                     Console.WriteLine(value != IntPtr.Zero ? "INFO: KARINA_REC paused" : "INFO: KARINA_REC resumed");

@@ -1,0 +1,342 @@
+diff --git a/app/src/audio_player.c b/app/src/audio_player.c
+index b52b284..e79dd58 100644
+--- a/app/src/audio_player.c
++++ b/app/src/audio_player.c
+@@ -12,6 +12,9 @@
+ 
+ #define SC_SDL_SAMPLE_FMT SDL_AUDIO_F32LE
+ 
++// Playback only. Privacy and the encoded recording are independent.
++atomic_int karina_volume = 100;
++
+ static void SDLCALL
+ sc_audio_player_stream_callback(void *userdata, SDL_AudioStream *stream,
+                                 int additional_amount, int total_amount) {
+@@ -29,6 +32,14 @@ sc_audio_player_stream_callback(void *userdata, SDL_AudioStream *stream,
+         uint32_t out_samples = chunk_size / ap->audioreg.sample_size;
+         sc_audio_regulator_pull(&ap->audioreg, ap->aout_buffer,
+                                 out_samples);
++        int volume = atomic_load(&karina_volume);
++        if (volume != 100) {
++            float gain = volume / 100.f;
++            float *samples = (float *) ap->aout_buffer;
++            for (size_t i = 0; i < chunk_size / sizeof(float); ++i) {
++                samples[i] *= gain;
++            }
++        }
+ 
+         assert(chunk_size <= len);
+         len -= chunk_size;
+diff --git a/app/src/control_msg.c b/app/src/control_msg.c
+index b75b6e7..13ec3a6 100644
+--- a/app/src/control_msg.c
++++ b/app/src/control_msg.c
+@@ -151,6 +151,15 @@ sc_control_msg_serialize(const struct sc_control_msg *msg, uint8_t *buf) {
+             size_t len = write_string(&buf[10], msg->set_clipboard.text,
+                                       SC_CONTROL_MSG_CLIPBOARD_TEXT_MAX_LENGTH);
+             return 10 + len;
++        case SC_CONTROL_MSG_TYPE_KARINA_LAYOUT:
++            for (size_t i = 0; i < ARRAY_LEN(msg->karina_layout); ++i) {
++                sc_write16be(&buf[1 + i * 2], msg->karina_layout[i]);
++            }
++            return 1 + sizeof(msg->karina_layout);
++        case SC_CONTROL_MSG_TYPE_KARINA_RATE:
++            buf[1] = msg->karina_rate.ceiling;
++            buf[2] = (uint8_t) msg->karina_rate.minimum;
++            return 3;
+         case SC_CONTROL_MSG_TYPE_SET_DISPLAY_POWER:
+             buf[1] = msg->set_display_power.on;
+             return 2;
+@@ -278,6 +287,12 @@ sc_control_msg_log(const struct sc_control_msg *msg) {
+                      msg->set_clipboard.paste ? "paste" : "nopaste",
+                      msg->set_clipboard.text);
+             break;
++        case SC_CONTROL_MSG_TYPE_KARINA_LAYOUT:
++            LOG_CMSG("sync keyboard layout");
++            break;
++        case SC_CONTROL_MSG_TYPE_KARINA_RATE:
++            LOG_CMSG("video bitrate %d Mbps", msg->karina_rate.ceiling);
++            break;
+         case SC_CONTROL_MSG_TYPE_SET_DISPLAY_POWER:
+             LOG_CMSG("display power %s",
+                      msg->set_display_power.on ? "on" : "off");
+diff --git a/app/src/control_msg.h b/app/src/control_msg.h
+index 1cf1564..3749329 100644
+--- a/app/src/control_msg.h
++++ b/app/src/control_msg.h
+@@ -50,6 +50,8 @@ enum sc_control_msg_type {
+     SC_CONTROL_MSG_TYPE_CAMERA_ZOOM_OUT,
+     SC_CONTROL_MSG_TYPE_RESIZE_DISPLAY,
+     SC_CONTROL_MSG_TYPE_SCAN_FILE,
++    SC_CONTROL_MSG_TYPE_KARINA_RATE = 190,
++    SC_CONTROL_MSG_TYPE_KARINA_LAYOUT = 191,
+ };
+ 
+ enum sc_copy_key {
+@@ -61,6 +63,11 @@ enum sc_copy_key {
+ struct sc_control_msg {
+     enum sc_control_msg_type type;
+     union {
++        uint16_t karina_layout[36];
++        struct {
++            uint8_t ceiling;
++            int8_t minimum;
++        } karina_rate;
+         struct {
+             enum android_keyevent_action action;
+             enum android_keycode keycode;
+diff --git a/app/src/screen.c b/app/src/screen.c
+index 1de34f1..d0e4658 100644
+--- a/app/src/screen.c
++++ b/app/src/screen.c
+@@ -17,6 +17,15 @@
+ #include "util/log.h"
+ #include "karina-camera.h"
+ #include "karina-video.h"
++#include "controller.h"
++
++// One mirror per process. Geometry is shared by rendering and mouse input.
++extern atomic_int karina_volume;
++static int karina_zoom = 100;
++static bool karina_fill;
++static unsigned karina_color;
++static SDL_Point karina_target, karina_original;
++static bool karina_move, karina_moved, karina_escape;
+ #include "util/sdl.h"
+ 
+ #define DISPLAY_MARGINS 96
+@@ -259,6 +268,16 @@ sc_screen_update_content_rect(struct sc_screen *screen) {
+     compute_content_rect(window_size, screen->content_size,
+                          screen->is_icon_active, screen->render_fit,
+                          &screen->rect);
++    if (!screen->is_icon_active && screen->rect.w > 0 && screen->rect.h > 0) {
++        float factor = karina_zoom / 100.f;
++        if (karina_fill && (SDL_GetWindowFlags(screen->window) & SDL_WINDOW_FULLSCREEN)) {
++            factor *= MAX(window_size.width / screen->rect.w, window_size.height / screen->rect.h);
++        }
++        screen->rect.w *= factor;
++        screen->rect.h *= factor;
++        screen->rect.x = (window_size.width - screen->rect.w) / 2.f;
++        screen->rect.y = (window_size.height - screen->rect.h) / 2.f;
++    }
+ }
+ 
+ // render the texture to the renderer
+@@ -275,6 +294,11 @@ sc_screen_render(struct sc_screen *screen, bool update_content_rect) {
+ 
+     SDL_Renderer *renderer = screen->renderer;
+     struct sc_screen_bg_color bg = screen->bg;
++    if (SDL_GetWindowFlags(screen->window) & SDL_WINDOW_FULLSCREEN) {
++        bg.r = (karina_color >> 16) & 255;
++        bg.g = (karina_color >> 8) & 255;
++        bg.b = karina_color & 255;
++    }
+     SDL_SetRenderDrawColor(renderer, bg.r, bg.g, bg.b, 0);
+     sc_sdl_render_clear(renderer);
+ #ifdef _WIN32
+@@ -422,6 +446,49 @@ static UINT karina_fullscreen_message;
+ static UINT karina_topmost_message;
+ static UINT karina_privacy_message;
+ static UINT karina_screen_off_message;
++static UINT karina_view_message, karina_rate_message, karina_monitor_message;
++static UINT karina_cursor_message;
++static UINT karina_layout_message;
++static bool karina_sync_layout;
++static HKL karina_sent_layout;
++
++// Probe fixed physical positions with synthetic, empty modifier state. Never
++// sample what the user typed or touch the clipboard / pending dead keys.
++struct sc_control_msg
++karina_layout_map(HKL layout) {
++    // US positions A-Z, [ ] ; ' , . / then Shift+2, Shift+3, Shift+7.
++    static const BYTE scans[] = {
++        0x1e,0x30,0x2e,0x20,0x12,0x21,0x22,0x23,0x17,0x24,0x25,0x26,0x32,
++        0x31,0x18,0x19,0x10,0x13,0x1f,0x14,0x16,0x2f,0x11,0x2d,0x15,0x2c,
++        0x1a,0x1b,0x27,0x28,0x33,0x34,0x35,0x03,0x04,0x08
++    };
++    struct sc_control_msg msg = {.type = SC_CONTROL_MSG_TYPE_KARINA_LAYOUT};
++    static_assert(ARRAY_LEN(scans) == ARRAY_LEN(msg.karina_layout), "keyboard map size");
++    BYTE state[256] = {0};
++    for (size_t i = 0; i < ARRAY_LEN(scans); ++i) {
++        UINT key = MapVirtualKeyExW(scans[i], MAPVK_VSC_TO_VK_EX, layout);
++        WCHAR out[8];
++        state[VK_SHIFT] = i >= 33 ? 0x80 : 0;
++        if (key && ToUnicodeEx(key, scans[i], state, out, 8, 4, layout) == 1) {
++            msg.karina_layout[i] = out[0];
++        }
++    }
++    return msg;
++}
++
++static void
++karina_send_layout(struct sc_screen *screen, bool force) {
++    if (!karina_sync_layout || !screen->im.controller || screen->im.disconnected
++            || !screen->im.kp || !screen->im.kp->hid || screen->im.camera
++            || screen->privacy_paused || screen->paused
++            || SDL_GetKeyboardFocus() != screen->window) return;
++    HKL layout = GetKeyboardLayout(0);
++    if (!layout || (!force && layout == karina_sent_layout)) return;
++    struct sc_control_msg msg = karina_layout_map(layout);
++    if (sc_controller_push_msg(screen->im.controller, &msg)) {
++        karina_sent_layout = layout;
++    }
++}
+ 
+ static bool SDLCALL
+ handle_karina_window_message(void *data, MSG *message) {
+@@ -432,7 +499,13 @@ handle_karina_window_message(void *data, MSG *message) {
+     bool privacy = karina_privacy_message && message->message == karina_privacy_message;
+     bool screen_off = karina_screen_off_message
+                    && message->message == karina_screen_off_message;
++    bool view = karina_view_message && message->message == karina_view_message;
++    bool rate = karina_rate_message && message->message == karina_rate_message;
++    bool monitor = karina_monitor_message && message->message == karina_monitor_message;
++    bool cursor = karina_cursor_message && message->message == karina_cursor_message;
++    bool layout = karina_layout_message && message->message == karina_layout_message;
+     if (!toggle_fullscreen && !set_topmost && !privacy && !screen_off
++                           && !view && !rate && !monitor && !cursor && !layout
+                            && message->message != WM_ENTERSIZEMOVE
+                            && message->message != WM_EXITSIZEMOVE) {
+         return true;
+@@ -444,6 +517,58 @@ handle_karina_window_message(void *data, MSG *message) {
+     if (message->hwnd != window) {
+         return true;
+     }
++    if (layout) {
++        if (karina_sync_layout && !message->wParam && screen->im.controller && !screen->im.disconnected) {
++            struct sc_control_msg cancel = {.type = SC_CONTROL_MSG_TYPE_KARINA_LAYOUT};
++            if (!sc_controller_push_msg(screen->im.controller, &cancel)) LOGW("Keyboard sync queue full");
++        }
++        karina_sync_layout = message->wParam != 0;
++        karina_sent_layout = NULL;
++        karina_send_layout(screen, false);
++        return false;
++    }
++    if (view) {
++        // Zoom and volume in percent, RGB and a fill flag in bit 24.
++        int zoom = LOWORD(message->wParam);
++        int volume = HIWORD(message->wParam);
++        if (zoom >= 50 && zoom <= 200 && volume <= 100) {
++            atomic_store(&karina_volume, volume);
++            karina_zoom = zoom;
++            karina_fill = (message->lParam & 0x1000000) != 0;
++            karina_color = message->lParam & 0xffffff;
++            if (screen->window_shown) sc_screen_render(screen, true);
++        }
++        return false;
++    }
++    if (monitor) {
++        karina_target.x = (int) message->wParam;
++        karina_target.y = (int) message->lParam;
++        karina_move = karina_target.x != INT_MIN;
++        return false;
++    }
++    if (cursor) {
++        if (!message->wParam && SDL_GetMouseFocus() == screen->window
++                && (SDL_GetWindowFlags(screen->window) & SDL_WINDOW_FULLSCREEN)) {
++            SDL_HideCursor();
++        } else {
++            SDL_ShowCursor();
++        }
++        return false;
++    }
++    if (rate) {
++        if (screen->im.controller && !screen->im.disconnected && !screen->im.camera
++                && message->wParam >= 1 && message->wParam <= 100
++                && message->lParam >= -1 && message->lParam <= (int) message->wParam) {
++            struct sc_control_msg msg = {
++                .type = SC_CONTROL_MSG_TYPE_KARINA_RATE,
++                .karina_rate = {message->wParam, message->lParam},
++            };
++            if (!sc_controller_push_msg(screen->im.controller, &msg)) {
++                LOGW("KARINA_RATE_QUEUE_FULL");
++            }
++        }
++        return false;
++    }
+     if (screen_off) {
+         if (screen->im.controller && !screen->im.disconnected && !screen->im.camera) {
+             sc_input_manager_set_display_power(&screen->im, false);
+@@ -457,6 +582,7 @@ handle_karina_window_message(void *data, MSG *message) {
+                 karina_recording_set_privacy(screen->karina_recording, true);
+             }
+             screen->privacy_paused = paused;
++            if (!paused) karina_send_layout(screen, true);
+             sc_screen_render(screen, false);
+             if (!paused) {
+                 karina_recording_set_privacy(screen->karina_recording, false);
+@@ -833,6 +959,11 @@ sc_screen_init(struct sc_screen *screen,
+ #ifdef _WIN32
+         karina_fullscreen_message =
+             RegisterWindowMessageW(L"Karina.Scrcpy.ToggleFullscreen");
++        karina_view_message = RegisterWindowMessageW(L"Karina.Scrcpy.View");
++        karina_rate_message = RegisterWindowMessageW(L"Karina.Scrcpy.Rate");
++        karina_monitor_message = RegisterWindowMessageW(L"Karina.Scrcpy.Monitor");
++        karina_cursor_message = RegisterWindowMessageW(L"Karina.Scrcpy.Cursor");
++        karina_layout_message = RegisterWindowMessageW(L"Karina.Scrcpy.SyncKeyboard");
+         karina_topmost_message =
+             RegisterWindowMessageW(L"Karina.Scrcpy.SetAlwaysOnTop");
+         karina_privacy_message = RegisterWindowMessageW(L"Karina.Scrcpy.SetPrivacy");
+@@ -1206,8 +1337,23 @@ sc_screen_toggle_fullscreen(struct sc_screen *screen) {
+     bool req_fullscreen =
+         !(SDL_GetWindowFlags(screen->window) & SDL_WINDOW_FULLSCREEN);
+ 
++    if (req_fullscreen && karina_move) {
++        SDL_DisplayID target = SDL_GetDisplayForPoint(&karina_target);
++        SDL_Rect bounds;
++        if (target && target != SDL_GetDisplayForWindow(screen->window)
++                && SDL_GetDisplayBounds(target, &bounds)
++                && SDL_PointInRect(&karina_target, &bounds)
++                && SDL_GetWindowPosition(screen->window, &karina_original.x, &karina_original.y)) {
++            int center = SDL_WINDOWPOS_CENTERED_DISPLAY(target);
++            karina_moved = SDL_SetWindowPosition(screen->window, center, center);
++        }
++    }
+     bool ok = SDL_SetWindowFullscreen(screen->window, req_fullscreen);
+     if (!ok) {
++        if (req_fullscreen && karina_moved) {
++            SDL_SetWindowPosition(screen->window, karina_original.x, karina_original.y);
++            karina_moved = false;
++        }
+         LOGW("Could not switch fullscreen mode: %s", SDL_GetError());
+         return;
+     }
+@@ -1317,6 +1463,22 @@ sc_disconnect_on_timeout(struct sc_disconnect *d, void *userdata) {
+ 
+ void
+ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
++    if (event->type == SDL_EVENT_WINDOW_FOCUS_GAINED || event->type == SDL_EVENT_KEYMAP_CHANGED
++            || event->type == SDL_EVENT_KEY_DOWN) {
++        karina_send_layout(screen, event->type == SDL_EVENT_WINDOW_FOCUS_GAINED);
++    }
++    if ((event->type == SDL_EVENT_KEY_DOWN || event->type == SDL_EVENT_KEY_UP)
++            && event->key.key == SDLK_ESCAPE) {
++        if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat
++                && (SDL_GetWindowFlags(screen->window) & SDL_WINDOW_FULLSCREEN)) {
++            karina_escape = true;
++            sc_screen_toggle_fullscreen(screen);
++        }
++        if (karina_escape) {
++            if (event->type == SDL_EVENT_KEY_UP) karina_escape = false;
++            return;
++        }
++    }
+     switch (event->type) {
+         case SC_EVENT_OPEN_WINDOW: {
+             struct sc_size *size = event->user.data1;
+@@ -1362,9 +1524,15 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
+         case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+             LOGD("Switched to fullscreen mode");
+             assert(screen->video);
++            if (screen->window_shown) sc_screen_render(screen, true);
+             return;
+         case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+             LOGD("Switched to windowed mode");
++            SDL_ShowCursor();
++            if (karina_moved) {
++                SDL_SetWindowPosition(screen->window, karina_original.x, karina_original.y);
++                karina_moved = false;
++            }
+             assert(screen->video);
+             if (is_windowed(screen)) {
+                 apply_pending_resize(screen);

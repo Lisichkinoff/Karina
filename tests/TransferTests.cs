@@ -286,6 +286,103 @@ class TransferTests
         }
     }
 
+    static async Task Workspace(string runtime, string local, string remote, string fixture)
+    {
+        var token = CancellationToken.None;
+        var adb = Path.Combine(runtime, "adb.exe");
+        var transfer = new FileTransfer(adb, "TEST-PHONE");
+        Check(Reject(() => FileTransfer.ManagedPath("/sdcard")) && Reject(() => FileTransfer.SharedPath("/sdcard/Android/data/secret"))
+            && Reject(() => FileTransfer.ChildPath(remote, "../test")) && Reject(() => FileTransfer.ChildPath(remote, "a/b")),
+            "File operations reject protected roots, private app data and injected paths");
+        await transfer.Change("NewFolder", remote, null, token);
+        File.WriteAllText(Path.Combine(fixture,"a.txt"), "a");
+        await transfer.Change("RenameFile", remote + "/a.txt", remote + "/b.txt", token);
+        await transfer.Change("CopyFile", remote + "/b.txt", remote + "/д'ень.pdf", token);
+        await transfer.Change("NewFolder", remote + "/folder", null, token);
+        await transfer.Change("MoveFile", remote + "/b.txt", remote + "/folder/b.txt", token);
+        var found = (await transfer.Tree(remote, token)).Single(e => FileSearch.Matches(e, "*.PDF", 3, 1, 2, DateTime.Today.AddDays(-1), DateTime.Today));
+        Check(!FileSearch.Matches(found, "", 4, 0, 100, null, null) && !FileSearch.Matches(found, "", 3, 2, 100, null, null)
+            && File.Exists(Path.Combine(fixture,"folder","b.txt")), "Folder operations, recursive metadata, extension, size, date and document filters");
+        await transfer.Change("DeleteFile", found.Path, null, token);
+        Check(!File.Exists(Path.Combine(fixture,found.Name)), "Delete operates on the chosen shared entry");
+        Directory.CreateDirectory(local);
+        string state = local + "-rules", source = Path.Combine(local, "local.txt");
+        string target = Path.Combine(fixture, "local.txt");
+        File.WriteAllText(source, "from PC");
+        var sync = new FolderSync(state);
+        var pair = new FolderPair { Device = "TEST-PHONE", Phone = remote, Computer = local, Direction = 2, Changes = true, Automatic = true };
+        sync.Add(pair);
+        sync = new FolderSync(state);
+        pair = sync.For(pair.Device).Single();
+        await sync.Poll(adb, null, token);
+        Check(File.Exists(target) && File.ReadAllText(target) == "from PC" && File.Exists(Path.Combine(local, "folder", "b.txt")) && sync.For("other").Length == 0,
+            "Saved pairs auto-sync nested files in both directions for the right device: " + sync.Message(pair.Device));
+        File.WriteAllText(source, "updated on PC");
+        await sync.Poll(adb, null, token);
+        Check(File.ReadAllText(target) == "from PC", "On-connect runs once per connection");
+        await sync.Run(pair, transfer, token);
+        Check(File.ReadAllText(target) == "updated on PC", "A PC-only change updates the checked phone revision: " + sync.Message(pair.Device));
+        File.WriteAllText(target, "new phone version");
+        await sync.Run(pair, transfer, token);
+        Check(File.ReadAllText(source) == "new phone version", "A phone-only change updates the PC copy: " + sync.Message(pair.Device));
+        File.WriteAllText(source, "PC edit");
+        File.WriteAllText(target, "Android edit");
+        await sync.Run(pair, transfer, token);
+        Check(File.ReadAllText(source) == "PC edit" && File.ReadAllText(target) == "Android edit" && sync.Message(pair.Device).Contains("local.txt"),
+            "Conflicting versions are reported without overwriting either side");
+        File.Delete(source);
+        await sync.Run(pair, transfer, token);
+        Check(File.Exists(target) && File.ReadAllText(source) == "Android edit", "A deletion never deletes the other copy");
+        pair.Changes = false;
+        pair.Direction = 0;
+        File.WriteAllText(target, "phone changed again");
+        File.WriteAllText(Path.Combine(local, "stay.txt"), "PC only");
+        await sync.Run(pair, transfer, token);
+        Check(!File.Exists(Path.Combine(fixture, "stay.txt")) && File.ReadAllText(source) == "Android edit", "New-only and direction restrictions");
+        var order = new List<string>();
+        var queue = new TransferQueue(new[] { "one", "two", "three" }.Select(name => new TransferJob(name, 1,
+            (ct, progress) => { order.Add(name); return Task.FromResult(0); })));
+        queue.Prioritize(queue.Items.Last());
+        await queue.Run(token, null, s => { });
+        Check(string.Join(",", order) == "one,three,two", "Priority changes the next job only");
+        var bandwidth = new TransferBandwidth { Streaming = true };
+        Check(bandwidth.Limit(true) == 4 && bandwidth.Limit(false) == 0, "Stream cap applies only to wireless copies");
+        bandwidth.Megabytes = 1;
+        transfer.Flow = new TransferFlow(bandwidth);
+        var bytes = new byte[1048576];
+        new Random(7).NextBytes(bytes);
+        string binary = Path.Combine(fixture, "data.bin"), received = Path.Combine(local, "data.bin");
+        File.WriteAllBytes(binary, bytes);
+        var task = transfer.Pull(remote + "/data.bin", received, token);
+        await Task.Delay(350);
+        transfer.Flow.Paused = true;
+        await Task.Delay(1100);
+        Check(!task.IsCompleted && !File.Exists(received), "Paused transfer remains uncommitted");
+        transfer.Flow.Paused = false;
+        await task;
+        Check(bytes.SequenceEqual(File.ReadAllBytes(received)) && await transfer.SameContent(remote + "/data.bin", received, token),
+            "Binary transfer resumes intact and SHA-256 agrees");
+        using (var cancel = new CancellationTokenSource(250))
+        {
+            bool canceled = false;
+            try { await transfer.Pull(remote + "/data.bin", received + ".cancel", cancel.Token); }
+            catch (OperationCanceledException) { canceled = true; }
+            Check(canceled && !File.Exists(received + ".cancel") && !Directory.GetFiles(local, "*.part").Any(), "Cancellation removes partial data");
+        }
+        bandwidth.Megabytes = 0;
+        string corrupt = Path.Combine(fixture, "corrupt-in-transit.bin");
+        try
+        {
+            using (var stream = File.Create(corrupt)) stream.SetLength(64L * 1024 * 1024);
+            bool detected = false;
+            try { await transfer.Pull(remote + "/corrupt-in-transit.bin", received, token, true); }
+            catch (IOException error) { detected = error.Message.Contains("SHA-256"); }
+            Check(detected && File.ReadAllBytes(received).SequenceEqual(bytes) && !Directory.GetFiles(local, "*.part").Any(),
+                "A one-byte corruption at 64 MiB blocks replacement and removes temporary data");
+        }
+        finally { File.Delete(corrupt); }
+    }
+
     static async Task Run()
     {
         string test = Guid.NewGuid().ToString("N");
@@ -298,6 +395,7 @@ class TransferTests
         File.Copy(original,Path.Combine(storage,"screenshot.png"),true);
         Directory.CreateDirectory(Path.Combine(sourceFolder,"Album"));
         var transfer = new FileTransfer(Path.Combine(runtime,"adb.exe"),"TEST-PHONE");
+        await Workspace(runtime, Path.Combine(targetFolder, "pair"), "/sdcard/workspace-" + test, Path.Combine(storage, "workspace-" + test));
         QrTransfers(targetFolder);
         await AndroidShares(runtime, storage, targetFolder);
         Check(Reject(() => FileTransfer.SharedPath("/sdcard/../data")) && Reject(() => FileTransfer.SharedPath("/sdcardevil/file")) && Reject(() => FileTransfer.SharedPath("/sdcard/line\nfile")), "Remote paths stay in shared storage and reject traversal and control characters");

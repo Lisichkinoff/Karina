@@ -13,6 +13,12 @@ namespace Karina
         internal readonly int FpsLimit;
         internal readonly bool ExplicitEncoder;
         internal MirrorToolbar Toolbar;
+        internal IntPtr Handle;
+        internal System.Drawing.Rectangle LastBounds;
+        internal string RateStatus;
+        internal bool? LayoutMatched;
+        internal int RequestedRate;
+        internal DateTime RateDeadline;
         internal MirrorRecording Recording;
         internal int? ActualFps;
         internal StreamStats Stats;

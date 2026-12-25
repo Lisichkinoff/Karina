@@ -13,6 +13,14 @@ public final class AdaptiveBitrateTest {
         return target;
     }
     public static void main(String[] args) {
+        AdaptiveBitrate.request(18, -1);
+        check(AdaptiveBitrate.latest().ceiling == 18000000 && AdaptiveBitrate.latest().minimum < 0);
+        AdaptiveBitrate.request(16, 5);
+        AdaptiveBitrate.request(1, 2);
+        AdaptiveBitrate.request(0, 0);
+        AdaptiveBitrate.request(101, -1);
+        AdaptiveBitrate.request(10, -2);
+        check(AdaptiveBitrate.latest().ceiling == 16000000 && AdaptiveBitrate.latest().minimum == 5000000);
         AdaptiveBitrate r = new AdaptiveBitrate(8000000, 0, 60);
         check(r.sample(500, 10, 500000) == 0);
         check(r.sample(1000, 10, 500000) == 8000000 && r.measured() == 8000000);

@@ -47,6 +47,34 @@ namespace Karina
         CancellationTokenSource captureRequest;
         string feedback;
         bool pinned, capturing, disposed, collapsed;
+        bool hiddenForFullscreen, cursorHidden, autoHiding;
+        System.Drawing.Point lastPointer;
+        DateTime lastMotion, lastReveal;
+
+        internal void UpdateFullscreen(bool enabled, System.Drawing.Rectangle bounds)
+        {
+            if (!enabled && !autoHiding) return;
+            var now = DateTime.UtcNow;
+            var pointer = System.Windows.Forms.Cursor.Position;
+            if (!autoHiding || pointer != lastPointer) lastMotion = now;
+            if (!autoHiding || window.IsMouseOver || feedback != null ||
+                bounds.Contains(pointer) && (corner < 2 ? pointer.Y - bounds.Top : bounds.Bottom - pointer.Y) <= 12)
+                lastReveal = now;
+            autoHiding = enabled;
+            lastPointer = pointer;
+            bool hide = enabled && (now - lastReveal).TotalSeconds >= 2.5;
+            if (hiddenForFullscreen != hide)
+            {
+                hiddenForFullscreen = hide;
+                QueuePlacement();
+            }
+            bool idle = enabled && bounds.Contains(pointer) && !window.IsMouseOver && (now - lastMotion).TotalSeconds >= 2.5;
+            if (cursorHidden != idle)
+            {
+                MirrorWindow.ShowCursor(mirror, !idle);
+                cursorHidden = idle;
+            }
+        }
 
         Button Button(string name) { return (Button)window.FindName(name); }
         TextBlock Text(string name) { return (TextBlock)window.FindName(name); }
@@ -292,7 +320,7 @@ namespace Karina
         {
             var origin = new NativePoint();
             NativeRect client;
-            if (!IsWindowVisible(mirror) || IsIconic(mirror)
+            if (hiddenForFullscreen || !IsWindowVisible(mirror) || IsIconic(mirror)
                 || !GetClientRect(mirror, out client) || !ClientToScreen(mirror, ref origin))
             {
                 if (window.IsVisible) window.Hide();
@@ -340,6 +368,7 @@ namespace Karina
         {
             if (disposed) return;
             disposed = true;
+            if (cursorHidden && IsWindowVisible(mirror)) MirrorWindow.ShowCursor(mirror, true);
             if (pendingPlacement != null) pendingPlacement.Abort();
             if (mirrorEvents != IntPtr.Zero) UnhookWinEvent(mirrorEvents);
             if (minimizeEvents != IntPtr.Zero) UnhookWinEvent(minimizeEvents);

@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 namespace Karina
 {
-    internal sealed class TransferPage
+    internal sealed partial class TransferPage
     {
         readonly Window owner;
         readonly FileTransfer transfer;
@@ -26,30 +26,49 @@ namespace Karina
         List<RemoteEntry> filtered = new List<RemoteEntry>();
         readonly HashSet<RemoteEntry> selection = new HashSet<RemoteEntry>();
         CancellationTokenSource previews;
+        RemoteEntry previewing;
         CancellationTokenSource batch;
         TransferFolderDialog folderPicker;
         Func<Task> retryTransfer;
         string temporaryUpload, destinationFolder = "", destinationKey, lastReceivedFolder;
-        int page;
-        const int PageSize = 12;
+        GalleryPanel gallery;
+        readonly PhotoImages thumbnails = new PhotoImages();
+        PhotoViewer viewer;
+        bool previewUpdatePending;
+        List<RemoteEntry> onScreen = new List<RemoteEntry>();
         bool Details { get { return Get<ComboBox>("RemoteView").SelectedIndex == 1; } }
-        int ItemsPerPage { get { return Details ? 30 : PageSize; } }
         string directory = "/sdcard/DCIM/Camera";
         internal UserControl Content { get; private set; }
-        internal bool IsTransferring { get { return batch != null; } }
+        internal bool IsTransferring { get { return batch != null || sync.Current != null && sync.Current.Device == destinationKey; } }
         T Get<T>(string name) where T : class { return Content.FindName(name) as T; }
         RemoteEntry Selected { get { return selection.Count == 1 ? selection.First() : null; } }
 
-        internal TransferPage(Window owner, FileTransfer transfer, string model, string receiveFolder = null, Func<IDataObject> readClipboard = null)
+        internal TransferPage(Window owner, FileTransfer transfer, string model, string receiveFolder = null, Func<IDataObject> readClipboard = null, FolderSync sync = null)
         {
             this.owner = owner;
             this.transfer = transfer; this.receiveFolder = receiveFolder ?? FileTransfer.ReceiveFolder();
             this.readClipboard = readClipboard ?? (() => Clipboard.GetDataObject());
             Content = LocalizedXaml.Load<UserControl>("TransferPage.xaml");
+            var panel = new FrameworkElementFactory(typeof(GalleryPanel));
+            panel.AddHandler(FrameworkElement.LoadedEvent, new RoutedEventHandler((s,e) => {
+                gallery = (GalleryPanel)s;
+                gallery.ViewportChanged = SchedulePreviews;
+                SchedulePreviews();
+            }));
+            var galleryTemplate = new ItemsPanelTemplate(panel);
+            Get<ListBox>("RemoteFiles").ItemsPanel = galleryTemplate;
+            this.sync = sync ?? new FolderSync(null);
+            BindWorkspace();
             Get<TextBlock>("TransferDevice").Text = model;
             Get<Button>("RemoteRefresh").Click += async (s, e) => await Load(directory);
             Get<Button>("RemoteUp").Click += async (s, e) => await Load(directory == "/sdcard" ? directory : directory.Substring(0, directory.LastIndexOf('/')));
-            Get<ComboBox>("RemoteFolder").SelectionChanged += async (s, e) => { if (loaded && !busy) await Load((string)((ComboBoxItem)Get<ComboBox>("RemoteFolder").SelectedItem).Tag); };
+            Get<ComboBox>("RemoteFolder").SelectionChanged += async (s, e) => {
+                var box = (ComboBox)s;
+                var item = box.SelectedItem as ComboBoxItem;
+                if (item == null || !loaded || busy) return;
+                box.SelectedIndex = -1;
+                await Load((string)item.Tag);
+            };
             Get<ListBox>("RemoteFiles").SelectionChanged += (s, e) =>
             {
                 if (restoringSelection) return;
@@ -58,30 +77,40 @@ namespace Karina
                 UpdateButtons();
                 UpdatePreview();
             };
-            Get<Button>("ClearSelection").Click += (s, e) => { selection.Clear(); RestorePageSelection(); };
+            Get<Button>("ClearSelection").Click += (s, e) => { selection.Clear(); RestoreSelection(); };
             Get<Button>("CancelBatch").Click += (s, e) =>
             {
                 if (batch != null) batch.Cancel();
                 Get<Button>("CancelBatch").IsEnabled = false;
             };
             Get<Button>("RetryBatch").Click += async (s, e) => { if (retryTransfer != null && !busy) await retryTransfer(); };
-            Get<TextBox>("RemoteSearch").TextChanged += (s, e) => Filter();
+            Get<TextBox>("RemoteSearch").TextChanged += (s, e) => {
+                Get<TextBlock>("SearchHint").Visibility = ((TextBox)s).Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+                Filter();
+            };
             Get<ComboBox>("RemoteSort").SelectionChanged += (s, e) => Filter();
             Get<ComboBox>("RemoteView").SelectionChanged += (s, e) =>
             {
+                if (!busy && retryTransfer == null) Status("");
                 var list = Get<ListBox>("RemoteFiles");
-                list.ItemsPanel = (ItemsPanelTemplate)Content.Resources[Details ? "DetailsPanel" : "GalleryPanel"];
+                gallery = null;
+                list.ItemsPanel = Details ? (ItemsPanelTemplate)Content.Resources["DetailsPanel"] : galleryTemplate;
                 list.ItemTemplate = (DataTemplate)Content.Resources[Details ? "DetailsFile" : "GalleryFile"];
                 list.ItemContainerStyle = (Style)Content.Resources[Details ? "FileItem" : "GalleryItem"];
                 Get<Grid>("DetailsHeader").Visibility = Details ? Visibility.Visible : Visibility.Collapsed;
                 Filter();
             };
-            Get<Button>("PreviousPage").Click += (s, e) => { if (page > 0) { page--; ShowPage(); } };
-            Get<Button>("NextPage").Click += (s, e) => { if ((page + 1) * ItemsPerPage < filtered.Count) { page++; ShowPage(); } };
             Get<ListBox>("RemoteFiles").MouseDoubleClick += async (s, e) =>
             {
-                var item = Get<ListBox>("RemoteFiles").SelectedItem as RemoteEntry;
-                if (item != null && item.IsDirectory) await Load(item.Path);
+                if (e.ChangedButton != System.Windows.Input.MouseButton.Left || busy || closed) return;
+                var list = (ListBox)s;
+                var row = ItemsControl.ContainerFromElement(list, e.OriginalSource as DependencyObject) as ListBoxItem;
+                var item = (row != null ? row.DataContext : e.OriginalSource == list ? list.SelectedItem : null) as RemoteEntry;
+                if (item == null) return;
+                startDrag = null;
+                e.Handled = true;
+                if (item.IsDirectory) await Load(item.Path);
+                else if (FileTransfer.IsImage(item.Name)) OpenPhoto(item);
             };
             Get<Button>("ReceiveClipboard").Click += async (s, e) => await Receive(true);
             Get<Button>("ReceiveSave").Click += async (s, e) => await Receive(false);
@@ -126,15 +155,15 @@ namespace Karina
             };
             Content.PreviewDragOver += (s, e) =>
             {
-                e.Effects = !busy && folderPicker == null && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+                e.Effects = !dragging && !busy && Get<Grid>("BrowserPane").IsVisible && folderPicker == null && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
                 e.Handled = true;
             };
             Content.Drop += async (s, e) =>
             {
                 e.Handled = true;
                 var files = e.Data.GetData(DataFormats.FileDrop) as string[];
-                if (files == null || busy || folderPicker != null) return;
-                await QueueUpload(files);
+                if (files == null || dragging || busy || !Get<Grid>("BrowserPane").IsVisible || folderPicker != null) return;
+                await QueueUpload(files, null, Get<ListBox>("RemoteFiles").IsMouseOver ? directory : null);
             };
             Content.Loaded += async (s, e) =>
             {
@@ -142,10 +171,14 @@ namespace Karina
                 loaded = true;
                 await Load(directory);
             };
-            Content.IsVisibleChanged += (s, e) =>
+            Get<ListBox>("RemoteFiles").IsVisibleChanged += (s, e) =>
             {
-                if (Content.IsVisible) StartPreviews();
-                else if (previews != null) previews.Cancel();
+                if ((bool)e.NewValue) SchedulePreviews();
+                else
+                {
+                    if (previews != null) previews.Cancel();
+                    if (viewer != null) viewer.Close();
+                }
             };
             UpdateButtons();
             UpdatePreview();
@@ -155,12 +188,20 @@ namespace Karina
         {
             if (closed) return;
             closed = true;
+            if (viewer != null) viewer.Close();
+            thumbnails.Clear();
+            sync.Changed -= RenderSync;
             ClearClips();
             lifetime.Cancel();
             if (folderPicker != null) folderPicker.Close();
             if (batch == null) ClearTemporaryUpload();
         }
-        void Status(string value) { if (!closed) Get<TextBlock>("TransferStatus").Text = value; }
+        void Status(string value)
+        {
+            if (closed) return;
+            Get<TextBlock>("TransferStatus").Text = value;
+            Get<Border>("ResultBar").Visibility = string.IsNullOrEmpty(value) ? Visibility.Collapsed : Visibility.Visible;
+        }
         void ResultTitle(string value, System.Windows.Media.Brush color)
         {
             if (closed) return;
@@ -171,12 +212,16 @@ namespace Karina
         {
             if (closed) return;
             int fileCount = selection.Count(item => !item.IsDirectory);
-            bool multiple = fileCount > 1;
+            Get<Grid>("ActionBar").Visibility = selection.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            Get<Button>("DismissResult").Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
+            Get<Button>("ShowSend").IsEnabled = !busy;
+            UpdateActions();
+            bool multiple = selection.Count > 1;
             var copy = Get<Button>("ReceiveClipboard");
             copy.IsEnabled = !busy && selection.Count == fileCount && fileCount > 0;
             var save = Get<Button>("ReceiveSave");
-            save.IsEnabled = !busy && fileCount > 0;
-            save.Content = multiple ? Localization.Text("Сохранить файлы (") + fileCount + ")…" : Localization.Text("Сохранить…");
+            save.IsEnabled = !busy && selection.Count > 0;
+            save.Content = multiple ? Localization.Text("Сохранить файлы (") + selection.Count + ")…" : Localization.Text("Сохранить…");
             Get<Button>("ClearSelection").Visibility = selection.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             Get<Button>("ClearSelection").IsEnabled = !busy;
             foreach (string name in new[] { "RemoteFolder", "RemoteFiles", "RemoteRefresh", "RemoteSearch", "RemoteSort", "RemoteView",
@@ -187,8 +232,6 @@ namespace Karina
             bool canOpen = lastSent != null && !string.IsNullOrEmpty(lastSent.MediaUri);
             openSent.Visibility = canOpen ? Visibility.Visible : Visibility.Collapsed;
             openSent.IsEnabled = !busy && canOpen;
-            Get<Button>("PreviousPage").IsEnabled = !busy && page > 0;
-            Get<Button>("NextPage").IsEnabled = !busy && (page + 1) * ItemsPerPage < filtered.Count;
             Get<Button>("RetryBatch").Visibility = retryTransfer == null ? Visibility.Collapsed : Visibility.Visible;
         }
         async Task Operation(Func<Task> action, string message)
@@ -204,7 +247,7 @@ namespace Karina
             {
                 if (!closed && Get<TextBlock>("TransferResultTitle").Text == Localization.Text("Выполняем…")) ResultTitle(Localization.Text("Готово"), System.Windows.Media.Brushes.LightGreen);
                 busy = false; UpdateButtons();
-                StartPreviews();
+                SchedulePreviews();
             }
         }
         async Task Load(string path)
@@ -218,13 +261,10 @@ namespace Karina
                     destinationKey = await transfer.FolderKey(lifetime.Token);
                     destinationFolder = TransferFolderDialog.Read(destinationKey);
                     UpdateDestinationLabel();
+                    RefreshPairs();
                 }
-                var files = await transfer.List(path, lifetime.Token);
-                if (closed) return;
-                directory = path; Get<TextBlock>("RemotePath").Text = directory;
-                selection.Clear();
-                entries = files; Filter();
-                Status(entries.Count == 0 ? Localization.Text("Папка пуста. Выберите другую папку выше.") : Localization.Text("Выберите файлы через Ctrl или Shift. Выбор сохраняется между страницами."));
+                await ReadFolder(path, path == directory && deep, path == directory && recent != null);
+                Status(entries.Count == 0 ? Localization.Text("Папка пуста. Выберите другую папку выше.") : "");
             }, Localization.Text("Читаем папку телефона…"));
         }
 
@@ -262,17 +302,24 @@ namespace Karina
         {
             if (!loaded || closed) return;
             string search = Get<TextBox>("RemoteSearch").Text.Trim();
-            var matching = entries.Where(entry => entry.Name.IndexOf(search, StringComparison.CurrentCultureIgnoreCase) >= 0)
+            var matching = entries.Where(entry => (recent == null || recent.Contains(entry.Path)) &&
+                FileSearch.Matches(entry, search, kind, minSize, maxSize, from, until))
                 .OrderByDescending(entry => entry.IsDirectory);
             switch (Get<ComboBox>("RemoteSort").SelectedIndex)
             {
                 case 1: matching = matching.ThenByDescending(entry => entry.Modified ?? DateTime.MinValue); break;
                 case 2: matching = matching.ThenBy(entry => entry.Modified ?? DateTime.MaxValue); break;
                 case 3: matching = matching.ThenByDescending(entry => entry.Bytes.GetValueOrDefault(-1)); break;
+                case 4: matching = matching.ThenBy(entry => entry.Bytes.GetValueOrDefault(-1)); break;
+                case 5: matching = matching.ThenByDescending(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase); break;
             }
             filtered = matching.ThenBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
-            page = 0;
-            ShowPage();
+            selection.IntersectWith(filtered);
+            if (previews != null) previews.Cancel();
+            RestoreSelection(filtered);
+            Get<TextBlock>("FileCount").Text = filtered.Count == 0 ? Localization.Text("Ничего не найдено") :
+                Localization.Text(filtered.Count == entries.Count && !deep ? "Элементов в папке: " : "Найдено элементов: ") + filtered.Count;
+            SchedulePreviews();
         }
 
         void UpdatePreview()
@@ -281,96 +328,111 @@ namespace Karina
             Get<Border>("SelectionPreview").Visibility = !Details && selected != null && selected.Preview != null ? Visibility.Visible : Visibility.Collapsed;
             Get<System.Windows.Controls.Image>("SelectedPreview").Source = selected == null ? null : selected.Preview;
             Get<TextBlock>("SelectedName").Text = selected != null ? selected.Name
-                : selection.Count == 0 ? Localization.Text("Выберите фото") : Localization.Text("Выбрано файлов: ") + selection.Count(item => !item.IsDirectory);
+                : selection.Count == 0 ? Localization.Text("Выберите фото") : Localization.Text("Выбрано: ") + selection.Count;
         }
 
-        void RestorePageSelection(List<RemoteEntry> visible = null)
+        void RestoreSelection(List<RemoteEntry> items = null)
         {
             var list = Get<ListBox>("RemoteFiles");
             restoringSelection = true;
             try
             {
-                if (visible != null) list.ItemsSource = visible;
+                if (items != null) list.ItemsSource = items;
                 list.SelectedItems.Clear();
-                foreach (var item in list.Items.Cast<RemoteEntry>().Where(selection.Contains))
-                    list.SelectedItems.Add(item);
+                foreach (var item in selection) list.SelectedItems.Add(item);
             }
             finally { restoringSelection = false; }
             UpdateButtons();
             UpdatePreview();
         }
 
-        void ShowPage()
+        void OpenPhoto(RemoteEntry item)
         {
+            if (viewer != null) viewer.Close();
             if (previews != null) previews.Cancel();
-            var visible = filtered.Skip(page * ItemsPerPage).Take(ItemsPerPage).ToList();
-            // Bound decoded memory as well as network traffic; other pages reload on demand.
-            foreach (var entry in entries.Except(visible)) { entry.Preview = null; entry.PreviewHint = null; }
-            RestorePageSelection(visible);
-            Get<TextBlock>("PageLabel").Text = filtered.Count == 0 ? Localization.Text("Ничего не найдено") :
-                (page + 1) + " / " + ((filtered.Count + ItemsPerPage - 1) / ItemsPerPage) + Localization.Text(" · Показано ") + filtered.Count + Localization.Text(" из ") + entries.Count;
-            StartPreviews();
+            var reader = transfer.CreateSession();
+            reader.Flow = new TransferFlow(sync.Bandwidth);
+            viewer = new PhotoViewer(owner, reader, thumbnails, filtered, item, () => {
+                viewer = null;
+                if (!closed) UpdatePreview();
+                SchedulePreviews();
+            });
+            viewer.Show();
         }
 
-        void StartPreviews()
+        void SchedulePreviews()
         {
-            if (closed || busy || Details || !Content.IsVisible || previews != null && !previews.IsCancellationRequested) return;
-            var pending = Get<ListBox>("RemoteFiles").Items.Cast<RemoteEntry>().Where(item => !item.IsDirectory &&
-                item.Preview == null && FileTransfer.IsImage(item.Name) &&
-                item.PreviewHint == Localization.Text("Загрузка превью…")).ToList();
-            if (pending.Count == 0) return;
-            previews = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-            LoadPreviews(pending, previews);
+            if (closed || previewUpdatePending) return;
+            previewUpdatePending = true;
+            Content.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
+            {
+                previewUpdatePending = false;
+                if (closed || busy || viewer != null || !Get<ListBox>("RemoteFiles").IsVisible) return;
+                int first = gallery == null || Details ? filtered.Count : Math.Min(gallery.First, filtered.Count);
+                var visible = first == filtered.Count ? new List<RemoteEntry>() :
+                    filtered.GetRange(first, Math.Min(gallery.Count, filtered.Count - first));
+                if (!visible.SequenceEqual(onScreen))
+                {
+                    if (previews != null && !visible.Contains(previewing)) previews.Cancel();
+                    onScreen = visible;
+                    foreach (var item in visible.Where(i => !i.IsDirectory && FileTransfer.IsImage(i.Name)))
+                        thumbnails.Find(item);
+                    UpdatePreview();
+                }
+                if (previews != null && !previews.IsCancellationRequested) return;
+                if (visible.Count == 0) return;
+                previews = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                LoadPreviews(previews);
+            }));
         }
 
-        async void LoadPreviews(List<RemoteEntry> visible, CancellationTokenSource source)
+        async void LoadPreviews(CancellationTokenSource source)
         {
-            long budget = 24 * 1024 * 1024;
             try
             {
-                foreach (var entry in visible)
+                while (!source.IsCancellationRequested)
                 {
-                    source.Token.ThrowIfCancellationRequested();
-                    if (entry.Preview != null) continue;
+                    var entry = onScreen.FirstOrDefault(item => item.NeedsPreview);
+                    if (entry == null) break;
+                    previewing = entry;
                     try
                     {
                         using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(source.Token))
                         {
                             timeout.CancelAfter(8000);
-                            byte[] bytes = await transfer.ReadPreview(entry.Path, timeout.Token, budget, entry.Bytes);
+                            byte[] bytes = await transfer.ReadPreview(entry.Path, timeout.Token, listedBytes: entry.Bytes);
+                            source.Token.ThrowIfCancellationRequested();
                             if (bytes == null) { entry.PreviewHint = Localization.Text("Без превью · доступен оригинал"); continue; }
-                            budget -= bytes.Length;
                             var image = await Task.Run(() =>
                             {
                                 using (var stream = new MemoryStream(bytes))
-                                {
-                                    var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnDemand).Frames[0];
-                                    bool landscape = frame.PixelWidth >= frame.PixelHeight;
-                                    stream.Position = 0;
-                                    var bitmap = new BitmapImage(); bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                                    if (landscape) bitmap.DecodePixelWidth = Math.Min(320, frame.PixelWidth);
-                                    else bitmap.DecodePixelHeight = Math.Min(320, frame.PixelHeight);
-                                    bitmap.StreamSource = stream; bitmap.EndInit(); bitmap.Freeze(); return bitmap;
-                                }
+                                    return PhotoImages.Decode(stream, true);
                             }, source.Token);
                             source.Token.ThrowIfCancellationRequested();
-                            entry.Preview = image; entry.PreviewHint = "";
+                            thumbnails.Remember(entry, image);
                             if (Selected == entry) UpdatePreview();
                         }
                     }
                     catch (OperationCanceledException) { if (source.IsCancellationRequested) break; entry.PreviewHint = Localization.Text("Превью не загружено"); }
-                    catch (Exception) { entry.PreviewHint = Localization.Text("Без превью · доступен оригинал"); }
+                    catch (Exception) { if (source.IsCancellationRequested) break; entry.PreviewHint = Localization.Text("Без превью · доступен оригинал"); }
                 }
             }
             catch (OperationCanceledException) { }
             finally
             {
-                if (previews == source) previews = null; source.Dispose();
+                if (previews == source) { previews = null; previewing = null; }
+                source.Dispose();
             }
         }
         async Task Receive(bool clipboard)
         {
             if (busy || closed) return;
+            if (!clipboard && selection.Any(x => x.IsDirectory))
+            {
+                using (var folder = new System.Windows.Forms.FolderBrowserDialog { Description = Localization.Text("Выберите папку для сохранения файлов с телефона.") })
+                    if (folder.ShowDialog() == System.Windows.Forms.DialogResult.OK) await DownloadSelection(folder.SelectedPath, false);
+                return;
+            }
             var files = entries.Where(entry => selection.Contains(entry) && !entry.IsDirectory).ToList();
             if (files.Count == 0 || clipboard && selection.Count != files.Count) return;
             if (files.Count > 1)
@@ -450,12 +512,15 @@ namespace Karina
             var cancel = Get<Button>("CancelBatch");
             var openDownloads = Get<Button>("OpenReceivedFolder");
             retryTransfer = null;
-            var queueView = Get<Expander>("TransferQueue");
-            queueView.Visibility = Visibility.Visible;
-            Get<ListBox>("TransferQueueItems").ItemsSource = queue.Items;
+            manualQueue = queue;
+            queue.Flow = transfer.Flow = new TransferFlow(sync.Bandwidth);
+            var pause = Get<Button>("PauseBatch");
+            pause.Content = Localization.Text("Пауза");
+            pause.Visibility = Visibility.Visible;
             using (var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token))
             {
                 batch = cancellation;
+                RenderSync();
                 progress.IsIndeterminate = true;
                 progress.Value = 0;
                 progress.Visibility = Visibility.Visible;
@@ -468,18 +533,16 @@ namespace Karina
                     {
                         try
                         {
-                            await queue.Run(cancellation.Token, progress, Status);
+                            await queue.Run(cancellation.Token, progress, message => { Status(message); UpdatePriority(); });
                         }
                         catch (OperationCanceledException)
                         {
-                            queueView.IsExpanded = true;
                             Status(Localization.Text("Передача отменена. ") + verb + " " + queue.Summary + ".");
                             ResultTitle(Localization.Text("Отменено"), System.Windows.Media.Brushes.LightGray);
                             return;
                         }
                         catch (Exception error)
                         {
-                            queueView.IsExpanded = true;
                             throw new IOException(verb + " " + queue.Summary + ". «" + queue.CurrentName + "»\n" + error.Message, error);
                         }
                         if (!closed) Status(await finish());
@@ -488,11 +551,14 @@ namespace Karina
                 finally
                 {
                     batch = null;
+                    transfer.Flow = null;
+                    pause.Visibility = Visibility.Collapsed;
+                    RenderSync();
                     retryTransfer = !closed && queue.HasRemaining ? (Func<Task>)(() => RunQueue(queue, verb, finish)) : null;
                     if (retryTransfer == null) ClearTemporaryUpload();
                     progress.Visibility = cancel.Visibility = Visibility.Collapsed;
                     openDownloads.Visibility = Visibility.Visible;
-                    if (!closed) RestorePageSelection();
+                    if (!closed) RestoreSelection();
                 }
             }
         }
@@ -514,7 +580,7 @@ namespace Karina
             }
         }
 
-        async Task QueueUpload(string[] paths, string ownedTemporary = null)
+        async Task QueueUpload(string[] paths, string ownedTemporary = null, string dropFolder = null)
         {
             List<LocalTransferItem> items = null;
             int skipped = 0;
@@ -530,7 +596,7 @@ namespace Karina
             }
             ClearTemporaryUpload();
             temporaryUpload = ownedTemporary;
-            string target = destinationFolder;
+            string target = dropFolder ?? destinationFolder;
             lastSent = null;
             var queue = new TransferQueue(items.Select(item => new TransferJob(item.Name, item.Bytes, async (token, report) =>
             {
@@ -549,6 +615,8 @@ namespace Karina
                 if (skipped != 0) summary += Localization.Text("\nПропущено недоступных элементов: ") + skipped + ".";
                 return Task.FromResult(summary);
             });
+            if (dropFolder != null && !closed && !queue.HasRemaining)
+                await Load(directory);
         }
 
         void ClearTemporaryUpload()

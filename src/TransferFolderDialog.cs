@@ -65,7 +65,7 @@ namespace Karina
             return Path.Combine(storage ?? Path.Combine(Path.GetDirectoryName(StreamSettings.UserPath), "transfer-folders"), key + ".json");
         }
 
-        internal static string Choose(Window owner, FileTransfer transfer, string initial)
+        internal static string Choose(Window owner, FileTransfer transfer, string initial, bool foldersOnly = false)
         {
             Window window;
             window = LocalizedXaml.Load<Window>("TransferFolderWindow.xaml");
@@ -80,6 +80,10 @@ namespace Karina
                 window.DialogResult = chosen != null;
             });
             ((ContentControl)window.FindName("FolderPicker")).Content = picker.Content;
+            if (foldersOnly)
+            {
+                picker.Get<Button>("Auto").Visibility = picker.Get<Button>("Inbox").Visibility = Visibility.Collapsed;
+            }
             window.Closed += (s, e) => picker.Close();
             return window.ShowDialog() == true ? result : null;
         }

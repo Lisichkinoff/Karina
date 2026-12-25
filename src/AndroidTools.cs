@@ -84,7 +84,8 @@ namespace Karina
             var target = Get<Control>(quick);
             if (original is ComboBox)
                 ((ComboBox)target).ItemsSource = ((ComboBox)original).Items.Cast<ComboBoxItem>().Select(item => item.Content.ToString()).ToArray();
-            var property = original is ComboBox ? ComboBox.SelectedIndexProperty : CheckBox.IsCheckedProperty;
+            var property = original is ComboBox ? ComboBox.SelectedIndexProperty :
+                original is Slider ? Slider.ValueProperty : CheckBox.IsCheckedProperty;
             target.SetBinding(property, new Binding(property.Name) { Source = original, Mode = BindingMode.TwoWay });
             target.SetBinding(UIElement.IsEnabledProperty, new Binding("IsEnabled") { Source = original, Mode = BindingMode.OneWay });
         }
@@ -99,6 +100,8 @@ namespace Karina
             LinkQuick("QuickAdaptive", "AdaptiveBitrate");
             LinkQuick("QuickReconnect", "AutoReconnect");
             LinkQuick("QuickPin", "AlwaysOnTop");
+            LinkQuick("QuickViewZoom", "ViewZoom");
+            LinkQuick("QuickPlaybackVolume", "PlaybackVolume");
             Get<Button>("EditToolbar").Click += (s,e) => { ShowPage("Settings"); Reveal("ToolbarCard"); };
             Get<ComboBox>("BarCorner").SelectionChanged += (s,e) => ToolbarChanged();
             foreach (string key in MirrorToolbar.Commands.Concat(new[] { "Collapsed" }))
@@ -130,6 +133,7 @@ namespace Karina
                 photos = new PhotoSync(Path.Combine(Path.GetDirectoryName(settingsPath), "PhotoSync"),
                     string.IsNullOrEmpty(pictures) ? FileTransfer.ReceiveFolder() : Path.Combine(pictures, "Karina"), transferHistory);
                 photos.Status = (id,message) => { AddLog(message); PhotoStatus(id, message); };
+                photos.Bandwidth = folders.Bandwidth;
             }
             catch (Exception error) { AddLog(error.Message); }
         }

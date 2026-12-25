@@ -19,9 +19,12 @@ $sources += 'AppUpdate.cs','MonitorCapture.cs','MonitorApkDownload.cs','MonitorA
 $sources += $localization + $localizedWindows
 $sources += Join-Path $projectRoot 'src\StreamDiagnostics.cs'
 $sources += Join-Path $projectRoot 'src\VideoQuality.cs'
+$sources += Join-Path $projectRoot 'src\LiveSettings.cs'
 $sources += Join-Path $projectRoot 'src\AndroidTools.cs'
 $sources += Join-Path $projectRoot 'src\AdbPairing.cs'
 $sources += Join-Path $projectRoot 'src\PhotoSync.cs'
+$sources += 'FileManager.cs','TransferStream.cs','FolderSync.cs','FileWorkspace.cs','GalleryPanel.cs' | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
+$sources += 'PhotoViewer.cs','PhotoImages.cs' | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
 $sources += 'QrFileReceiver.cs','QrFileDialog.cs','QrFileProtocol.cs','QrIncomingBatch.cs' | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
 $iphoneShared = @('IPhoneMirrorDialog.cs','IPhoneStreamWindow.cs','IPhoneMirrorEngine.cs','IPhoneNetwork.cs') | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
 $sources += $iphoneShared
@@ -29,6 +32,7 @@ $iphoneWindows = @('IPhoneWindow.xaml','IPhonePage.xaml','IPhoneStreamWindow.xam
 $resources = @('MainWindow.xaml','QrWindow.xaml','TransferPage.xaml','SecondScreenWindow.xaml','SecondScreenPage.xaml','SendFilesWindow.xaml','MirrorToolbar.xaml','TransferFolderWindow.xaml','TransferFolderPage.xaml','RecordingLibrary.xaml') | ForEach-Object { '/resource:' + (Join-Path $projectRoot ('src\' + $_)) + ',' + $_ }
 $resources += $iphoneWindows
 $resources += '/resource:' + (Join-Path $projectRoot 'src\QrFileWindow.xaml') + ',QrFileWindow.xaml'
+$resources += '/resource:' + (Join-Path $projectRoot 'src\PhotoViewer.xaml') + ',PhotoViewer.xaml'
 $releaseHighlights = Join-Path $projectRoot "docs\releases\$version-app.json"
 if (Test-Path -LiteralPath $releaseHighlights) { $resources += '/resource:' + $releaseHighlights + ',ReleaseHighlights.json' }
 $icon = Join-Path $projectRoot 'assets\karina.ico'
@@ -113,7 +117,7 @@ Copy-Item -LiteralPath (Join-Path $projectRoot 'licenses\scrcpy-LICENSE.txt') -D
 $scrcpyChanges = 'scrcpy-windows-live-resize.patch','scrcpy-recording.patch','scrcpy-privacy.patch','scrcpy-screen-off.patch','scrcpy-mouse.patch','scrcpy-recording.c','scrcpy-recording.h','scrcpy-audio.patch','karina-audio.h','scrcpy-adaptive.patch','AdaptiveBitrate.java','scrcpy-camera.patch','karina-camera.h' |
     ForEach-Object { Join-Path $projectRoot ('scripts\' + $_) }
 Copy-Item -LiteralPath $scrcpyChanges -Destination $licenses -Force
-foreach ($change in 'karina-video.h','karina-video.c','scrcpy-video.patch') {
+foreach ($change in 'karina-video.h','karina-video.c','scrcpy-video.patch','scrcpy-session.patch','scrcpy-rate.patch','LayoutMatcher.java','KeyboardLayoutSync.java') {
     Copy-Item -LiteralPath (Join-Path $projectRoot "scripts\$change") -Destination $licenses -Force
 }
 Copy-Item -LiteralPath (Join-Path $projectRoot 'licenses\VDD-LICENSE.txt'),(Join-Path $projectRoot 'licenses\FFmpeg-LICENSE.txt'),(Join-Path $projectRoot 'licenses\FFmpeg-GPLv3.txt') -Destination $licenses -Force

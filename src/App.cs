@@ -55,6 +55,7 @@ namespace Karina
         readonly bool checkForUpdates;
         readonly string settingsPath;
         readonly TransferHistory transferHistory;
+        readonly FolderSync folders;
         bool retryingHistory;
         const string LanguageSettingsArgument = "--language-settings";
         bool restartForLanguage;
@@ -63,8 +64,8 @@ namespace Karina
         const int CustomPreset = 3;
         static readonly int[] PresetQuality = { 1, 0, 2, -1, 0, 1, 2 };
         static readonly int[] PresetFrameRate = { 2, 1, 2, -1, 2, 4, 4 };
-        static readonly string[] ProfileToggles = { "ScreenOff", "Control", "ClipboardSync", "Audio", "AdaptiveBitrate", "HighFpsBitrate", "AdaptiveAudio", "AutoReconnect", "ManualRate", "LowLatency" };
-        static readonly string[] GlobalToggles = { "AlwaysOnTop", "AutoTray" };
+        static readonly string[] ProfileToggles = { "ScreenOff", "Control", "ClipboardSync", "Audio", "AdaptiveBitrate", "HighFpsBitrate", "AdaptiveAudio", "AutoReconnect", "ManualRate", "LowLatency", "AlwaysOnTop", "SyncKeyboard" };
+        static readonly string[] GlobalToggles = { "AutoTray", "RememberWindows", "FullscreenHide" };
         AppUpdate availableUpdate;
         public App() : this("Local\\Karina.ShowSettings", true, StreamSettings.UserPath) { }
         internal App(string restoreSignalName, bool checkForUpdates = false, string settingsPath = null)
@@ -72,6 +73,8 @@ namespace Karina
             this.restoreSignalName = restoreSignalName;
             this.checkForUpdates = checkForUpdates;
             this.settingsPath = settingsPath;
+            try { folders = new FolderSync(settingsPath == null ? null : Path.Combine(Path.GetDirectoryName(settingsPath), "FolderSync")); }
+            catch (Exception error) { Trace.WriteLine(error); folders = new FolderSync(null); }
             if (settingsPath != null)
                 transferHistory = new TransferHistory(Path.Combine(Path.GetDirectoryName(settingsPath), "transfer-history.jsonl"));
         }
@@ -98,7 +101,7 @@ namespace Karina
         }
         bool FeatureActive
         {
-            get { return camera != null || retryingHistory || iPhone != null && iPhone.Active || secondScreen != null && secondScreen.Active || transferPage != null && transferPage.IsTransferring; }
+            get { return camera != null || retryingHistory || folders.Current != null || photos != null && photos.Busy || iPhone != null && iPhone.Active || secondScreen != null && secondScreen.Active || transferPage != null && transferPage.IsTransferring; }
         }
 
         [STAThread]
@@ -322,7 +325,7 @@ namespace Karina
                 try
                 {
                     var result = await Commands.Run(Adb, 8000, "-s", session.Device.Serial, "shell", "am", "start", "-a", "android.settings.HARD_KEYBOARD_SETTINGS");
-                    Notice(result.ExitCode == 0 && !result.Combined.Contains("Error") ? Localization.Text("Выберите клавиатуру scrcpy и добавьте русский и английский. Переключение обычно Ctrl+Пробел.") : Localization.Text("Откройте на телефоне: Настройки → Язык и ввод → Физическая клавиатура."));
+                    Notice(result.ExitCode == 0 && !result.Combined.Contains("Error") ? Localization.Text("Выберите клавиатуру scrcpy и добавьте языки, которые используете в Windows.") : Localization.Text("Откройте на телефоне: Настройки → Язык и ввод → Физическая клавиатура."));
                 }
                 catch (Exception error) { Notice(error.Message); }
             };
@@ -432,6 +435,9 @@ namespace Karina
                     finally { closingFeatures = false; }
                     return;
                 }
+                watchMirrors.Stop();
+                foreach (var m in mirrors.Values.ToArray()) InspectWindow(m);
+                FlushLayouts();
                 closing = true; updateLifetime.Cancel(); profileLifetime.Cancel(); if (timer != null) timer.Stop();
                 qualitySave.Stop();
                 if (photos != null) photos.Dispose();
@@ -448,7 +454,9 @@ namespace Karina
             InitializeTray();
             ApplyPin();
             UpdateButtons();
-            Get<ComboBox>("KeyboardMode").SelectionChanged += (s, e) => SaveStreamSettings();
+            Get<ComboBox>("KeyboardMode").SelectionChanged += (s, e) => { SaveStreamSettings(); if (!applyingPreset) UpdateButtons(); };
+            Get<CheckBox>("SyncKeyboard").Checked += (s, e) => RenderKeyboardHint();
+            Get<CheckBox>("SyncKeyboard").Unchecked += (s, e) => RenderKeyboardHint();
             Get<CheckBox>("Audio").Checked += (s, e) => UpdateButtons();
             Get<CheckBox>("Audio").Unchecked += (s, e) => UpdateButtons();
             Get<CheckBox>("AutoReconnect").Unchecked += (s, e) =>
@@ -482,12 +490,20 @@ namespace Karina
                 timer.Tick += async (ts, te) =>
                 {
                     if (!hiddenToTray) await Refresh();
+                    if (!closing) await PollFolderSync();
                     if (androidShares != null) await androidShares.Poll();
                     if (!closing && ++photoTick % 3 == 0) await PollPhotos();
                 };
                 timer.Start();
+                await PollFolderSync();
                 if (androidShares != null) await androidShares.Poll();
             };
+        }
+
+        async Task PollFolderSync()
+        {
+            try { await folders.Poll(Adb, transferHistory, profileLifetime.Token); }
+            catch (Exception error) { if (!closing) AddLog(error.Message); }
         }
 
         int SelectedPreset()
@@ -530,6 +546,7 @@ namespace Karina
                 if (values.TryGetValue(name, out value) && value is bool) Get<CheckBox>(name).IsChecked = (bool)value;
             }
             RestoreToolbar(values);
+            InitializeWindows(values);
             ApplyStreamSettings(values);
             defaultStreamSettings = CaptureStreamSettings();
             RenderStreamProfileLabel();
@@ -540,7 +557,7 @@ namespace Karina
             applyingPreset = true;
             try
             {
-                foreach (string name in SelectionSettings)
+                foreach (string name in SelectionSettings.Concat(new[] { "ScreenFit", "ScreenBars" }))
                 {
                     var control = Get<ComboBox>(name);
                     object value;
@@ -562,6 +579,13 @@ namespace Karina
                     SelectPreset(CustomPreset);
                 RenderVideoEncoderChoices(VideoEncoder.FromSettings(values));
                 RestoreQuality(values);
+                foreach (string key in ViewSliders)
+                {
+                    var slider = Get<Slider>(key);
+                    object raw;
+                    if (values.TryGetValue(key, out raw) && raw is int && (int)raw >= slider.Minimum && (int)raw <= slider.Maximum)
+                        slider.Value = (int)raw;
+                }
             }
             finally { applyingPreset = false; }
         }
@@ -569,10 +593,10 @@ namespace Karina
         Dictionary<string, object> CaptureStreamSettings()
         {
             var values = new Dictionary<string, object>();
-            foreach (string name in SelectionSettings) values[name] = Get<ComboBox>(name).SelectedIndex;
+            foreach (string name in SelectionSettings.Concat(new[] { "ScreenFit", "ScreenBars" })) values[name] = Get<ComboBox>(name).SelectedIndex;
             values["StreamPreset"] = SelectedPreset();
             foreach (string name in ProfileToggles) values[name] = Get<CheckBox>(name).IsChecked == true;
-            foreach (string name in QualitySliders) values[name] = (int)Get<Slider>(name).Value;
+            foreach (string name in QualitySliders.Concat(ViewSliders)) values[name] = (int)Get<Slider>(name).Value;
             var encoder = SelectedVideoEncoder();
             if (encoder != null)
             {
@@ -586,6 +610,7 @@ namespace Karina
         {
             if (applyingPreset || closing || streamProfileDevice != null && streamProfileIdentity == null) return;
             var settings = CaptureStreamSettings();
+            ApplyLiveSettings(settings);
             if (streamProfileDevice == null) defaultStreamSettings = settings;
             else if (HasPersistentStreamProfile)
                 deviceStreamProfiles[StreamSettings.ProfileKey(streamProfileIdentity, streamProfileDevice.Wireless)] = settings;
@@ -606,6 +631,8 @@ namespace Karina
                 var values = new Dictionary<string, object>(defaultStreamSettings);
                 values[Localization.SettingsKey] = language;
                 values[StreamSettings.DeviceProfilesKey] = deviceStreamProfiles;
+                values["WindowLayouts"] = layouts;
+                values["FullscreenMonitor"] = fullscreenDisplay ?? "";
                 foreach (string name in GlobalToggles) values[name] = Get<CheckBox>(name).IsChecked == true;
                 values["BarCorner"] = ToolbarCorner;
                 values["BarHidden"] = HiddenCommands;
@@ -961,7 +988,7 @@ namespace Karina
             try
             {
                 tray = new TrayController(RestoreFromTray, () => { StopAllMirrors(); RestoreFromTray(); }, () => { exitRequested = true; window.Close(); },
-                    pinned => { Get<CheckBox>("AlwaysOnTop").IsChecked = pinned; }, async () => { RestoreFromTray(); await OpenTransfer(); });
+                    pinned => { if (mirrors.Count == 1) PinMirror(mirrors.Values.First(), pinned); }, async () => { RestoreFromTray(); await OpenTransfer(); });
                 tray.SetTransferAvailable(true);
             }
             catch (Exception e)
@@ -998,9 +1025,25 @@ namespace Karina
 
         void ApplyPin()
         {
-            if (closing) return;
+            if (closing || applyingPreset) return;
             bool pinned = Get<CheckBox>("AlwaysOnTop").IsChecked == true;
-            ApplyPin(SelectedMirror ?? (mirrors.Count == 1 ? mirrors.Values.First() : null), pinned);
+            ApplyPin(SelectedMirror, pinned);
+        }
+
+        void PinMirror(MirrorSession session, bool pinned)
+        {
+            if (session == SelectedMirror && streamProfileIdentity == session.Identity)
+            {
+                var pin = Get<CheckBox>("AlwaysOnTop");
+                if (pin.IsChecked != pinned) { pin.IsChecked = pinned; return; }
+            }
+            ApplyPin(session, pinned);
+            if (LayoutKey(session) == null) return;
+            var saved = StreamSettings.Profile(deviceStreamProfiles, session.Identity, session.Device.Wireless);
+            var profile = new Dictionary<string, object>(saved ?? session.Settings);
+            profile["AlwaysOnTop"] = session.Pinned;
+            deviceStreamProfiles[StreamSettings.ProfileKey(session.Identity, session.Device.Wireless)] = profile;
+            SaveGlobalSettings();
         }
 
         void ApplyPin(MirrorSession session, bool pinned)
@@ -1011,6 +1054,7 @@ namespace Karina
                 {
                     if (!MirrorWindow.SetPinned(session.Process, pinned)) return;
                     session.Pinned = pinned;
+                    session.Settings["AlwaysOnTop"] = pinned;
                     if (session.Toolbar != null) session.Toolbar.SetPinned(pinned);
                 }
                 if (tray != null && (session == SelectedMirror || mirrors.Count <= 1)) tray.SetPinned(pinned);
@@ -1093,6 +1137,7 @@ namespace Karina
                 }
                 if (transfer == null)
                     throw new IOException(Localization.Text("Подключите исходное устройство, чтобы повторить передачу."));
+                transfer.Flow = new TransferFlow(folders.Bandwidth);
                 await transfer.Retry(entry, token);
                 message = Localization.Text("Передача завершена.");
             }
@@ -1116,7 +1161,7 @@ namespace Karina
             {
                 if (transferPage != null) transferPage.Close();
                 transferDevice = device;
-                transferPage = new TransferPage(window, new FileTransfer(Adb, device, transferHistory), device.Label);
+                transferPage = new TransferPage(window, new FileTransfer(Adb, device, transferHistory), device.Label, sync: folders);
                 ((Button)transferPage.Content.FindName("PhotoSettings")).Click += (s,e) => { SelectSetup(SetupTask.Android); Reveal("PhotosPanel"); };
                 host.Content = transferPage.Content;
             }
@@ -1473,11 +1518,8 @@ namespace Karina
         {
             try
             {
-                session.Toolbar = new MirrorToolbar(window, handle, pinned =>
-                {
-                    if (session == SelectedMirror) Get<CheckBox>("AlwaysOnTop").IsChecked = pinned;
-                    ApplyPin(session, pinned);
-                }, () => StopMirror(session), token => CaptureMirrorScreen(session.Device, token),
+                session.Toolbar = new MirrorToolbar(window, handle, pinned => PinMirror(session, pinned),
+                    () => StopMirror(session), token => CaptureMirrorScreen(session.Device, token),
                     token => EditMirrorScreenshot(session, token), ShowRecordings, AddLog, session.Recording, (bool)session.Settings["Control"],
                     () => OpenQuickSettings(session));
                 session.Toolbar.Configure(ToolbarCorner, HiddenCommands, Get<CheckBox>("BarCollapsed").IsChecked == true);
@@ -1585,7 +1627,6 @@ namespace Karina
                 if (closing) return;
                 int fps = SelectedFrameRate();
                 var settings = CaptureStreamSettings();
-                settings["AlwaysOnTop"] = Get<CheckBox>("AlwaysOnTop").IsChecked == true;
                 Get<CheckBox>("BypassPicture").IsChecked = false;
                 Get<TextBlock>("PictureHint").Text = "";
                 var encoder = VideoEncoder.FromSettings(settings);
@@ -1657,6 +1698,7 @@ namespace Karina
                 process.Start();
                 launched = true;
                 mirrors.Add(device.Serial, session);
+                folders.Bandwidth.Streaming = mirrors.Values.Any(m => m.Device.Wireless);
                 int quality = (int)settings["Quality"];
                 int edge = Protocol.MaxEdge(quality);
                 session.Stats = diagnostics.Start(session.Name,
@@ -1680,6 +1722,7 @@ namespace Karina
                     IntPtr handle = process.MainWindowHandle;
                     if (handle != IntPtr.Zero)
                     {
+                        AttachLiveWindow(session, handle);
                         AttachMirrorToolbar(handle, session);
                         session.Started = true;
                         interruptedMirrors.RemoveAll(item => item.Identity == session.Identity);
@@ -1712,10 +1755,41 @@ namespace Karina
             window.Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (closing || !Owns(session)) return;
+                if (e.Data.EndsWith("KARINA_LAYOUT_OK", StringComparison.Ordinal) ||
+                    e.Data.EndsWith("KARINA_LAYOUT_UNAVAILABLE", StringComparison.Ordinal))
+                {
+                    if (!(bool)session.Settings["SyncKeyboard"]) return;
+                    bool matched = e.Data.EndsWith("KARINA_LAYOUT_OK", StringComparison.Ordinal);
+                    if (!matched && session.LayoutMatched != false)
+                        AddLog(session.Device.Model + " · " + Localization.Text("Не удалось подобрать раскладку. Откройте настройки клавиатуры scrcpy на телефоне через Alt+K или переключите язык вручную через Ctrl+Пробел."));
+                    session.LayoutMatched = matched;
+                    if (SelectedMirror == session) RenderKeyboardHint();
+                    return;
+                }
+                if (e.Data.Contains("KARINA_RATE_APPLIED "))
+                {
+                    int applied;
+                    if (int.TryParse(e.Data.Trim().Split(' ').Last(), out applied) &&
+                        (session.RequestedRate == 0 || applied == session.RequestedRate * 1000000))
+                        RateFeedback(session, Localization.Text("Битрейт обновлён"));
+                    return;
+                }
+                if (e.Data.Contains("KARINA_RATE_QUEUE_FULL"))
+                {
+                    RateFeedback(session, Localization.Text("Нет подтверждения от телефона. Настройки применятся при следующем запуске."));
+                    return;
+                }
                 if (session.Stats.ReadMirrorTelemetry(e.Data))
                 {
                     if (session.Stats.FilterUnavailable && SelectedMirror == session)
                         Get<TextBlock>("PictureHint").Text = Localization.Text("Фильтры недоступны на этом устройстве. Показан оригинал.");
+                    return;
+                }
+                if (session.Stats.FixedRateOnly && e.Data.Contains("KARINA_RATE_UNSUPPORTED"))
+                {
+                    RateFeedback(session, null);
+                    AddLog(session.Device.Model + Localization.Text(" · Кодировщик отклонил смену битрейта"));
+                    UpdateButtons();
                     return;
                 }
                 var fps = ScrcpyFps.Match(e.Data.Trim());
@@ -1920,6 +1994,9 @@ namespace Karina
             string recording = capture == null ? null : capture.FindLastSaved();
             bool unfinished = capture != null && capture.IsBusy && recording == capture.LastPath;
             mirrors.Remove(session.Device.Serial);
+            folders.Bandwidth.Streaming = mirrors.Values.Any(m => m.Device.Wireless);
+            if (mirrors.Count == 0) watchMirrors.Stop();
+            FlushLayouts();
             diagnostics.End(session.Stats);
             session.Dispose();
             if (closing) return;
@@ -1950,6 +2027,7 @@ namespace Karina
         void StopMirror(MirrorSession session)
         {
             if (session == null) return;
+            if (!closing) InspectWindow(session);
             session.StopRequested = true;
             var process = session.Process;
             try { if (!process.HasExited && !process.CloseMainWindow()) process.Kill(); }
@@ -1974,6 +2052,7 @@ namespace Karina
                 session.Dispose();
             }
             mirrors.Clear();
+            folders.Bandwidth.Streaming = false;
         }
 
         bool CanFindVideoEncoders
@@ -2004,9 +2083,13 @@ namespace Karina
             Get<Button>("StopButton").IsEnabled = SelectedMirror != null;
             foreach (string name in new[] { "PairButton", "ConnectButton", "QrButton", "Devices", "UsbButton", "WifiButton" }) Get<Control>(name).IsEnabled = !starting && !networkBusy;
             Get<Button>("UsbWifiButton").IsEnabled = !Running && !starting && !networkBusy;
-            foreach (string name in SelectionSettings.Concat(new[] { "StreamPreset", "Audio", "Control", "AdaptiveBitrate", "HighFpsBitrate", "AutoReconnect" })) Get<Control>(name).IsEnabled = canEditProfile;
+            foreach (string name in SelectionSettings.Concat(new[] { "StreamPreset", "Audio", "Control" })) Get<Control>(name).IsEnabled = canEditProfile;
+            Get<CheckBox>("AlwaysOnTop").IsEnabled = profileReady && !starting;
             Get<CheckBox>("AdaptiveAudio").IsEnabled = canEditProfile && Get<CheckBox>("Audio").IsChecked == true;
             Get<ComboBox>("KeyboardMode").IsEnabled = canEditProfile && Get<CheckBox>("Control").IsChecked == true;
+            Get<CheckBox>("SyncKeyboard").IsEnabled = (canEditProfile || SelectedMirror != null && !starting && profileReady)
+                && Get<CheckBox>("Control").IsChecked == true && Get<ComboBox>("KeyboardMode").SelectedIndex == 0;
+            RenderKeyboardHint();
             Get<CheckBox>("ScreenOff").IsEnabled = canEditProfile && Get<CheckBox>("Control").IsChecked == true;
             Get<ComboBox>("VideoEncoder").IsEnabled = canEditProfile && encoderScan == null && streamProfileDevice != null;
             Get<Button>("FindVideoEncoders").IsEnabled = CanFindVideoEncoders;

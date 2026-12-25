@@ -234,8 +234,17 @@ namespace Karina
 
         void UpdateQualityButtons(bool editable)
         {
-            foreach (string name in new[] {"ManualRate","LowLatency","ManualMbps","MinimumMbps"})
-                Get<Control>(name).IsEnabled = editable;
+            var m = SelectedMirror;
+            bool live = m != null && !starting && !m.StopRequested && streamProfileIdentity != null && m.Device.SameConnection(streamProfileDevice);
+            bool rate = live && (bool)m.Settings["Control"] && !m.Stats.FixedRateOnly;
+            foreach (string name in RateKeys) Get<Control>(name).IsEnabled = editable || rate;
+            Get<CheckBox>("LowLatency").IsEnabled = editable;
+            Get<CheckBox>("AutoReconnect").IsEnabled = editable || live;
+            foreach (string key in new[] { "ScreenFit", "ScreenBars", "ViewZoom", "ResetZoom" })
+                Get<Control>(key).IsEnabled = editable || live;
+            Get<Slider>("PlaybackVolume").IsEnabled = live ? m.AudioEnabled : editable && Get<CheckBox>("Audio").IsChecked == true;
+            Get<TextBlock>("LiveHint").Visibility = m == null ? Visibility.Collapsed : Visibility.Visible;
+            RenderRateStatus(m);
             Get<Button>("TestPerformance").IsEnabled = CanFindVideoEncoders || testCancellation != null;
             Get<CheckBox>("BypassPicture").IsEnabled = SelectedMirror != null;
             Get<Button>("ApplyPerformance").IsEnabled = CanFindVideoEncoders;

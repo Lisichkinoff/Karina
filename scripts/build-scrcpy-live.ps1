@@ -13,13 +13,14 @@ $audioHeader = Join-Path $PSScriptRoot 'karina-audio.h'
 $cameraPatch = Join-Path $PSScriptRoot 'scrcpy-camera.patch'
 $cameraHeader = Join-Path $PSScriptRoot 'karina-camera.h'
 $videoPatch = Join-Path $PSScriptRoot 'scrcpy-video.patch'
+$sessionPatch = Join-Path $PSScriptRoot 'scrcpy-session.patch'
 $videoHeader = Join-Path $PSScriptRoot 'karina-video.h'
 $videoSource = Join-Path $PSScriptRoot 'karina-video.c'
 $recordingSource = Join-Path $PSScriptRoot 'scrcpy-recording.c'
 $recordingHeader = Join-Path $PSScriptRoot 'scrcpy-recording.h'
 $output = Join-Path $stage 'scrcpy.exe'
 $stamp = Join-Path $stage 'build.sha256'
-$fingerprint = (Get-FileHash -LiteralPath $patch,$recordingPatch,$privacyPatch,$screenOffPatch,$mousePatch,$audioPatch,$audioHeader,$cameraPatch,$cameraHeader,$recordingSource,$recordingHeader,$videoPatch,$videoSource,$videoHeader,$PSCommandPath).Hash -join ''
+$fingerprint = (Get-FileHash -LiteralPath $patch,$recordingPatch,$privacyPatch,$screenOffPatch,$mousePatch,$audioPatch,$audioHeader,$cameraPatch,$cameraHeader,$recordingSource,$recordingHeader,$videoPatch,$videoSource,$videoHeader,$sessionPatch,$PSCommandPath).Hash -join ''
 if (!$Test -and (Test-Path -LiteralPath $output) -and (Test-Path -LiteralPath $stamp) -and
     ([IO.File]::ReadAllText($stamp) -eq $fingerprint)) {
     return $output
@@ -81,6 +82,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Не удалось применить нас�
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось применить поддержку веб-камеры.' }
 & git.exe -C $projectRoot apply "--directory=$relativeSource" --whitespace=nowarn $videoPatch
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось применить обработку изображения.' }
+& git.exe -C $projectRoot apply "--directory=$relativeSource" --whitespace=nowarn $sessionPatch
+if ($LASTEXITCODE) { throw 'Не удалось добавить настройки активной трансляции.' }
 
 $include = Join-Path $stage 'include'
 $usbInclude = Join-Path $include 'libusb-1.0'

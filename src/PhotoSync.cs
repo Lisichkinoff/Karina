@@ -21,6 +21,7 @@ namespace Karina
         string current;
         bool busy;
         internal Action<string,string> Status;
+        internal TransferBandwidth Bandwidth;
         internal bool Busy { get { return busy; } }
         internal bool Any { get { return enabled.Count > 0; } }
 
@@ -105,6 +106,7 @@ namespace Karina
                 foreach (var phone in phones.Where(d => d.Ready).OrderBy(d => d.Wireless))
                 {
                     var transfer = new FileTransfer(adb, phone, history);
+                    if (Bandwidth != null) transfer.Flow = new TransferFlow(Bandwidth);
                     var id = await transfer.FolderKey(token);
                     if (phone.Wireless && id == phone.Serial || !Enabled(id) || !seen.Add(id)) continue;
                     current = id;

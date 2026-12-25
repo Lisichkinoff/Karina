@@ -468,6 +468,10 @@ class DesktopTests
                 string galleryPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FakeRuntime", "Storage", "DCIM", "Camera", gallery);
                 Directory.CreateDirectory(Path.Combine(galleryPath, "Альбом"));
                 for (int photo = 1; photo <= 13; photo++) File.WriteAllBytes(Path.Combine(galleryPath, "Фото " + photo.ToString("00") + ".png"), testPng.ToArray());
+                var largeImage = new PngBitmapEncoder();
+                largeImage.Frames.Add(BitmapFrame.Create(new TransformedBitmap(testImage, new ScaleTransform(9,9))));
+                using (var large = File.Create(Path.Combine(galleryPath, "Фото 01.png"))) largeImage.Save(large);
+                for (int photo = 1; photo <= 726; photo++) File.WriteAllBytes(Path.Combine(galleryPath, "Яркий кадр " + photo.ToString("000") + ".png"), testPng.ToArray());
                 File.SetLastWriteTimeUtc(Path.Combine(galleryPath, "Фото 02.png"), DateTime.UtcNow.AddHours(3));
                 int windowsBeforeFiles = application.Windows.Count;
                 var filesTab = (System.Windows.Controls.Button)window.FindName("TransferButton");
@@ -495,33 +499,136 @@ class DesktopTests
                 Check(!galleryList.IsEnabled && ListBackground(galleryList).SequenceEqual(emptyBackground),
                     "Navigating up keeps the gallery background dark while the file list is loading");
                 await Until(() => remotePath.Text == galleryRoot && galleryList.IsEnabled);
-                try { await Until(() => galleryList.Items.Count == 12 && Field<CancellationTokenSource>(fileDialog, "previews") == null && ((RemoteEntry)galleryList.Items[1]).Preview != null); }
+                try { await Until(() => galleryList.Items.Count == 740 && Field<CancellationTokenSource>(fileDialog, "previews") == null && ((RemoteEntry)galleryList.Items[1]).Preview != null); }
                 catch
                 {
                     Console.Error.WriteLine("Gallery status: " + ((TextBlock)fileView.FindName("TransferStatus")).Text);
-                    foreach (RemoteEntry entry in galleryList.Items) Console.Error.WriteLine(entry.Name + " | " + entry.PreviewHint);
+                    foreach (RemoteEntry entry in galleryList.Items.Cast<RemoteEntry>().Take(15)) Console.Error.WriteLine(entry.Name + " | " + entry.PreviewHint);
                     Snapshot(window, "gallery-failed.png"); throw;
                 }
                 galleryList.SelectedIndex = 1;
+                var firstPhoto = (RemoteEntry)galleryList.Items[1];
+                var firstPreview = firstPhoto.Preview;
                 doubleClick();
-                Check(remotePath.Text == galleryRoot && galleryList.IsEnabled, "Double-clicking a file leaves the gallery enabled in the same folder");
+                var viewer = Field<Window>(Field<PhotoViewer>(fileDialog, "viewer"), "window");
+                var fullImage = (System.Windows.Controls.Image)viewer.FindName("Photo");
+                var zoomButton = (Button)viewer.FindName("Zoom");
+                await Until(() => zoomButton.IsEnabled);
+                Check(((BitmapSource)fullImage.Source).PixelWidth == 1440 && firstPreview.PixelWidth < 1440 &&
+                    ((TextBlock)viewer.FindName("Position")).Text == "1 / 739" && !((Button)viewer.FindName("Previous")).IsEnabled,
+                    "Double-click opens the full original and photo navigation excludes folders");
+                Snapshot(viewer,"photo-viewer.png");
+                zoomButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                viewer.UpdateLayout();
+                Check(Math.Abs(fullImage.Width * VisualTreeHelper.GetDpi(viewer).DpiScaleX - 1440) < 0.1,
+                    "Actual size maps each original pixel to a physical display pixel");
+                Action<System.Windows.Input.Key> photoKey = key => viewer.RaiseEvent(new System.Windows.Input.KeyEventArgs(
+                    System.Windows.Input.Keyboard.PrimaryDevice, PresentationSource.FromVisual(viewer), 0, key)
+                    { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent });
+                photoKey(System.Windows.Input.Key.Right);
+                await Until(() => zoomButton.IsEnabled);
+                Check(((TextBlock)viewer.FindName("PhotoName")).Text == "Фото 02.png" && ((BitmapSource)fullImage.Source).PixelWidth == 160,
+                    "Right arrow loads the next original in gallery order");
+                photoKey(System.Windows.Input.Key.Left);
+                photoKey(System.Windows.Input.Key.Right);
+                photoKey(System.Windows.Input.Key.Left);
+                await Until(() => zoomButton.IsEnabled);
+                Check(((TextBlock)viewer.FindName("PhotoName")).Text == "Фото 01.png" && ((BitmapSource)fullImage.Source).PixelWidth == 1440,
+                    "Rapid navigation keeps only the last requested original");
+                photoKey(System.Windows.Input.Key.Escape);
+                Check(!viewer.IsVisible && remotePath.Text == galleryRoot && galleryList.IsEnabled,
+                    "Escape returns to the same folder");
                 Check(((RemoteEntry)galleryList.Items[1]).Preview.IsFrozen && ((System.Windows.Controls.Image)fileView.FindName("SelectedPreview")).Source != null && ((TextBlock)fileView.FindName("SelectedName")).Text == "Фото 01.png", "Gallery decodes thumbnails and shows the selected photo and Unicode filename");
                 Snapshot(window,"transfer-window.png");
+                var tiles = Field<GalleryPanel>(fileDialog, "gallery");
+                int wideCount = tiles.Count;
+                Check(wideCount > 12 && wideCount < galleryList.Items.Count && tiles.Children.Count == wideCount,
+                    "Large gallery fills the viewport beyond 12 files without realizing the entire folder");
+                tiles.MouseWheelDown();
+                window.UpdateLayout();
+                Check(tiles.First > 0 && tiles.Children[0] == galleryList.ItemContainerGenerator.ContainerFromIndex(tiles.First),
+                    "Wheel scrolling reuses the already visible gallery rows");
+                tiles.MouseWheelUp();
+                window.UpdateLayout();
                 double filesWidth = window.Width, filesHeight = window.Height;
                 window.Width = 760; window.Height = 650;
                 Snapshot(window, "transfer-compact.png");
-                Check(galleryList.ActualWidth >= 290 && ((System.Windows.Controls.Button)fileView.FindName("ReceiveSave")).IsVisible,
+                Check(tiles.Count < wideCount && tiles.Children.Count == tiles.Count && tiles.Children[0].RenderSize.Width > 138,
+                    "Gallery reflows at minimum size and divides remaining width across the columns");
+                Check(galleryList.ActualWidth >= 580 && ((System.Windows.Controls.Button)fileView.FindName("ReceiveSave")).IsVisible,
                     "At minimum window size the embedded gallery and its save action still fit");
+                Action<string> fileClick = name => ((System.Windows.Controls.Button)fileView.FindName(name)).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                fileClick("ShowSend");
+                Snapshot(window, "files-send.png");
+                Check(((Grid)fileView.FindName("SendPanel")).IsVisible, "Upload tools open on demand");
+                fileClick("CloseSend");
+                fileClick("FilterFiles");
+                Snapshot(window, "files-filters.png");
+                var picker = (DatePicker)fileView.FindName("From");
+                picker.SelectedDate = DateTime.Today.AddDays(-2);
+                picker.IsDropDownOpen = true;
+                var popup = (System.Windows.Controls.Primitives.Popup)picker.Template.FindName("PART_Popup", picker);
+                var calendar = (System.Windows.Controls.Calendar)popup.Child;
+                await Until(() => calendar.IsVisible && calendar.ActualWidth > 200);
+                calendar.UpdateLayout();
+                var calendarImage = new RenderTargetBitmap((int)calendar.ActualWidth, (int)calendar.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+                calendarImage.Render(calendar);
+                var calendarEncoder = new PngBitmapEncoder();
+                calendarEncoder.Frames.Add(BitmapFrame.Create(calendarImage));
+                using (var output = File.Create(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "files-calendar.png"))) calendarEncoder.Save(output);
+                calendar.DisplayMode = CalendarMode.Year;
+                calendar.UpdateLayout();
+                var calendarItem = (System.Windows.Controls.Primitives.CalendarItem)calendar.Template.FindName("PART_CalendarItem", calendar);
+                var months = (Grid)calendarItem.Template.FindName("PART_YearView", calendarItem);
+                var days = (Grid)calendarItem.Template.FindName("PART_MonthView", calendarItem);
+                Check(months.IsVisible && !days.IsVisible && calendar.SelectedDate == picker.SelectedDate,
+                    "Themed date picker displays months and retains its selection");
+                calendar.DisplayMode = CalendarMode.Decade;
+                calendar.UpdateLayout();
+                Check(months.IsVisible && !days.IsVisible && months.Children.Count == 12, "Calendar year grid replaces the days");
+                calendar.DisplayMode = CalendarMode.Month;
+                calendar.UpdateLayout();
+                Check(days.IsVisible && !months.IsVisible && calendar.SelectedDate == picker.SelectedDate, "Calendar returns to the selected date");
+                picker.IsDropDownOpen = false;
+                fileClick("CancelAction");
+                fileClick("ShowSync");
+                Snapshot(window, "files-sync.png");
+                fileClick("ShowQueue");
+                Snapshot(window, "files-queue.png");
+                fileClick("ShowBrowser");
+                Check(galleryList.IsVisible && galleryList.SelectedItems.Count == 1, "File tabs keep the current folder and selection");
+                fileClick("ClearSelection");
+                Snapshot(window, "files-compact.png");
+                galleryList.SelectedIndex = 1;
                 window.Width = filesWidth; window.Height = filesHeight;
-                ((System.Windows.Controls.Button)fileView.FindName("NextPage")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-                Check(galleryList.Items.Count == 2 && ((TextBlock)fileView.FindName("SelectedName")).Text == "Фото 01.png",
-                    "Gallery pagination keeps selected files across pages");
-                var secondPagePhoto = (RemoteEntry)galleryList.Items[0];
-                galleryList.SelectedItems.Add(secondPagePhoto);
+                window.UpdateLayout();
+                var lastPhoto = (RemoteEntry)galleryList.Items[739];
+                galleryList.ScrollIntoView(lastPhoto);
+                await Until(() => lastPhoto.Preview != null);
+                Check(galleryList.Items.Count == 740 && ((TextBlock)fileView.FindName("SelectedName")).Text == "Фото 01.png" &&
+                    galleryList.ItemContainerGenerator.ContainerFromIndex(1) == null && tiles.First + tiles.Count == 740,
+                    "Scrolling to the last file retains selection and virtualizes offscreen image controls");
+                galleryList.ScrollIntoView(firstPhoto);
+                window.UpdateLayout();
+                Check(tiles.First == 0 && ReferenceEquals(firstPhoto.Preview, firstPreview),
+                    "Returning from the end of the gallery reuses the same thumbnail without another ADB pull");
+                var cache = new PhotoImages(128 * 1024);
+                var relisted = new RemoteEntry { Name = firstPhoto.Name, Path = firstPhoto.Path, Bytes = firstPhoto.Bytes, Modified = firstPhoto.Modified };
+                cache.Remember(new RemoteEntry { Name = firstPhoto.Name, Path = firstPhoto.Path, Bytes = firstPhoto.Bytes, Modified = firstPhoto.Modified }, firstPreview);
+                Check(ReferenceEquals(cache.Find(relisted), firstPreview), "Reopening an unchanged folder can reuse its thumbnails");
+                var changedPhoto = new RemoteEntry { Name = firstPhoto.Name, Path = firstPhoto.Path, Bytes = firstPhoto.Bytes, Modified = firstPhoto.Modified.Value.AddSeconds(1) };
+                Check(cache.Find(changedPhoto) == null, "A new phone file revision invalidates the old thumbnail");
+                cache.Remember(changedPhoto, firstPreview);
+                Check(relisted.Preview == null && cache.Find(relisted) == null && changedPhoto.Preview != null,
+                    "The thumbnail cache releases the oldest pixel buffer at its memory limit");
+                galleryList.ScrollIntoView(lastPhoto);
+                window.UpdateLayout();
+                await Until(() => tiles.First + tiles.Count == 740 && lastPhoto.Preview != null);
+                galleryList.SelectedItems.Add(lastPhoto);
                 var chosen = Field<HashSet<RemoteEntry>>(fileDialog, "selection");
                 Check(chosen.Count == 2 && ((System.Windows.Controls.Button)fileView.FindName("ReceiveClipboard")).IsEnabled &&
                     ((System.Windows.Controls.Button)fileView.FindName("ReceiveSave")).Content.ToString().Contains("(2)"),
-                    "Batch save includes files selected on different pages");
+                    "Batch save includes files selected far apart in the folder");
                 Snapshot(window,"transfer-batch-selection.png");
                 string batchFolder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Received-Test", gallery);
                 Directory.CreateDirectory(batchFolder);
@@ -530,14 +637,14 @@ class DesktopTests
                 var selectionCopy = new List<RemoteEntry>(chosen);
                 await (Task)fileDialog.GetType().GetMethod("SaveBatch", Flags).Invoke(fileDialog, new object[] { new List<RemoteEntry>(chosen), batchFolder });
                 Check(File.ReadAllText(existing) == "existing file" && File.Exists(Path.Combine(batchFolder, "Фото 01 (1).png")) &&
-                    File.Exists(Path.Combine(batchFolder, secondPagePhoto.Name)) && chosen.Count == 0 &&
+                    File.Exists(Path.Combine(batchFolder, lastPhoto.Name)) && chosen.Count == 0 &&
                     ((TextBlock)fileView.FindName("TransferStatus")).Text.Contains("2 из 2"),
                     "Batch save reports the completed count and preserves existing files");
                 var failedPhoto = new RemoteEntry { Name = "fail.png", Path = "/sdcard/DCIM/Camera/" + gallery + "/fail.png" };
-                chosen.UnionWith(new[] { secondPagePhoto, failedPhoto });
+                chosen.UnionWith(new[] { lastPhoto, failedPhoto });
                 string retryFolder = Path.Combine(batchFolder, "Partial");
                 await (Task)fileDialog.GetType().GetMethod("SaveBatch", Flags).Invoke(fileDialog,
-                    new object[] { new List<RemoteEntry> { secondPagePhoto, failedPhoto }, retryFolder });
+                    new object[] { new List<RemoteEntry> { lastPhoto, failedPhoto }, retryFolder });
                 Check(chosen.SetEquals(new[] { failedPhoto }) && Directory.GetFiles(retryFolder).Length == 1 &&
                     ((TextBlock)fileView.FindName("TransferStatus")).Text.Contains("1 из 2"),
                     "A failed batch keeps completed originals and leaves unfinished files selected for retry");
@@ -556,7 +663,7 @@ class DesktopTests
                 ((ComboBox)fileView.FindName("RemoteView")).SelectedIndex = 1;
                 ((System.Windows.Controls.TextBox)fileView.FindName("RemoteSearch")).Text = "фото 1";
                 Check(galleryList.Items.Count == 4 && ((RemoteEntry)galleryList.Items[0]).Bytes.HasValue &&
-                    ((RemoteEntry)galleryList.Items[0]).Modified.HasValue, "Details view shows metadata and searches all pages by name");
+                    ((RemoteEntry)galleryList.Items[0]).Modified.HasValue, "Details view shows metadata and searches the full folder by name");
                 ((System.Windows.Controls.TextBox)fileView.FindName("RemoteSearch")).Text = "";
                 ((ComboBox)fileView.FindName("RemoteSort")).SelectedIndex = 1;
                 Check(((RemoteEntry)galleryList.Items[1]).Name == "Фото 02.png" &&
@@ -564,6 +671,9 @@ class DesktopTests
                     .SequenceEqual(galleryList.Items.Cast<RemoteEntry>().Where(item => !item.IsDirectory).Select(item => item.Modified).OrderByDescending(date => date)),
                     "Date sorting keeps folders first and orders files newest first");
                 Snapshot(window, "transfer-details.png");
+                window.Width = 760; window.Height = 650;
+                Snapshot(window, "files-details-compact.png");
+                window.Width = filesWidth; window.Height = filesHeight;
                 ((System.Windows.Controls.Button)fileView.FindName("SendClipboardImage")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 await Until(() => !Field<bool>(fileDialog,"busy"));
                 Check(((TextBlock)fileView.FindName("TransferStatus")).Text.Contains("размер проверен") && ((System.Windows.Controls.Button)fileView.FindName("OpenSentFile")).IsEnabled, "PNG-only clipboard upload through the actual button confirms delivery and enables opening on the phone without touching the user's clipboard");
@@ -721,6 +831,33 @@ class DesktopTests
                     "The gear opens quick settings while respecting live stream locks");
                 await Until(() => ((ScrollViewer)window.FindName("MainScroll")).VerticalOffset > 0);
                 Snapshot(window, "main-quick-settings.png");
+                var keyboardSync = (CheckBox)window.FindName("SyncKeyboard");
+                await Until(() => CurrentMirror(controller).LayoutMatched == true);
+                Check(keyboardSync.IsEnabled && keyboardSync.IsChecked == true,
+                    "The physical keyboard synchronizes with Windows on connection");
+                keyboardSync.IsChecked = false;
+                Check(CurrentMirror(controller).LayoutMatched == null && !(bool)CurrentMirror(controller).Settings["SyncKeyboard"],
+                    "Keyboard sync can be disabled without disconnecting");
+                keyboardSync.IsChecked = true;
+                await Until(() => CurrentMirror(controller).LayoutMatched == true);
+                Check(CurrentProcess(controller) == mirror && ((TextBlock)window.FindName("KeyboardHint")).Text.Contains("Windows"),
+                    "Re-enabling live keyboard sync requests the current Windows layout");
+                var zoom = (Slider)window.FindName("QuickViewZoom");
+                var volume = (Slider)window.FindName("QuickPlaybackVolume");
+                Check(zoom.IsEnabled && volume.IsEnabled && ((CheckBox)window.FindName("ManualRate")).IsEnabled,
+                    "Zoom, gain and supported bitrate controls stay available during playback");
+                zoom.Value = 135;
+                volume.Value = 41;
+                await Until(() => journal.FilteredText().Contains("mirror-view 135 41"));
+                ((CheckBox)window.FindName("ManualRate")).IsChecked = true;
+                ((Slider)window.FindName("ManualMbps")).Value = 26;
+                await Until(() => (int)CurrentMirror(controller).Settings["ManualMbps"] == 26 &&
+                    ((TextBlock)window.FindName("RateStatus")).Text == "Битрейт обновлён");
+                Check(CurrentProcess(controller) == mirror && !mirror.HasExited, "Live settings reach the existing mirror and receive bitrate confirmation");
+                ((Slider)window.FindName("ManualMbps")).Value = 71;
+                await Until(() => !((Slider)window.FindName("ManualMbps")).IsEnabled);
+                Check(((TextBlock)window.FindName("RateStatus")).Text.Contains("отклонил") && !mirror.HasExited,
+                    "Unsupported live bitrate changes leave playback running and explain the limitation");
                 ((Button)window.FindName("EditToolbar")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(((Expander)window.FindName("ToolbarCard")).IsExpanded, "Toolbar shortcut opens its settings category directly");
                 ((ComboBox)window.FindName("BarCorner")).SelectedIndex = 2;
@@ -773,6 +910,13 @@ class DesktopTests
                 window.Close();
                 var tray = Field<TrayController>(controller, "tray");
                 var menu = Field<ContextMenuStrip>(tray, "menu");
+                var area = Screen.PrimaryScreen.WorkingArea;
+                var placement = new System.Drawing.Rectangle(area.Left + 22, area.Top + 35, 430, 295);
+                MirrorWindow.Place(mirror.MainWindowHandle, placement);
+                await Until(() => CurrentMirror(controller).LastBounds == placement);
+                var fallback = new System.Drawing.Rectangle(-1280, -100, 1280, 720);
+                Check(MirrorWindow.Fit(fallback, 12000, -700, 1920, 1080) == fallback,
+                    "Oversized and off-screen layouts fit a replacement monitor with negative coordinates");
                 menu.Items["pin"].PerformClick();
                 Check(((CheckBox)window.FindName("AlwaysOnTop")).IsChecked == true && (GetWindowLong(mirror.MainWindowHandle, -20) & 8) != 0, "Tray pin action updates the live mirror and settings together");
                 menu.Items[1].PerformClick();
@@ -785,6 +929,10 @@ class DesktopTests
                 await (Task)Invoke(controller, "Start");
                 mirror = CurrentProcess(controller);
                 Check(mirror != null && window.IsVisible, "Disabling auto-hide leaves settings visible after startup");
+                Check(MirrorWindow.Bounds(mirror.MainWindowHandle) == placement && CurrentMirror(controller).Pinned &&
+                    (int)CurrentMirror(controller).Settings["ViewZoom"] == 135 && (int)CurrentMirror(controller).Settings["PlaybackVolume"] == 41,
+                    "The next launch restores the phone window, zoom, gain and pinning");
+                ((CheckBox)window.FindName("RememberWindows")).IsChecked = false;
                 var secondToolbar = CurrentToolbar(controller);
                 ((System.Windows.Controls.Button)Field<Window>(secondToolbar, "window").FindName("MirrorStop"))
                     .RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
@@ -1017,6 +1165,7 @@ class DesktopTests
 
                 ((ComboBox)first.FindName("FrameRate")).SelectedIndex = 8;
                 ((ComboBox)first.FindName("KeyboardMode")).SelectedIndex = 1;
+                Check(!((CheckBox)first.FindName("SyncKeyboard")).IsEnabled, "SDK keyboard does not offer UHID layout sync");
                 ((CheckBox)first.FindName("Control")).IsChecked = false;
                 ((CheckBox)first.FindName("AutoTray")).IsChecked = false;
                 ((CheckBox)first.FindName("AlwaysOnTop")).IsChecked = true;
@@ -1156,6 +1305,9 @@ class DesktopTests
                     ((CheckBox)window.FindName("ManualRate")).IsChecked = true;
                     ((Slider)window.FindName("ManualMbps")).Value = 29;
                     ((Slider)window.FindName("MinimumMbps")).Value = 9;
+                    ((Slider)window.FindName("ViewZoom")).Value = 120;
+                    ((Slider)window.FindName("PlaybackVolume")).Value = 62;
+                    ((ComboBox)window.FindName("ScreenFit")).SelectedIndex = 1;
                     ((ComboBox)window.FindName("DecoderMode")).SelectedIndex = 2;
                     ((ComboBox)window.FindName("PicturePreset")).SelectedIndex = 3;
                     Check(((Slider)window.FindName("Sharpness")).Value == 35 && ((TextBlock)window.FindName("QuickRate")).Text.Contains("29 "),
@@ -1226,6 +1378,8 @@ class DesktopTests
                 await (Task)Field<Task<string>>(controller, "streamProfileLookup");
                 Check(quality.SelectedIndex == 1 && fps.SelectedIndex == 2 && encoder.SelectedIndex == 0 && screenOff.IsChecked == false,
                     "A second phone inherits the default video settings");
+                Check(((Slider)window.FindName("ViewZoom")).Value == 100 && ((Slider)window.FindName("PlaybackVolume")).Value == 100 &&
+                    ((ComboBox)window.FindName("ScreenFit")).SelectedIndex == 0, "Display and audio settings are isolated between profiles");
                 Check(((CheckBox)window.FindName("ManualRate")).IsChecked == false && ((Slider)window.FindName("Sharpness")).Value == 0,
                     "A different phone has independent bitrate and picture controls");
                 await Until(() => rescan.IsEnabled);
@@ -1293,6 +1447,8 @@ class DesktopTests
                 await (Task)Field<Task<string>>(controller, "streamProfileLookup");
                 Check(quality.SelectedIndex == 2 && fps.SelectedIndex == 1 && screenOff.IsChecked == true,
                     "Editing Wi-Fi does not change the USB profile for the same phone");
+                Check(((Slider)window.FindName("ViewZoom")).Value == 120 && ((Slider)window.FindName("PlaybackVolume")).Value == 62 &&
+                    ((ComboBox)window.FindName("ScreenFit")).SelectedIndex == 1, "Zoom, volume and crop persist across device and transport changes");
                 Check(((Slider)window.FindName("Sharpness")).Value == 35 && ((Slider)window.FindName("ManualMbps")).Value == 29 &&
                       ((ComboBox)window.FindName("DecoderMode")).SelectedIndex == 2,
                       "Manual bitrate, decoder and picture persist per connection");

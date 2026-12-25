@@ -21,6 +21,7 @@ namespace Karina
         internal long? Bytes { get; private set; }
         internal string TargetDevice, TargetFolder, TargetPath;
         internal bool CommitAttempted;
+        internal string SyncTarget;
 
         internal LocalTransferItem(string path, string relativeFolder, bool isDirectory = false, string operationId = null)
         {
@@ -84,7 +85,7 @@ namespace Karina
     {
         public string Name { get; private set; }
         public string State { get; private set; }
-        internal readonly long? Bytes;
+        internal long? Bytes;
         internal readonly Func<CancellationToken, Action<long, long>, Task> Copy;
         public event PropertyChangedEventHandler PropertyChanged;
 
@@ -106,9 +107,11 @@ namespace Karina
 
     internal sealed class TransferQueue
     {
-        readonly List<TransferJob> jobs;
-        readonly long?[] sizes;
-        long completedBytes;
+        readonly System.Collections.ObjectModel.ObservableCollection<TransferJob> jobs;
+        long completedBytes, plannedBytes;
+        int unknown;
+        internal TransferFlow Flow;
+        internal Action<double> Progress;
         internal int Completed { get; private set; }
         internal int Count { get { return jobs.Count; } }
         internal bool HasRemaining { get { return Completed < Count; } }
@@ -118,14 +121,22 @@ namespace Karina
 
         internal TransferQueue(IEnumerable<TransferJob> jobs)
         {
-            this.jobs = jobs.ToList();
-            sizes = this.jobs.Select(job => job.Bytes).ToArray();
+            this.jobs = new System.Collections.ObjectModel.ObservableCollection<TransferJob>(jobs);
+            plannedBytes = this.jobs.Sum(job => job.Bytes.GetValueOrDefault());
+            unknown = this.jobs.Count(job => !job.Bytes.HasValue);
+        }
+
+        internal void Prioritize(TransferJob job)
+        {
+            int index = jobs.IndexOf(job);
+            if (index > Completed + 1) jobs.Move(index, Completed + 1);
         }
 
         internal async Task Run(CancellationToken token, ProgressBar bar, Action<string> status)
         {
             while (HasRemaining)
             {
+                if (Flow != null) await Flow.Wait(token);
                 token.ThrowIfCancellationRequested();
                 var job = jobs[Completed];
                 var time = Stopwatch.StartNew();
@@ -135,27 +146,32 @@ namespace Karina
                 {
                     await job.Copy(token, (bytes, total) =>
                     {
-                        sizes[Completed] = total;
+                        if (!HasRemaining || jobs[Completed] != job) return;
+                        if (!job.Bytes.HasValue) unknown--;
+                        plannedBytes += total - job.Bytes.GetValueOrDefault();
+                        job.Bytes = total;
                         Report(bar, status, job.Name, Math.Min(bytes, total), bytes / Math.Max(0.25, time.Elapsed.TotalSeconds));
+                        job.SetState(total > 0 ? (int)(100.0 * bytes / total) + "% · " + FormatBytes(bytes) + " / " + FormatBytes(total) : Localization.Text("Передаётся"));
                     });
                 }
                 catch (OperationCanceledException) { job.SetState(Localization.Text("Отменено")); throw; }
                 catch (Exception) { job.SetState(Localization.Text("Ошибка")); throw; }
                 job.SetState(Localization.Text("Готово"));
-                completedBytes += sizes[Completed].GetValueOrDefault();
+                completedBytes += job.Bytes.GetValueOrDefault();
                 Completed++;
             }
-            bar.IsIndeterminate = false;
-            bar.Value = bar.Maximum;
+            if (bar != null) { bar.IsIndeterminate = false; bar.Value = bar.Maximum; }
+            if (Progress != null) Progress(1);
         }
 
         void Report(ProgressBar bar, Action<string> status, string name, long bytes, double speed)
         {
             long overall = completedBytes + bytes;
-            long? total = sizes.All(size => size.HasValue) ? (long?)sizes.Sum(size => size.Value) : null;
+            long? total = unknown == 0 ? (long?)plannedBytes : null;
             bool countAvailable = total.HasValue && total.Value > 0;
-            bar.IsIndeterminate = !countAvailable;
-            if (countAvailable)
+            if (Progress != null) Progress(countAvailable ? (double)overall / total.Value : 0);
+            if (bar != null) bar.IsIndeterminate = !countAvailable;
+            if (bar != null && countAvailable)
             {
                 bar.Maximum = total.Value;
                 bar.Value = overall;

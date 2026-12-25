@@ -200,6 +200,63 @@ turn_screen_off_twice(struct sc_screen *screen, HWND hwnd) {
         sc_control_msg_destroy(&request);
     }
 
+    UINT rate = RegisterWindowMessageW(L"Karina.Scrcpy.Rate");
+    ok = ok && rate && PostMessageW(hwnd, rate, 23, -1) && PostMessageW(hwnd, rate, 16, 5);
+    while (SDL_PollEvent(&event)) sc_screen_handle_event(screen, &event);
+    ok = ok && sc_vecdeque_size(&controller.queue) == 2;
+    for (unsigned i = 0; ok && i < 2; ++i) {
+        struct sc_control_msg request = sc_vecdeque_pop(&controller.queue);
+        uint8_t bytes[3];
+        ok = request.type == SC_CONTROL_MSG_TYPE_KARINA_RATE
+            && sc_control_msg_serialize(&request, bytes) == 3 && bytes[0] == 190
+            && bytes[1] == (i ? 16 : 23) && bytes[2] == (i ? 5 : 255);
+        sc_control_msg_destroy(&request);
+    }
+    struct sc_key_processor keyboard = {.hid = true};
+    extern struct sc_control_msg karina_layout_map(HKL layout);
+    HKL installed[64];
+    int count = GetKeyboardLayoutList(64, installed);
+    ok = ok && count > 0;
+    for (int i = 0; ok && i < count; ++i) {
+        struct sc_control_msg map = karina_layout_map(installed[i]);
+        uint8_t bytes[73];
+        ok = map.type == SC_CONTROL_MSG_TYPE_KARINA_LAYOUT
+            && sc_control_msg_serialize(&map, bytes) == sizeof(bytes) && bytes[0] == 191;
+        if ((uintptr_t) installed[i] == 0x04190419) {
+            ok = ok && map.karina_layout[0] == 0x0444 && map.karina_layout[5] == 0x0430;
+        }
+        printf("Layout %04x, A/F positions: %04x %04x, packet: %s\n",
+               LOWORD(installed[i]), map.karina_layout[0], map.karina_layout[5], ok ? "PASS" : "FAIL");
+    }
+    screen->im.kp = &keyboard;
+    UINT sync = RegisterWindowMessageW(L"Karina.Scrcpy.SyncKeyboard");
+    ok = ok && sync && PostMessageW(hwnd, sync, 1, 0);
+    while (SDL_PollEvent(&event)) sc_screen_handle_event(screen, &event);
+    SDL_Event changed = {.type = SDL_EVENT_KEYMAP_CHANGED};
+    sc_screen_handle_event(screen, &changed);
+    if (SDL_GetKeyboardFocus() == screen->window) {
+        ok = ok && sc_vecdeque_size(&controller.queue) == 1;
+        if (ok) {
+            struct sc_control_msg request = sc_vecdeque_pop(&controller.queue);
+            uint8_t bytes[73];
+            ok = request.type == SC_CONTROL_MSG_TYPE_KARINA_LAYOUT
+                && sc_control_msg_serialize(&request, bytes) == sizeof(bytes)
+                && bytes[0] == 191 && (bytes[1] || bytes[2]);
+            sc_control_msg_destroy(&request);
+            printf("Focused keyboard sends one Windows layout: %s\n", ok ? "PASS" : "FAIL");
+        }
+    }
+    PostMessageW(hwnd, sync, 0, 0);
+    while (SDL_PollEvent(&event)) sc_screen_handle_event(screen, &event);
+    ok = ok && sc_vecdeque_size(&controller.queue) == 1;
+    if (ok) {
+        struct sc_control_msg cancel = sc_vecdeque_pop(&controller.queue);
+        ok = cancel.type == SC_CONTROL_MSG_TYPE_KARINA_LAYOUT && !cancel.karina_layout[0];
+    }
+    changed.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
+    sc_screen_handle_event(screen, &changed);
+    ok = ok && !sc_vecdeque_size(&controller.queue);
+    screen->im.kp = NULL;
     screen->im.controller = NULL;
     sc_controller_destroy(&controller);
     return ok;
@@ -461,6 +518,38 @@ main(void) {
                    && window_is_pinned(&screen, hwnd, false)
                    && toggle_fullscreen_from_toolbar(&screen, hwnd, false)
                    && window_is_pinned(&screen, hwnd, false);
+    extern atomic_int karina_volume;
+    UINT view = RegisterWindowMessageW(L"Karina.Scrcpy.View");
+    SDL_SyncWindow(screen.window);
+    while (SDL_PollEvent(&event)) sc_screen_handle_event(&screen, &event);
+    float initial = screen.rect.w;
+    bool live = view && PostMessageW(hwnd, view, MAKELONG(150, 37), 0x124242a);
+    while (SDL_PollEvent(&event)) sc_screen_handle_event(&screen, &event);
+    int w, h;
+    SDL_GetWindowSize(screen.window, &w, &h);
+    struct sc_point point = sc_screen_convert_window_to_frame_coords(&screen, w / 2, h / 2);
+    printf("Zoom %f -> %f, window %dx%d, center %d,%d, gain %d\n",
+           initial, screen.rect.w, w, h, point.x, point.y, atomic_load(&karina_volume));
+    live = live && atomic_load(&karina_volume) == 37 && SDL_fabsf(screen.rect.w - initial * 1.5f) < 1.f
+        && abs(point.x - 80) <= 1 && abs(point.y - 60) <= 1
+        && toggle_fullscreen_from_toolbar(&screen, hwnd, true);
+    SDL_SyncWindow(screen.window);
+    while (SDL_PollEvent(&event)) sc_screen_handle_event(&screen, &event);
+    SDL_GetWindowSize(screen.window, &w, &h);
+    printf("Fill %fx%f, window %dx%d\n", screen.rect.w, screen.rect.h, w, h);
+    live = live && screen.rect.w >= w && screen.rect.h >= h;
+    SDL_Event escape = {.key = {.type = SDL_EVENT_KEY_DOWN, .key = SDLK_ESCAPE}};
+    sc_screen_handle_event(&screen, &escape);
+    escape.type = SDL_EVENT_KEY_UP;
+    sc_screen_handle_event(&screen, &escape);
+    PostMessageW(hwnd, view, MAKELONG(100, 100), 0);
+    SDL_SyncWindow(screen.window);
+    while (SDL_PollEvent(&event)) sc_screen_handle_event(&screen, &event);
+    printf("Escape, fullscreen %d, gain %d\n",
+           !!(SDL_GetWindowFlags(screen.window) & SDL_WINDOW_FULLSCREEN), atomic_load(&karina_volume));
+    live = live && !(SDL_GetWindowFlags(screen.window) & SDL_WINDOW_FULLSCREEN)
+        && atomic_load(&karina_volume) == 100;
+    printf("Live zoom, center input, gain, fill and Escape: %s\n", live ? "PASS" : "FAIL");
     bool pinning = unpinned && set_pinned_from_toolbar(&screen, hwnd, true)
                 && set_pinned_from_toolbar(&screen, hwnd, false);
     AVFrame *frame = av_frame_alloc();
@@ -501,5 +590,5 @@ main(void) {
     printf("Privacy pause and resume through the window message: %s\n", privacy ? "PASS" : "FAIL");
     printf("Turn off the phone screen twice via the toolbar: %s\n", screen_off ? "PASS" : "FAIL");
     return moving < 25 || resizing < 25 || paused != 0 || !fullscreen || !pinning
-        || !video_upload || !privacy || !screen_off;
+        || !video_upload || !privacy || !screen_off || !live;
 }
