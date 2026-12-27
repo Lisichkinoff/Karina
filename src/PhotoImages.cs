@@ -30,7 +30,7 @@ namespace Karina
                 Detach();
                 Entry = entry;
                 entry.Preview = Image;
-                entry.PreviewHint = "";
+                entry.PreviewHint = entry.IsDirectory ? Localization.Text("Папка") : entry.IsVideo ? entry.SizeLabel : "";
             }
         }
 

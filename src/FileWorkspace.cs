@@ -58,8 +58,8 @@ namespace Karina
             var list = Get<ListBox>("RemoteFiles");
             list.PreviewKeyDown += async (s,e) => {
                 if (busy || closed || e.IsRepeat || Keyboard.Modifiers != ModifierKeys.None) return;
-                if (e.Key == Key.Enter && Selected != null && !Selected.IsDirectory && FileTransfer.IsImage(Selected.Name))
-                { e.Handled = true; OpenPhoto(Selected); }
+                if (e.Key == Key.Enter && Selected != null && !Selected.IsDirectory && Selected.CanPreview)
+                { e.Handled = true; OpenMedia(Selected); }
                 if (e.Key == Key.F2 && Selected != null) { e.Handled = true; await FileAction("RenameFile"); }
                 if (e.Key == Key.Delete && selection.Count > 0) { e.Handled = true; await FileAction("DeleteFile"); }
             };

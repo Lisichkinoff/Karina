@@ -370,6 +370,60 @@ class TransferTests
             Check(canceled && !File.Exists(received + ".cancel") && !Directory.GetFiles(local, "*.part").Any(), "Cancellation removes partial data");
         }
         bandwidth.Megabytes = 0;
+        var movie = new byte[] { 10, 13, 10, 26, 0, 255, 49, 10 };
+        string clip = "Клип ' 01.MP4";
+        File.WriteAllBytes(Path.Combine(fixture, clip), movie);
+        string saved = Path.Combine(local, clip);
+        await transfer.PullWithHistory(remote + "/" + clip, saved, token, false, null, null, 1);
+        Check(File.ReadAllBytes(saved).SequenceEqual(movie), "Binary MP4 download preserves LF, CRLF and Ctrl-Z with stale gallery size");
+        var sentClip = await transfer.Push(new LocalTransferItem(saved, ""), remote, token, null);
+        Check(File.ReadAllBytes(Path.Combine(fixture, Path.GetFileName(sentClip.Path))).SequenceEqual(movie),
+            "Binary MP4 upload preserves LF, CRLF and Ctrl-Z");
+        long start, end;
+        Check(VideoStream.ParseRange("bytes=-32", 100, out start, out end) && start == 68 && end == 99 &&
+            VideoStream.ParseRange("bytes=4294967297-", 5000000000, out start, out end) && start == 4294967297 && end == 4999999999 &&
+            !VideoStream.ParseRange("bytes=10-4", 100, out start, out end) &&
+            !VideoStream.ParseRange("bytes=0-1,4-5", 100, out start, out end), "Video range handling supports suffixes and 64-bit seeks and rejects invalid ranges");
+        File.WriteAllBytes(Path.Combine(fixture, clip), bytes);
+        var video = new RemoteEntry { Name = clip, Path = remote + "/" + clip, Bytes = 1 };
+        using (var stream = await transfer.OpenVideo(video, token))
+        {
+            Check(stream.Url.IsLoopback && !stream.Url.AbsoluteUri.Contains("sdcard"), "The player URL is local and does not expose the Android path");
+            var head = WebRequest.CreateHttp(stream.Url);
+            head.Proxy = null;
+            head.Method = "HEAD";
+            using (var response = await head.GetResponseAsync())
+                Check(response.ContentLength == bytes.Length && response.Headers["Accept-Ranges"] == "bytes", "The player sees the current length and seek support");
+            using (var pending = new TcpClient())
+            {
+                await pending.ConnectAsync(IPAddress.Loopback, stream.Url.Port);
+                var part = WebRequest.CreateHttp(stream.Url);
+                part.Proxy = null;
+                part.AddRange(131069, 196609);
+                using (var response = (HttpWebResponse)await part.GetResponseAsync())
+                using (var data = new MemoryStream())
+                {
+                    await response.GetResponseStream().CopyToAsync(data);
+                    Check(response.StatusCode == HttpStatusCode.PartialContent && response.Headers["Content-Range"] == "bytes 131069-196609/1048576" &&
+                        data.ToArray().SequenceEqual(bytes.Skip(131069).Take(65541)), "Seek returns the exact unaligned video range while another connection is open");
+                }
+            }
+            var invalid = WebRequest.CreateHttp(stream.Url);
+            invalid.Proxy = null;
+            invalid.AddRange(bytes.Length);
+            bool rejected = false;
+            try { using (await invalid.GetResponseAsync()) { } }
+            catch (WebException e) { using (var response = (HttpWebResponse)e.Response) rejected = (int)response.StatusCode == 416; }
+            Check(rejected, "Seeking past the video returns 416");
+        }
+        File.WriteAllBytes(Path.Combine(fixture, "read-error.mp4"), movie);
+        bool readFailed = false;
+        try { await transfer.Pull(remote + "/read-error.mp4", saved, token, true); } catch (IOException) { readFailed = true; }
+        Check(readFailed && File.ReadAllBytes(saved).SequenceEqual(movie) && !Directory.GetFiles(local, "*.part").Any(),
+            "A remote read error rejects even a full-length payload");
+        File.WriteAllBytes(Path.Combine(fixture, "empty.bin"), new byte[0]);
+        await transfer.Pull(remote + "/empty.bin", saved + ".empty", token);
+        Check(new FileInfo(saved + ".empty").Length == 0, "Empty binary downloads strip the success flag");
         string corrupt = Path.Combine(fixture, "corrupt-in-transit.bin");
         try
         {
@@ -408,6 +462,27 @@ class TransferTests
         var preview = await transfer.ReadPreview(entries[1].Path, CancellationToken.None);
         Check(preview != null && preview.SequenceEqual(File.ReadAllBytes(original)), "Photo preview reads the exact image without keeping a local original");
         Check(await transfer.ReadPreview(entries[1].Path, CancellationToken.None, 1) == null && await transfer.ReadPreview(remoteFolder + "/notes.txt", CancellationToken.None) == null, "Preview transfer respects its byte budget and skips non-images");
+        var album = entries[0];
+        Check(album.NeedsPreview && await transfer.ReadGalleryPreview(album, CancellationToken.None) == null, "Empty folders keep the folder icon");
+        string albumPath = Path.Combine(sourceFolder, album.Name);
+        Directory.CreateDirectory(Path.Combine(albumPath, "00"));
+        File.Copy(original, Path.Combine(albumPath, "02.png"));
+        Check((await transfer.ReadGalleryPreview(album, CancellationToken.None)).SequenceEqual(preview), "Folder cover skips subfolders and uses the first file");
+        var jpeg = new JpegBitmapEncoder();
+        using (var source = File.OpenRead(original)) jpeg.Frames.Add(BitmapFrame.Create(PhotoImages.Decode(source, true)));
+        string frame = Path.Combine(storage, "preview.jpg");
+        using (var output = File.Create(frame)) jpeg.Save(output);
+        string videoName = "01 ' фильм.MP4";
+        using (var stream = File.Create(Path.Combine(albumPath, videoName))) stream.SetLength(10 * 1024 * 1024);
+        var video = (await transfer.List(album.Path, CancellationToken.None)).First(item => item.Name == videoName);
+        var thumbnail = await transfer.ReadGalleryPreview(video, CancellationToken.None);
+        Check(video.IsVideo && video.NeedsPreview && thumbnail.SequenceEqual(File.ReadAllBytes(frame)) &&
+            (await transfer.ReadGalleryPreview(album, CancellationToken.None)).SequenceEqual(thumbnail),
+            "Video and folder tiles request the first movie's JPEG even when the original exceeds 8 MiB");
+        File.WriteAllBytes(Path.Combine(albumPath, "broken.mp4"), new byte[0]);
+        Check(await transfer.ReadPreview(video.Path, CancellationToken.None, 1) == null &&
+            await transfer.ReadPreview(album.Path + "/broken.mp4", CancellationToken.None) == null,
+            "Unavailable or over-budget video previews fall back to icons");
         string destination = FileTransfer.NewLocalPath(targetFolder,entries[1].Name);
         await transfer.Pull(entries[1].Path,destination,CancellationToken.None);
         Check(File.ReadAllBytes(original).SequenceEqual(File.ReadAllBytes(destination)) && File.Exists(original), "Photo download preserves original bytes and leaves the phone source in place");

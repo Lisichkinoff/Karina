@@ -33,9 +33,11 @@ namespace Karina
         System.Windows.Media.Imaging.BitmapSource preview;
         string previewHint;
         public System.Windows.Media.Imaging.BitmapSource Preview { get { return preview; } set { preview = value; Changed("Preview"); } }
-        internal bool NeedsPreview { get { return !IsDirectory && Preview == null && previewHint == null && FileTransfer.IsImage(Name); } }
-        public string PreviewHint { get { return previewHint ?? (IsDirectory ? Localization.Text("Папка") : FileTransfer.IsImage(Name) ? Localization.Text("Загрузка превью…") : Localization.Text("Файл")); } set { previewHint = value; Changed("PreviewHint"); } }
-        public string Icon { get { return IsDirectory ? "\uE8B7" : FileTransfer.IsImage(Name) ? "\uEB9F" : "\uE8A5"; } }
+        public bool IsVideo { get { return !IsDirectory && FileSearch.IsVideo(Name); } }
+        internal bool CanPreview { get { return IsDirectory || IsVideo || FileTransfer.IsImage(Name); } }
+        internal bool NeedsPreview { get { return Preview == null && previewHint == null && CanPreview; } }
+        public string PreviewHint { get { return previewHint ?? (IsDirectory ? Localization.Text("Папка") : CanPreview ? Localization.Text("Загрузка превью…") : Localization.Text("Файл")); } set { previewHint = value; Changed("PreviewHint"); } }
+        public string Icon { get { return IsDirectory ? "\uE8B7" : IsVideo ? "\uE714" : FileTransfer.IsImage(Name) ? "\uEB9F" : "\uE8A5"; } }
         public event PropertyChangedEventHandler PropertyChanged;
         void Changed(string property) { var handler = PropertyChanged; if (handler != null) handler(this, new PropertyChangedEventArgs(property)); }
         public string Label { get { return (IsDirectory ? "▣  " : "    ") + Name + (IsDirectory ? "/" : ""); } }
@@ -310,9 +312,51 @@ namespace Karina
             finally { if (File.Exists(path)) File.Delete(path); }
         }
 
+        internal async Task<byte[]> ReadGalleryPreview(RemoteEntry entry, CancellationToken token)
+        {
+            if (entry.IsDirectory)
+            {
+                // Only immediate children, in the same name order as the default gallery.
+                // Avoid a stat for every file in every visible folder.
+                string folder = SharedPath(entry.Path);
+                var list = await Run(token, "shell", "ls -1pa -- " + ShellQuote(folder));
+                if (list.ExitCode != 0) return null;
+                entry = await Task.Run(() => ParseListing(folder, list.Output)
+                    .FirstOrDefault(child => !child.IsDirectory && !child.Name.StartsWith(".")), token);
+                if (entry == null) return null;
+            }
+            return await ReadPreview(entry.Path, token, listedBytes: entry.Bytes);
+        }
+
+        static readonly Lazy<string> PreviewHelper = new Lazy<string>(() =>
+        {
+            using (var stream = typeof(FileTransfer).Assembly.GetManifestResourceStream("VideoThumbnail.zip"))
+            using (var buffer = new MemoryStream())
+            {
+                stream.CopyTo(buffer);
+                return Convert.ToBase64String(buffer.ToArray());
+            }
+        });
+
+        async Task<byte[]> ReadVideoPreview(string remote, CancellationToken token, long budget)
+        {
+            // Run the bundled helper without installing an APK. Each invocation owns
+            // its temporary DEX archive, including when scrolling cancels a preview.
+            string command = "p=$(mktemp /data/local/tmp/karina-thumb-XXXXXXXX) || exit 1; " +
+                "trap 'rm -f \"$p\"' EXIT; echo " + PreviewHelper.Value +
+                " | base64 -d > \"$p\" && chmod 400 \"$p\" && CLASSPATH=\"$p\" app_process / VideoThumbnail " + ShellQuote(remote);
+            var result = await Commands.RunCancellable(adb, 8000, token, "-s", serial, "shell", command);
+            if (result.ExitCode != 0 || result.Output.Length > 256 * 1024) return null;
+            string encoded = result.Output.Trim();
+            if (!encoded.StartsWith("/9j/", StringComparison.Ordinal)) return null;
+            byte[] frame = Convert.FromBase64String(encoded);
+            return frame.Length <= budget ? frame : null;
+        }
+
         public async Task<byte[]> ReadPreview(string remote, CancellationToken token, long budget = 8 * 1024 * 1024, long? listedBytes = null)
         {
             remote = SharedPath(remote);
+            if (FileSearch.IsVideo(remote)) return await ReadVideoPreview(remote, token, budget);
             if (!IsImage(remote)) return null;
             long? bytes = listedBytes ?? await RemoteSize(remote, token, 10000);
             if (!bytes.HasValue || bytes < 1 || bytes > Math.Min(budget, 8 * 1024 * 1024)) return null;

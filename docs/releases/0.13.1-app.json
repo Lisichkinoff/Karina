@@ -1,0 +1,12 @@
+{
+  "en": [
+    "Double-click a video to play it from your Android phone without saving a copy on your PC.",
+    "The gallery now shows video thumbnails and folder covers.",
+    "Fixed file transfers that could report a size change or prevent photos from opening at full resolution."
+  ],
+  "ru": [
+    "Дважды нажмите на видео, чтобы смотреть его с телефона Android без сохранения копии на ПК.",
+    "В галерее появились миниатюры видео и обложки папок.",
+    "Исправили ошибку «Размер файла изменился» при передаче файлов и открытии оригиналов фотографий."
+  ]
+}

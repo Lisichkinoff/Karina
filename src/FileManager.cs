@@ -17,6 +17,8 @@ namespace Karina
             ".pdf .doc .docx .xls .xlsx .ppt .pptx .odt .ods .odp .txt .csv .rtf .md .epub",
             ".zip .7z .tar .gz .rar .bz2 .xz .tgz .zst"
         };
+        static readonly HashSet<string> videos = new HashSet<string>(types[2].Split(' '), StringComparer.OrdinalIgnoreCase);
+        internal static bool IsVideo(string path) { return videos.Contains(Path.GetExtension(path)); }
         internal static bool Matches(RemoteEntry item, string text, int type, long min, long max, DateTime? from, DateTime? to)
         {
             if (text.StartsWith("*.")) text = text.Substring(1);
@@ -32,6 +34,7 @@ namespace Karina
             if (type <= 0) return true;
             if (item.IsDirectory) return false;
             if (type == 1) return FileTransfer.IsImage(item.Name);
+            if (type == 2) return IsVideo(item.Name);
             return types[type].Split(' ').Contains(Path.GetExtension(item.Name), StringComparer.OrdinalIgnoreCase);
         }
     }

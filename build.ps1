@@ -25,6 +25,7 @@ $sources += Join-Path $projectRoot 'src\AdbPairing.cs'
 $sources += Join-Path $projectRoot 'src\PhotoSync.cs'
 $sources += 'FileManager.cs','TransferStream.cs','FolderSync.cs','FileWorkspace.cs','GalleryPanel.cs' | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
 $sources += 'PhotoViewer.cs','PhotoImages.cs' | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
+$sources += Join-Path $projectRoot 'src\VideoStream.cs'
 $sources += 'QrFileReceiver.cs','QrFileDialog.cs','QrFileProtocol.cs','QrIncomingBatch.cs' | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
 $iphoneShared = @('IPhoneMirrorDialog.cs','IPhoneStreamWindow.cs','IPhoneMirrorEngine.cs','IPhoneNetwork.cs') | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
 $sources += $iphoneShared
@@ -33,6 +34,8 @@ $resources = @('MainWindow.xaml','QrWindow.xaml','TransferPage.xaml','SecondScre
 $resources += $iphoneWindows
 $resources += '/resource:' + (Join-Path $projectRoot 'src\QrFileWindow.xaml') + ',QrFileWindow.xaml'
 $resources += '/resource:' + (Join-Path $projectRoot 'src\PhotoViewer.xaml') + ',PhotoViewer.xaml'
+$thumbnail = & (Join-Path $projectRoot 'scripts\build-video-thumbnail.ps1')
+$resources += '/resource:' + $thumbnail + ',VideoThumbnail.zip'
 $releaseHighlights = Join-Path $projectRoot "docs\releases\$version-app.json"
 if (Test-Path -LiteralPath $releaseHighlights) { $resources += '/resource:' + $releaseHighlights + ',ReleaseHighlights.json' }
 $icon = Join-Path $projectRoot 'assets\karina.ico'
@@ -75,6 +78,7 @@ try {
 Copy-Item -LiteralPath $nativeApk -Destination $runtime -Force
 [IO.File]::WriteAllText((Join-Path $runtime 'Karina.version'), $apkVersion)
 Copy-Item -LiteralPath $nativeEncoder -Destination (Join-Path $runtime 'ffmpeg.exe') -Force
+Copy-Item -LiteralPath (Join-Path (Split-Path $nativeEncoder) 'ffplay.exe') -Destination (Join-Path $runtime 'ffplay.exe') -Force
 $driverRuntime = Join-Path $runtime 'monitor-driver'
 New-Item -ItemType Directory -Force -Path $driverRuntime | Out-Null
 Copy-Item -LiteralPath (Join-Path $nativeTools 'driver\VirtualDisplayDriver\MttVDD.inf'),(Join-Path $nativeTools 'driver\VirtualDisplayDriver\MttVDD.dll'),(Join-Path $nativeTools 'driver\VirtualDisplayDriver\mttvdd.cat'),(Join-Path $nativeTools 'driver\VirtualDisplayDriver\vdd_settings.xml') -Destination $driverRuntime -Force
@@ -159,6 +163,7 @@ if ($Test) {
     & $compiler /nologo /target:exe /platform:x64 /utf8output ("/out:" + $fakeAdb) $references (Join-Path $projectRoot 'tests\FakeDevice.cs')
     if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции тестового устройства.' }
     Copy-Item -LiteralPath $fakeAdb -Destination (Join-Path $fakeRuntime 'scrcpy.exe') -Force
+    Copy-Item -LiteralPath $fakeAdb -Destination (Join-Path $fakeRuntime 'ffplay.exe') -Force
     Set-Content -LiteralPath (Join-Path $fakeRuntime 'scrcpy-server') -Value 'Test fixture only'
     $desktopTestExe = Join-Path $testOutput 'Karina.DesktopTests.exe'
     Copy-Item -LiteralPath $qrLibrary -Destination $testOutput -Force

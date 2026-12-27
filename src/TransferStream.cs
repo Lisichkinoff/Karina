@@ -49,8 +49,10 @@ namespace Karina
         internal bool Wireless { get { return wireless; } }
         internal bool StableIdentity(string id) { return !string.IsNullOrEmpty(id) && (!wireless || id != serial); }
 
-        // Raw shell v2 keeps binary data separate from stderr. Backpressure pauses the
-        // live pipe without restarting adb or re-sending the beginning of a file.
+        // Windows "shell -T" can translate LF to CRLF on stdout and stop at
+        // Ctrl-Z on stdin. The binary exec commands lack remote exit codes.
+        // Downloads reserve the last byte for cat's status. Uploads check the
+        // remote size before committing the temporary file in PushFile.
         Task<CommandResult> StreamCopy(bool upload, string remote, string local, long expected,
             Action<long,long> report, CancellationToken token)
         {
@@ -58,9 +60,10 @@ namespace Karina
             var flow = Flow;
             return Task.Run(async () =>
             {
-                var info = Commands.StartInfo(adb, new[] { "-s", serial, "shell", "-T",
-                    (upload ? "cat > " : "cat -- ") + ShellQuote(remote) });
-                info.RedirectStandardInput = true;
+                var info = Commands.StartInfo(adb, upload
+                    ? new[] { "-s", serial, "exec-in", "cat > " + ShellQuote(remote) }
+                    : new[] { "-s", serial, "exec-out", "cat -- " + ShellQuote(remote) + " 2>/dev/null && printf 1 || printf 0" });
+                info.RedirectStandardInput = upload;
                 using (var file = new FileStream(local, upload ? FileMode.Open : FileMode.CreateNew,
                     upload ? FileAccess.Read : FileAccess.Write, FileShare.Read, 65536))
                 using (var process = new Process { StartInfo = info })
@@ -79,34 +82,47 @@ namespace Karina
                         {
                             var errors = process.StandardError.ReadToEndAsync();
                             var output = upload ? process.StandardOutput.ReadToEndAsync() : Task.FromResult("");
-                            var stdin = process.StandardInput.BaseStream;
-                            if (!upload) stdin.Close();
                             Stream input = upload ? file : process.StandardOutput.BaseStream;
-                            Stream target = upload ? stdin : file;
+                            Stream target = upload ? process.StandardInput.BaseStream : file;
                             var watch = Stopwatch.StartNew();
                             byte[] buffer = new byte[65536];
+                            int pending = 0;
                             long total = 0;
+                            long limit = expected;
                             while (true)
                             {
                                 await flow.Wait(token);
                                 idle.CancelAfter(45000);
-                                int count = input.Read(buffer, 0, buffer.Length);
+                                int count = input.Read(buffer, pending, buffer.Length - pending);
                                 if (count == 0) break;
+                                if (!upload)
+                                {
+                                    count += pending - 1;
+                                    pending = 1;
+                                }
                                 total += count;
-                                if (total > expected) throw new IOException(Localization.Text("Размер файла изменился."));
+                                if (total > limit)
+                                {
+                                    // A camera file may have grown since the folder was listed.
+                                    if (!upload && limit == expected)
+                                        limit = await RemoteSize(remote, token, 10000) ?? limit;
+                                    if (total > limit) throw new IOException(Localization.Text("Размер файла изменился."));
+                                }
                                 target.Write(buffer, 0, count);
+                                if (!upload) buffer[0] = buffer[count];
                                 idle.CancelAfter(Timeout.Infinite);
                                 await flow.Bandwidth.Charge(count, wireless, token);
                                 if (watch.ElapsedMilliseconds >= 180 || total == expected)
                                 {
-                                    ((IProgress<long>)progress).Report(total);
+                                    ((IProgress<long>)progress).Report(Math.Min(total, expected));
                                     watch.Restart();
                                 }
                             }
-                            if (upload) stdin.Close();
+                            if (upload) target.Close();
                             process.WaitForExit();
                             idle.Token.ThrowIfCancellationRequested();
-                            return new CommandResult { ExitCode = process.ExitCode, Error = await errors, Output = await output };
+                            bool readFailed = !upload && (pending == 0 || buffer[0] != '1');
+                            return new CommandResult { ExitCode = readFailed ? 1 : process.ExitCode, Error = await errors, Output = await output };
                         }
                         catch
                         {

@@ -13,6 +13,6 @@ namespace Karina
 {
     internal static class AppVersion
     {
-        internal const string Number = "0.13.0";
+        internal const string Number = "0.13.1";
     }
 }

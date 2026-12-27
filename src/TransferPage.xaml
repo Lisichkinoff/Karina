@@ -169,10 +169,22 @@
     <Style x:Key="GalleryItem" TargetType="ListBoxItem" BasedOn="{StaticResource FileItem}"><Setter Property="Padding" Value="6"/></Style>
     <ItemsPanelTemplate x:Key="DetailsPanel"><VirtualizingStackPanel/></ItemsPanelTemplate>
     <DataTemplate x:Key="GalleryFile"><StackPanel>
-      <Grid Height="78" Background="#252631"><TextBlock Text="{Binding Icon}" FontFamily="Segoe MDL2 Assets" FontSize="28" Foreground="#CBB4FB" HorizontalAlignment="Center" VerticalAlignment="Center"/><Image Source="{Binding Preview}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/></Grid>
+      <Grid Height="78" Background="#252631">
+        <TextBlock Text="{Binding Icon}" FontFamily="Segoe MDL2 Assets" FontSize="28" Foreground="#CBB4FB" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <Image Source="{Binding Preview}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+        <Border x:Name="MediaBadge" Visibility="Collapsed" Background="#DB191923" CornerRadius="4" Padding="4" Margin="4" HorizontalAlignment="Left" VerticalAlignment="Bottom">
+          <TextBlock Text="{Binding Icon}" FontFamily="Segoe MDL2 Assets" Foreground="White" FontSize="13"/>
+        </Border>
+      </Grid>
       <TextBlock Text="{Binding Name}" FontSize="12" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,5,0,0" ToolTip="{Binding Path}"/>
       <TextBlock Text="{Binding PreviewHint}" FontSize="10" Foreground="#AAA3BB" Height="14" TextTrimming="CharacterEllipsis" ToolTip="{Binding PreviewHint}" Margin="0,2,0,0"/>
-    </StackPanel></DataTemplate>
+    </StackPanel>
+      <DataTemplate.Triggers>
+        <DataTrigger Binding="{Binding IsDirectory}" Value="True"><Setter TargetName="MediaBadge" Property="Visibility" Value="Visible"/></DataTrigger>
+        <DataTrigger Binding="{Binding IsVideo}" Value="True"><Setter TargetName="MediaBadge" Property="Visibility" Value="Visible"/></DataTrigger>
+        <DataTrigger Binding="{Binding Preview}" Value="{x:Null}"><Setter TargetName="MediaBadge" Property="Visibility" Value="Collapsed"/></DataTrigger>
+      </DataTemplate.Triggers>
+    </DataTemplate>
     <DataTemplate x:Key="DetailsFile">
       <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/><ColumnDefinition Width="96"/><ColumnDefinition Width="158"/></Grid.ColumnDefinitions>

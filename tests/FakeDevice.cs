@@ -76,6 +76,14 @@ class FakeDevice
     [STAThread]
     static int Main(string[] args)
     {
+        if (Path.GetFileNameWithoutExtension(Assembly.GetExecutingAssembly().Location) == "ffplay")
+        {
+            var url = new Uri(args.Last());
+            if (!url.IsLoopback || !args.Contains("-i") || !args.Contains("-window_title")) return 1;
+            using (var player = new System.Net.WebClient { Proxy = null })
+                File.WriteAllBytes(Path.Combine(Storage, "player-received"), player.DownloadData(url));
+            return 0;
+        }
         if (Path.GetFileNameWithoutExtension(Assembly.GetExecutingAssembly().Location) == "adb")
         {
             Console.OutputEncoding = new UTF8Encoding(false);
@@ -97,6 +105,40 @@ class FakeDevice
             int pull = Array.IndexOf(args, "pull"), push = Array.IndexOf(args, "push");
             if (Array.IndexOf(args, "exec-out") >= 0)
             {
+                if (args[3].StartsWith("dd if="))
+                {
+                    var parts = Regex.Match(args[3], @"^dd if=(.+) bs=65536 skip=(\d+) count=(\d+) 2>/dev/null$");
+                    if (!parts.Success) return 1;
+                    string path = Local(LastShellArgument(parts.Groups[1].Value));
+                    using (var file = File.OpenRead(path))
+                    {
+                        file.Position = long.Parse(parts.Groups[2].Value) * 65536;
+                        var output = Console.OpenStandardOutput();
+                        byte[] block = new byte[65536];
+                        long count = long.Parse(parts.Groups[3].Value);
+                        while (count-- > 0)
+                        {
+                            int n = file.Read(block, 0, block.Length);
+                            if (n == 0) break;
+                            output.Write(block, 0, n);
+                        }
+                    }
+                    return 0;
+                }
+                if (args[3].StartsWith("cat -- "))
+                {
+                    string command = args[3];
+                    string path = Local(LastShellArgument(command.Substring(0, command.IndexOf(" 2>/dev/null", StringComparison.Ordinal))));
+                    var output = Console.OpenStandardOutput();
+                    if (!File.Exists(path)) { output.WriteByte((byte)'0'); return 0; }
+                    using (var file = File.OpenRead(path))
+                    {
+                        if (Path.GetFileName(path) == "corrupt-in-transit.bin") output.WriteByte((byte)(file.ReadByte() ^ 1));
+                        file.CopyTo(output);
+                    }
+                    output.WriteByte((byte)(path.EndsWith("read-error.mp4") ? '0' : '1'));
+                    return 0;
+                }
                 byte[] bytes = File.ReadAllBytes(Path.Combine(Storage, "screenshot.png"));
                 using (var output = Console.OpenStandardOutput()) output.Write(bytes, 0, bytes.Length);
                 return 0;
@@ -117,26 +159,20 @@ class FakeDevice
                 if (File.Exists(Path.Combine(Storage, "send-second-phone"))) File.WriteAllText(Path.Combine(Storage, "last-send-target"), args[1]);
                 return 0;
             }
+            if (args.Length > 3 && args[2] == "exec-in" && args[3].StartsWith("cat > "))
+            {
+                using (var file = File.Create(Local(LastShellArgument(args[3])))) Console.OpenStandardInput().CopyTo(file);
+                return 0;
+            }
             if (args.Length > 3 && args[2] == "shell")
             {
                 string command = args[3];
-                if (command == "-T")
+                if (command == "-T") return 1; // Text-mode adb shell is unsuitable for binary files.
+                if (command.Contains("app_process / VideoThumbnail "))
                 {
-                    string path = Local(LastShellArgument(args[4]));
-                    if (args[4].StartsWith("cat > "))
-                    {
-                        using (var file = File.Create(path)) Console.OpenStandardInput().CopyTo(file);
-                    }
-                    else
-                    {
-                        if (!File.Exists(path)) return 1;
-                        using (var file = File.OpenRead(path))
-                        {
-                            var output = Console.OpenStandardOutput();
-                            if (Path.GetFileName(path) == "corrupt-in-transit.bin") output.WriteByte((byte)(file.ReadByte() ^ 1));
-                            file.CopyTo(output);
-                        }
-                    }
+                    string path = Local(LastShellArgument(command.Substring(command.IndexOf("app_process / VideoThumbnail ", StringComparison.Ordinal))));
+                    if (!File.Exists(path) || path.EndsWith("broken.mp4")) return 1;
+                    Console.WriteLine(Convert.ToBase64String(File.ReadAllBytes(Path.Combine(Storage, "preview.jpg"))));
                     return 0;
                 }
                 if (command.StartsWith("sha256sum < "))

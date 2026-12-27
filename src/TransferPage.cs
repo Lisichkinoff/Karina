@@ -34,6 +34,7 @@ namespace Karina
         GalleryPanel gallery;
         readonly PhotoImages thumbnails = new PhotoImages();
         PhotoViewer viewer;
+        CancellationTokenSource playback;
         bool previewUpdatePending;
         List<RemoteEntry> onScreen = new List<RemoteEntry>();
         bool Details { get { return Get<ComboBox>("RemoteView").SelectedIndex == 1; } }
@@ -110,7 +111,7 @@ namespace Karina
                 startDrag = null;
                 e.Handled = true;
                 if (item.IsDirectory) await Load(item.Path);
-                else if (FileTransfer.IsImage(item.Name)) OpenPhoto(item);
+                else OpenMedia(item);
             };
             Get<Button>("ReceiveClipboard").Click += async (s, e) => await Receive(true);
             Get<Button>("ReceiveSave").Click += async (s, e) => await Receive(false);
@@ -177,6 +178,7 @@ namespace Karina
                 else
                 {
                     if (previews != null) previews.Cancel();
+                    if (playback != null) playback.Cancel();
                     if (viewer != null) viewer.Close();
                 }
             };
@@ -346,10 +348,53 @@ namespace Karina
             UpdatePreview();
         }
 
-        void OpenPhoto(RemoteEntry item)
+        void OpenMedia(RemoteEntry item)
         {
+            if (!item.CanPreview || item.IsDirectory) return;
+            if (playback != null) playback.Cancel();
             if (viewer != null) viewer.Close();
             if (previews != null) previews.Cancel();
+            if (item.IsVideo) PlayVideo(item);
+            else OpenPhoto(item);
+        }
+
+        async void PlayVideo(RemoteEntry item)
+        {
+            using (var pending = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token))
+            {
+                playback = pending;
+                string controls = Localization.Text("Пробел — пауза · ← → — перемотка · F — на весь экран · Esc — закрыть");
+                ResultTitle(Localization.Text("Просмотр видео"), System.Windows.Media.Brushes.LightGray);
+                Status(controls);
+                try
+                {
+                    using (var stream = await transfer.OpenVideo(item, pending.Token))
+                        await stream.Play(item.Name, pending.Token);
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception error)
+                {
+                    System.Diagnostics.Trace.WriteLine(error);
+                    if (playback == pending && !pending.IsCancellationRequested && !busy)
+                    {
+                        ResultTitle(Localization.Text("Не получилось"), System.Windows.Media.Brushes.LightSalmon);
+                        Status(Localization.Text("Не удалось воспроизвести видео. Проверьте подключение к телефону и формат файла."));
+                    }
+                }
+                finally
+                {
+                    if (playback == pending)
+                    {
+                        playback = null;
+                        if (!closed && Get<TextBlock>("TransferStatus").Text == controls) Status("");
+                        SchedulePreviews();
+                    }
+                }
+            }
+        }
+
+        void OpenPhoto(RemoteEntry item)
+        {
             var reader = transfer.CreateSession();
             reader.Flow = new TransferFlow(sync.Bandwidth);
             viewer = new PhotoViewer(owner, reader, thumbnails, filtered, item, () => {
@@ -367,7 +412,7 @@ namespace Karina
             Content.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
             {
                 previewUpdatePending = false;
-                if (closed || busy || viewer != null || !Get<ListBox>("RemoteFiles").IsVisible) return;
+                if (closed || busy || viewer != null || playback != null || !Get<ListBox>("RemoteFiles").IsVisible) return;
                 int first = gallery == null || Details ? filtered.Count : Math.Min(gallery.First, filtered.Count);
                 var visible = first == filtered.Count ? new List<RemoteEntry>() :
                     filtered.GetRange(first, Math.Min(gallery.Count, filtered.Count - first));
@@ -375,7 +420,7 @@ namespace Karina
                 {
                     if (previews != null && !visible.Contains(previewing)) previews.Cancel();
                     onScreen = visible;
-                    foreach (var item in visible.Where(i => !i.IsDirectory && FileTransfer.IsImage(i.Name)))
+                    foreach (var item in visible.Where(i => i.CanPreview))
                         thumbnails.Find(item);
                     UpdatePreview();
                 }
@@ -400,9 +445,9 @@ namespace Karina
                         using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(source.Token))
                         {
                             timeout.CancelAfter(8000);
-                            byte[] bytes = await transfer.ReadPreview(entry.Path, timeout.Token, listedBytes: entry.Bytes);
+                            byte[] bytes = await transfer.ReadGalleryPreview(entry, timeout.Token);
                             source.Token.ThrowIfCancellationRequested();
-                            if (bytes == null) { entry.PreviewHint = Localization.Text("Без превью · доступен оригинал"); continue; }
+                            if (bytes == null) { entry.PreviewHint = Localization.Text(entry.IsDirectory ? "Папка" : "Без превью · доступен оригинал"); continue; }
                             var image = await Task.Run(() =>
                             {
                                 using (var stream = new MemoryStream(bytes))
@@ -413,8 +458,8 @@ namespace Karina
                             if (Selected == entry) UpdatePreview();
                         }
                     }
-                    catch (OperationCanceledException) { if (source.IsCancellationRequested) break; entry.PreviewHint = Localization.Text("Превью не загружено"); }
-                    catch (Exception) { if (source.IsCancellationRequested) break; entry.PreviewHint = Localization.Text("Без превью · доступен оригинал"); }
+                    catch (OperationCanceledException) { if (source.IsCancellationRequested) break; entry.PreviewHint = Localization.Text(entry.IsDirectory ? "Папка" : "Превью не загружено"); }
+                    catch (Exception) { if (source.IsCancellationRequested) break; entry.PreviewHint = Localization.Text(entry.IsDirectory ? "Папка" : "Без превью · доступен оригинал"); }
                 }
             }
             catch (OperationCanceledException) { }

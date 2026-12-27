@@ -495,6 +495,10 @@ class DesktopTests
                 doubleClick();
                 await Until(() => remotePath.Text == galleryRoot + "/Альбом" && galleryList.IsEnabled);
                 var emptyBackground = ListBackground(galleryList);
+                var videoFrame = new JpegBitmapEncoder();
+                videoFrame.Frames.Add(BitmapFrame.Create(testImage));
+                using (var jpeg = File.Create(Path.Combine(storage, "preview.jpg"))) videoFrame.Save(jpeg);
+                File.WriteAllBytes(Path.Combine(galleryPath, "Альбом", "01.mp4"), new byte[] { 10, 26, 13 });
                 ((System.Windows.Controls.Button)fileView.FindName("RemoteUp")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 Check(!galleryList.IsEnabled && ListBackground(galleryList).SequenceEqual(emptyBackground),
                     "Navigating up keeps the gallery background dark while the file list is loading");
@@ -506,6 +510,21 @@ class DesktopTests
                     foreach (RemoteEntry entry in galleryList.Items.Cast<RemoteEntry>().Take(15)) Console.Error.WriteLine(entry.Name + " | " + entry.PreviewHint);
                     Snapshot(window, "gallery-failed.png"); throw;
                 }
+                galleryList.SelectedIndex = 1;
+                var albumTile = (RemoteEntry)galleryList.Items[0];
+                Check(albumTile.IsDirectory && albumTile.Preview != null && albumTile.Preview.IsFrozen &&
+                    albumTile.PreviewHint == "Папка", "Gallery displays a video cover and retains the folder label");
+                string played = Path.Combine(storage, "player-received");
+                File.Delete(played);
+                galleryList.SelectedIndex = 0;
+                doubleClick();
+                await Until(() => remotePath.Text == galleryRoot + "/Альбом" && galleryList.IsEnabled);
+                galleryList.SelectedIndex = 0;
+                doubleClick();
+                await Until(() => File.Exists(played) && Field<CancellationTokenSource>(fileDialog, "playback") == null);
+                Check(File.ReadAllBytes(played).SequenceEqual(new byte[] { 10, 26, 13 }), "Double-click streams the selected video through a loopback URL");
+                ((System.Windows.Controls.Button)fileView.FindName("RemoteUp")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                await Until(() => remotePath.Text == galleryRoot && galleryList.IsEnabled && ((RemoteEntry)galleryList.Items[1]).Preview != null);
                 galleryList.SelectedIndex = 1;
                 var firstPhoto = (RemoteEntry)galleryList.Items[1];
                 var firstPreview = firstPhoto.Preview;

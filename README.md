@@ -2,7 +2,7 @@
 
 Karina mirrors your Android or iPhone screen on Windows, turns an Android device into a second monitor, and transfers files between Android and your PC over USB or Wi-Fi.
 
-[Windows installer](https://github.com/Lisichkinoff/Karina/releases/download/v0.13.0/Karina-0.13.0-Setup-win64.exe) · [Portable version](https://github.com/Lisichkinoff/Karina/releases/download/v0.13.0/Karina-0.13.0-win64.zip) · [Android APK 0.12.0](https://github.com/Lisichkinoff/Karina/releases/download/v0.13.0/Karina-0.12.0.apk) · [All releases](https://github.com/Lisichkinoff/Karina/releases) · [SHA-256](https://github.com/Lisichkinoff/Karina/releases/download/v0.13.0/SHA256SUMS.txt)
+[Windows installer](https://github.com/Lisichkinoff/Karina/releases/download/v0.13.1/Karina-0.13.1-Setup-win64.exe) · [Portable version](https://github.com/Lisichkinoff/Karina/releases/download/v0.13.1/Karina-0.13.1-win64.zip) · [Android APK 0.12.0](https://github.com/Lisichkinoff/Karina/releases/download/v0.13.1/Karina-0.12.0.apk) · [All releases](https://github.com/Lisichkinoff/Karina/releases) · [SHA-256](https://github.com/Lisichkinoff/Karina/releases/download/v0.13.1/SHA256SUMS.txt)
 
 ![Karina home screen in English with a connected Android device](docs/images/overview.png)
 
@@ -74,6 +74,10 @@ Open **Log** during a session and select a stream. The chart covers the last 60 
 The event list retains recent connection messages and session summaries while Karina is running. Filter the list by severity, copy it or save it as a text file. Review device names, network addresses and file paths before sharing the log.
 
 ## Photos and files
+
+The gallery requests a small still frame from Android for each visible video. Folder tiles show the first non-hidden file in alphabetical order if it is a supported photo or video. Subfolders are skipped. A folder or video icon remains visible when a thumbnail is unavailable. You can still save the original.
+
+Double-click a video or press Enter to stream it from the connected phone. Karina reads the requested parts over USB or Wi-Fi without creating a local video file. Press Space to pause, Left or Right to seek ten seconds, F for full screen, M to mute, or Esc to close the player. Closing the player or leaving the Files page stops the stream.
 
 Double-click a photo or press Enter to view the original. Left and Right follow the current search and sort order. Double-click the image to switch between fit and 100%, drag to pan, and press Esc to close. Karina keeps up to 128 MiB of recent thumbnails in memory for the active phone. It reuses thumbnails when you scroll back and checks the file size and modification time when a folder is reloaded.
 
