@@ -205,6 +205,7 @@ class DesktopTests
                 CheckSettingsPersistence();
                 await CheckPhotoSync(runtime);
                 await CheckStreamProfiles(runtime);
+                await CheckDeviceManager(runtime);
                 CheckLanguagePersistence();
                 CheckTransferHistoryWithoutDevice();
                 CheckAnnotatedScreenshot();
@@ -1272,6 +1273,93 @@ class DesktopTests
             }
         }
         finally { File.Delete(first); File.Delete(next); File.Delete(movie); }
+    }
+
+    static Button CardAction(DependencyObject root, string tag)
+    {
+        var button = root as Button;
+        if (button != null && Equals(button.Tag, tag)) return button;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var found = CardAction(VisualTreeHelper.GetChild(root, i), tag);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    static async Task CheckDeviceManager(string runtime)
+    {
+        string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, Guid.NewGuid().ToString("N") + ".json");
+        string storage = Path.Combine(runtime, "Storage");
+        string unplug = Path.Combine(storage, "usb-absent"), drop = Path.Combine(storage, "disconnect-mirror");
+        string advertise = Path.Combine(storage, "new-service"), wifi = Path.Combine(storage, "wifi-return");
+        File.WriteAllText(path, "{\"AutoTray\":false,\"DeviceProfiles\":{\"wifi/TEST-PHONE\":{\"FrameRate\":3,\"Audio\":false},\"usb/TEST-PHONE\":{\"FrameRate\":1}}}");
+        var app = new Karina.App("Local\\Karina.Tests." + Guid.NewGuid().ToString("N"), false, path);
+        Set(app, "runtime", runtime);
+        Invoke(app, "Initialize");
+        var window = Field<Window>(app, "window");
+        Action<string> click = name => ((Button)window.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var cards = (ItemsControl)window.FindName("PhoneCards");
+        try
+        {
+            window.Show();
+            click("DevicesNav");
+            await Until(() => cards.Items.Count == 1 && ((PhoneCard)cards.Items[0]).Details.Contains("84%"));
+            Snapshot(window, "main-devices.png");
+            CardAction(cards, "edit").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            ((TextBox)window.FindName("PhoneName")).Text = "Fixture phone";
+            ((CheckBox)window.FindName("PhoneFavorite")).IsChecked = true;
+            ((CheckBox)window.FindName("PhoneSwitch")).IsChecked = true;
+            ((CheckBox)window.FindName("PhoneUsb")).IsChecked = true;
+            Snapshot(window, "device-preferences.png");
+            click("SavePhone");
+            window.UpdateLayout();
+            Check(((PhoneCard)cards.Items[0]).Title == "★  Fixture phone", "Device card shows saved custom name, favorite and battery data");
+            CardAction(cards, "primary").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => CurrentMirror(app) != null && CurrentMirror(app).Started && !Field<bool>(app, "starting"));
+            Check(CurrentMirror(app).FpsLimit == 30, "One click on the device card starts the USB profile");
+            File.WriteAllText(unplug, "");
+            File.WriteAllText(advertise, "");
+            File.WriteAllText(drop, "");
+            await Until(() => CurrentMirror(app) == null);
+            File.Delete(drop);
+            await Until(() => CurrentMirror(app) != null && CurrentMirror(app).Started && !Field<bool>(app, "starting"));
+            Check(CurrentMirror(app).Device.Serial == "192.168.1.20:40001" && CurrentMirror(app).FpsLimit == 90 && !CurrentMirror(app).AudioEnabled,
+                "Unplugging USB discovers the changed Wi-Fi port through mDNS, verifies identity and applies Wi-Fi FPS and audio");
+            File.Delete(unplug);
+            await Until(() => CurrentMirror(app) != null && !CurrentMirror(app).Device.Wireless && CurrentMirror(app).Started);
+            Check(CurrentMirror(app).FpsLimit == 30 && Mirrors(app).Count == 1, "Returning USB restores one mirror and the correct USB profile");
+            click("StopButton");
+            await Until(() => CurrentMirror(app) == null);
+            var restart = new Karina.App("Local\\Karina.Tests." + Guid.NewGuid().ToString("N"), false, path);
+            Invoke(restart, "Initialize");
+            var saved = Field<Dictionary<string, SavedPhone>>(restart, "phones")["TEST-PHONE"];
+            Check(saved.Favorite && saved.Name == "Fixture phone" && saved.Address == "192.168.1.20:40001" && saved.PreferUsb,
+                "Saved identity, endpoint and switching preferences survive restart");
+            Field<Window>(restart, "window").Close();
+            File.WriteAllText(unplug, "");
+            File.Delete(wifi);
+            click("DevicesNav");
+            await Until(() => cards.Items.Count == 1 && ((PhoneCard)cards.Items[0]).Device == null && !Field<bool>(app, "scanningPhones"));
+            window.UpdateLayout();
+            CardAction(cards, "primary").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => File.Exists(wifi) && !Field<bool>(app, "networkBusy"));
+            Check(CurrentMirror(app) == null && Field<string>(app, "streamProfileIdentity") == "TEST-PHONE" &&
+                ((ComboBox)window.FindName("FrameRate")).SelectedIndex == 3, "One-click reconnect restores the Wi-Fi profile without starting video");
+            await Until(() => !Field<bool>(app, "scanningPhones"));
+            File.Delete(wifi);
+            Field<Dictionary<string, SavedPhone>>(app, "phones")["TEST-PHONE"].AutoConnect = true;
+            click("DevicesNav");
+            await Until(() => File.Exists(wifi) && !Field<bool>(app, "scanningPhones"));
+            Check(CurrentMirror(app) == null, "Automatic connection finds a saved phone without launching a mirror");
+        }
+        finally
+        {
+            Set(app, "exitRequested", true);
+            window.Close();
+            foreach (string file in new[] { unplug, drop, advertise, wifi, path }) File.Delete(file);
+        }
+        await Until(() => !window.IsVisible);
     }
 
     static async Task CheckStreamProfiles(string runtime)

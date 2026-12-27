@@ -14,12 +14,13 @@ namespace Karina
     public sealed class Device
     {
         public string Serial { get; set; }
+        internal string TransportId;
         public string State { get; set; }
         public string Model { get; set; }
         public bool Wireless { get; set; }
         public bool Ready { get { return State == "device"; } }
         public string Label { get { return Model + "  ·  " + (Wireless ? "Wi-Fi" : "USB") + (Ready ? "" : "  ·  " + (State == "unauthorized" ? Localization.Text("разрешите доступ") : State == "offline" ? Localization.Text("не в сети") : State)); } }
-        internal bool SameConnection(Device other) { return other != null && Serial == other.Serial && Wireless == other.Wireless; }
+        internal bool SameConnection(Device other) { return other != null && Serial == other.Serial && Wireless == other.Wireless && TransportId == other.TransportId; }
     }
 
     internal sealed class VideoEncoder
@@ -92,7 +93,8 @@ namespace Karina
                 if (parts.Length < 2 || line.StartsWith("List ") || line.StartsWith("*")) continue;
                 if (parts[1] != "device" && parts[1] != "offline" && parts[1] != "unauthorized" && parts[1] != "no") continue;
                 var model = parts.FirstOrDefault(p => p.StartsWith("model:"));
-                result.Add(new Device { Serial = parts[0], State = parts[1], Model = model == null ? parts[0] : model.Substring(6).Replace('_', ' '), Wireless = parts[0].Contains(":") || parts[0].Contains("._adb") });
+                result.Add(new Device { Serial = parts[0], State = parts[1], TransportId = parts.FirstOrDefault(p => p.StartsWith("transport_id:")),
+                    Model = model == null ? parts[0] : model.Substring(6).Replace('_', ' '), Wireless = parts[0].Contains(":") || parts[0].Contains("._adb") });
             }
             return result;
         }

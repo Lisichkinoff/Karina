@@ -186,6 +186,11 @@ namespace Karina
 
         internal async Task<string> FolderKey(CancellationToken token)
         {
+            return await VerifiedSerial(token) ?? serial;
+        }
+
+        internal async Task<string> VerifiedSerial(CancellationToken token)
+        {
             if (folderKey != null) return folderKey;
             string identity = null;
             try
@@ -197,7 +202,7 @@ namespace Karina
             }
             catch (TimeoutException) { }
             if (identity != null) folderKey = identity;
-            return identity ?? serial;
+            return identity;
         }
 
         public Task<string> Pull(string remote, string destination, CancellationToken token, bool replaceExisting = false,

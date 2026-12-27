@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
@@ -24,9 +26,15 @@ namespace Karina
         Rect restoreBounds;
         WindowState restoreState;
         bool fullscreen, finished, landscape;
+        double videoRatio;
+        readonly string layoutPath;
+        readonly Func<bool> remember;
 
-        internal IPhoneStreamWindow(Window setup, IPhoneMirrorEngine.CaptureStatus state, Action stop, Action capture, Action annotate, bool owned)
+        internal IPhoneStreamWindow(Window setup, IPhoneMirrorEngine.CaptureStatus state, Action stop, Action capture, Action annotate, bool owned,
+            string layoutPath, Func<bool> remember)
         {
+            this.layoutPath = layoutPath;
+            this.remember = remember;
             window = LocalizedXaml.Load<Window>("IPhoneStreamWindow.xaml");
             window.Resources.MergedDictionaries.Add(setup.Resources);
             window.Icon = setup.Icon;
@@ -37,8 +45,10 @@ namespace Karina
             status = (TextBlock)window.FindName("StreamStatus");
             video.Child = preview;
             landscape = state.Width > state.Height;
+            videoRatio = state.Width / (double)state.Height;
             var work = WorkArea(new WindowInteropHelper(setup).Handle);
             FitVideo(state.Width, state.Height, work, Math.Min(660, work.Height - 80));
+            RestorePlacement(setup);
 
             var pin = Button("Pin");
             pin.Click += (s, e) =>
@@ -98,9 +108,11 @@ namespace Karina
             string text = "iPhone · " + rate;
             if (status.Text != text) status.Text = text;
             status.ToolTip = state.Width + " × " + state.Height + " · " + rate + Localization.Text(" на входе");
-            bool rotated = (state.Width > state.Height) != landscape;
-            if (window.WindowState != WindowState.Normal || fullscreen || !rotated || state.Width == 0 || state.Height == 0) return;
-            landscape = !landscape;
+            if (window.WindowState != WindowState.Normal || fullscreen || state.Width == 0 || state.Height == 0) return;
+            double ratio = state.Width / (double)state.Height;
+            if (Math.Abs(ratio / videoRatio - 1) < 0.025) return;
+            videoRatio = ratio;
+            landscape = state.Width > state.Height;
             var handle = new WindowInteropHelper(window).Handle;
             FitVideo(state.Width, state.Height, WorkArea(handle), Math.Max(video.ActualWidth, video.ActualHeight));
         }
@@ -120,8 +132,49 @@ namespace Karina
         {
             if (finished) return;
             finished = true;
+            SavePlacement();
             try { window.Close(); }
             finally { preview.Dispose(); }
+        }
+
+        void SavePlacement()
+        {
+            if (layoutPath == null || !remember()) return;
+            try
+            {
+                var bounds = fullscreen ? restoreBounds : window.RestoreBounds;
+                if (bounds.IsEmpty || bounds.Width < window.MinWidth || bounds.Height < window.MinHeight) return;
+                var screen = System.Windows.Forms.Screen.FromHandle(new WindowInteropHelper(window).Handle);
+                var work = WorkArea(new WindowInteropHelper(window).Handle);
+                StreamSettings.Save(layoutPath, new Dictionary<string, object> {
+                    { "Display", screen.DeviceName }, { "X", (int)(bounds.Left - work.Left) }, { "Y", (int)(bounds.Top - work.Top) },
+                    { "Width", (int)bounds.Width }, { "Height", (int)bounds.Height }, { "Landscape", landscape }
+                });
+            }
+            catch (Exception error) { Trace.WriteLine(error); }
+        }
+
+        void RestorePlacement(Window setup)
+        {
+            if (layoutPath == null || !remember()) return;
+            try
+            {
+                var layout = StreamSettings.Load(layoutPath);
+                if (layout.Count == 0) return;
+                var handle = new WindowInteropHelper(setup).Handle;
+                var screen = Array.Find(System.Windows.Forms.Screen.AllScreens, s => s.DeviceName == (string)layout["Display"])
+                    ?? System.Windows.Forms.Screen.FromHandle(handle);
+                var work = WorkArea(handle, screen);
+                int x = (int)layout["X"], y = (int)layout["Y"];
+                if ((bool)layout["Landscape"] == landscape)
+                {
+                    window.Width = Math.Max(window.MinWidth, Math.Min(work.Width, (int)layout["Width"]));
+                    window.Height = Math.Max(window.MinHeight, Math.Min(work.Height, (int)layout["Height"]));
+                }
+                window.Left = Math.Max(work.Left, Math.Min(work.Right - window.Width, work.Left + x));
+                window.Top = Math.Max(work.Top, Math.Min(work.Bottom - window.Height, work.Top + y));
+            }
+            catch (Exception error) { Trace.WriteLine(error); }
         }
 
         void FitVideo(uint width, uint height, Rect work, double longEdge)
@@ -169,9 +222,9 @@ namespace Karina
             SetWindowPos(handle, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height, 0x0004);
         }
 
-        static Rect WorkArea(IntPtr handle)
+        static Rect WorkArea(IntPtr handle, System.Windows.Forms.Screen screen = null)
         {
-            var area = System.Windows.Forms.Screen.FromHandle(handle).WorkingArea;
+            var area = (screen ?? System.Windows.Forms.Screen.FromHandle(handle)).WorkingArea;
             var scale = HwndSource.FromHwnd(handle).CompositionTarget.TransformFromDevice;
             return new Rect(scale.Transform(new Point(area.Left, area.Top)), scale.Transform(new Point(area.Right, area.Bottom)));
         }

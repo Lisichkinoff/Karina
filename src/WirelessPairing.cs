@@ -45,6 +45,7 @@ namespace Karina
         readonly Func<string[], CancellationToken, Task<CommandResult>> execute;
         readonly Func<CancellationToken, Task> pause;
         readonly Action<string> log;
+        string connectionError;
         public WirelessPairing(string adb, Action<string> log = null, int connectTimeout = 5000) : this((args, token) =>
             args[0] == "pair" ? AdbPairing.Run(adb, args, token) : Commands.RunCancellable(adb,
             args[0] == "connect" ? connectTimeout : 2000, token, args), token => Task.Delay(450, token), log) { }
@@ -185,6 +186,7 @@ namespace Karina
         {
             endpoint = Protocol.Endpoint(endpoint);
             var connected = await execute(new[] { "connect", endpoint }, cancellation);
+            connectionError = connected.Combined;
             log("ADB connect " + endpoint + " · " + connected.Combined);
             // A lost CLI response can still leave a usable transport.
             if (!ProtocolFault(connected) && (connected.ExitCode != 0 ||
@@ -193,6 +195,7 @@ namespace Karina
             {
                 if (i > 0) await pause(cancellation);
                 var state = await execute(new[] { "-s", endpoint, "get-state" }, cancellation);
+                connectionError = state.Combined;
                 if (state.ExitCode == 0 && state.Output.Trim() == "device") return true;
                 if (i == 2) log("ADB get-state " + endpoint + " · " + state.Combined);
             }
@@ -218,7 +221,7 @@ namespace Karina
                 endpoint = addresses[0];
             }
             if (!await Connect(endpoint, cancellation))
-                throw new InvalidOperationException(Localization.Text("Подключение не подтверждено. Проверьте адрес на главной странице беспроводной отладки и сопряжение с ПК."));
+                throw new InvalidOperationException(SavedPhone.Diagnose(connectionError));
             return new PairingResult { Connected = true, Address = endpoint, Serial = endpoint };
         }
 

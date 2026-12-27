@@ -13,6 +13,10 @@ class DeviceTests
             var samsung = DeviceCapabilities.Parse("[ro.product.manufacturer]: [Samsung]\n[ro.product.model]: [Galaxy test]\n[ro.build.version.sdk]: [35]\n[ro.build.version.release]: [15]\n", "Physical size: 1440x3120", "mDisplayInfo=DisplayInfo{displayId 0, renderFrameRate 120.0, modes [{fps=60.0}, {fps=120.0}]}\n");
             Check(samsung.Model == "Galaxy test" && samsung.Manufacturer == "Samsung" && samsung.ApiLevel == 35 && samsung.AndroidVersion == "15", "Phone identity and Android version come from reported properties");
             Check(samsung.Width == 1440 && samsung.Height == 3120 && samsung.RefreshRate == 120, "Native display size and active reported rate are parsed");
+            samsung.UpdateVitals("  level: 42\r\n  scale: 50\r\n  status: 2\r\n  temperature: 320\r\n/dev/block/dm-3 8388608 4194304 4194304 50% /data\r\n");
+            Check(samsung.Power == "Заряд 84% · Заряжается · 32 °C" && samsung.Storage == "Свободно 4 ГиБ", "Battery scale, charging, tenths of degrees and data partition free space");
+            samsung.UpdateVitals("  level: 140\n  temperature: 9999\nPermission denied");
+            Check(samsung.Power == "" && samsung.Storage == "", "Unavailable or invalid vitals never retain stale readings");
             var xiaomi = DeviceCapabilities.Parse("[ro.product.manufacturer]: [Xiaomi]\r\n[ro.product.model]: [Test model]\r\n", "Physical size: 1440x3200\nOverride size: 1080x2400\n", "DisplayInfo{displayId=0, renderFrameRate=144.0}");
             Check(xiaomi.Model == "Test model" && xiaomi.Manufacturer == "Xiaomi" && xiaomi.Width == 1080 && xiaomi.Height == 2400 && xiaomi.RefreshRate == 144, "Manufacturer variants and an active resolution override are supported");
             var old = DeviceCapabilities.Parse("[ro.product.model]: [Older phone]\n[ro.build.version.sdk]: [29]", "", "DisplayInfo{displayId 0, modes [{fps=60.0}, {fps=240.0}]}");

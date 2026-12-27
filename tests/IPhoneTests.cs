@@ -73,6 +73,7 @@ class IPhoneTests
                     Marshal.SizeOf(typeof(IPhoneMirrorEngine.CaptureStatus)) == 464, "Native API 18 layouts match the x64 header");
                 var engine = new FakeEngine();
                 var dialog = new IPhoneMirrorDialog(engine);
+                dialog.LayoutPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "iphone-" + Guid.NewGuid().ToString("N") + ".json");
                 string streamName = null;
                 int? journalFps = null;
                 dialog.Statistics = (name, dimensions, fps) => { streamName = name; journalFps = fps; };
@@ -101,6 +102,9 @@ class IPhoneTests
                 Check(engine.InitializeCalls == 1 && engine.UsbCalls == 0, "AirPlay starts without probing any USB driver");
                 await Until(() => Get<Button>(window, "Network").IsEnabled);
                 Check(Get<Button>(window, "Network").IsEnabled, "Network setup remains accessible while waiting for a phone");
+                engine.Listening = false;
+                await Until(() => engine.Listening);
+                Check(engine.InitializeCalls == 1, "A stopped AirPlay receiver restarts without reinitializing USB");
 
                 engine.WirelessDevice = true;
                 await Until(() => engine.HasSession && engine.FrameChecks > 0);
@@ -181,14 +185,32 @@ class IPhoneTests
                 usbWindow.Close();
                 await Until(() => !usbWindow.IsVisible && Get<Button>(window, "Start").IsEnabled);
                 Check(!engine.HasSession && window.IsVisible, "Closing the video stops USB and restores connection controls");
-                Get<CheckBox>(window, "UsbCompatibility").IsChecked = true;
-                Click(window, "Start");
+                await dialog.ConnectSavedUsb("different", true);
+                Check(!engine.HasSession && Get<ComboBox>(window, "Devices").SelectedIndex < 0, "A saved iPhone card never starts a different USB device");
+                await dialog.ConnectSavedUsb("test", true);
                 await Until(() => Get<TextBlock>(window, "Status").Text.Contains("iPhone подключён"));
                 Check(engine.LastUsbCompatibility, "The optional lighter USB mode reaches the capture engine");
+                var previous = window.OwnedWindows.Cast<Window>().Single();
+                previous.Width = 544;
+                previous.Height = 306;
+                previous.UpdateLayout();
+                engine.UsbId = "other";
+                engine.Disconnected = true;
+                await Until(() => !engine.HasSession && !previous.IsVisible);
+                engine.Disconnected = false;
+                int previousChecks = engine.UsbCalls;
+                await Until(() => engine.UsbCalls > previousChecks);
+                Check(!engine.HasSession && Get<Button>(window, "Stop").IsEnabled, "USB recovery ignores a different iPhone and can be stopped");
+                engine.UsbId = "test";
+                await Until(() => engine.HasSession && window.OwnedWindows.Count == 1 && Get<TextBlock>(window, "Status").Text.Contains("iPhone подключён"));
+                var restored = window.OwnedWindows.Cast<Window>().Single();
+                Check(engine.LastUsbCompatibility && Math.Abs(restored.Width - 544) <= 1 && Math.Abs(restored.Height - 306) <= 1,
+                    "USB resumes only the previous phone with its compatibility mode and saved window bounds");
                 bool closed = false;
                 window.Closed += (s, e) => closed = true;
                 Click(window, "CloseButton");
                 await Until(() => closed);
+                File.Delete(dialog.LayoutPath);
                 Check(engine.Disposed && !engine.HasSession && engine.PreviewAliveOnStop,
                     "Closing waits for native cleanup before destroying preview");
 
@@ -225,6 +247,7 @@ class IPhoneTests
         public readonly ManualResetEventSlim AttachGate = new ManualResetEventSlim();
         public readonly ManualResetEventSlim InitializeGate = new ManualResetEventSlim();
         public bool HasSession { get; private set; }
+        public string UsbId = "test";
         public string DriverTool { get { return "unused.exe"; } }
         public void Initialize()
         {
@@ -235,10 +258,10 @@ class IPhoneTests
         {
             if (!wifi) { UsbCalls++; MetadataRefresh = refresh; }
             return wifi && !WirelessDevice ? new IPhoneMirrorEngine.Device[0] :
-                new[] { new IPhoneMirrorEngine.Device { Id = "test", Name = "Test iPhone", UsbConnected = wifi ? 0 : 1 } };
+                new[] { new IPhoneMirrorEngine.Device { Id = wifi ? "test" : UsbId, Name = "Test iPhone", UsbConnected = wifi ? 0 : 1 } };
         }
         public void Listen() { Listening = true; }
-        public bool ReceiverReady() { return Listening; }
+        public bool ReceiverReady() { if (!Listening) throw new IOException("Fixture receiver stopped"); return true; }
         public void Start(IPhoneMirrorEngine.Device device, bool wifi, bool usbCompatibility)
         {
             LastStartWireless = wifi;

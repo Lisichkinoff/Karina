@@ -1,0 +1,12 @@
+{
+  "ru": [
+    "В разделе «Устройства» можно назвать телефон, добавить его в избранное и открыть трансляцию или файлы.",
+    "Karina ищет знакомый Android по Wi-Fi и проверяет его серийный номер. В настройках устройства можно включить переход с USB на Wi-Fi и обратно.",
+    "При обрыве USB Karina ищет тот же iPhone. Окно трансляции запоминает размер и положение."
+  ],
+  "en": [
+    "Name and favorite phones in Devices, then start mirroring or open files from a device card.",
+    "Karina looks for saved Android phones over Wi-Fi and checks their serial numbers. Enable switching between USB and Wi-Fi in device settings.",
+    "Karina looks for the same iPhone after a USB disconnect. The mirror window remembers its size and position."
+  ]
+}

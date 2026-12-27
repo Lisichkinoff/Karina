@@ -204,6 +204,11 @@ class FakeDevice
                     return 0;
                 }
                 if (command == "ip -o -4 addr show") { Console.WriteLine("1: lo inet 127.0.0.1/8\n4: wlan0 inet 192.168.1.20/24 brd 192.168.1.255"); return 0; }
+                if (command == "dumpsys battery; df -k /data")
+                {
+                    Console.WriteLine("  level: 84\n  scale: 100\n  status: 2\n  temperature: 320\n/dev/dm-3 100000000 10000000 88080384 12% /data");
+                    return 0;
+                }
                 if (command == "getprop ro.serialno")
                 {
                     bool changed = File.Exists(Path.Combine(Storage, "wifi-return"));
@@ -291,12 +296,22 @@ class FakeDevice
                 if (command.StartsWith("am broadcast ")) return 0;
             }
             if (args.Contains("tcpip")) { File.WriteAllText(Path.Combine(Storage, "wifi-enabled"), "test only"); Console.WriteLine("restarting in TCP mode port: 5555"); return 0; }
-            if (args.Length > 0 && args[0] == "connect") { Console.WriteLine("connected to " + args[1]); return 0; }
+            if (args.Length > 0 && args[0] == "mdns" && File.Exists(Path.Combine(Storage, "new-service")))
+            {
+                Console.WriteLine("adb-TEST-PHONE-abc _adb-tls-connect._tcp. 192.168.1.20:40001");
+                return 0;
+            }
+            if (args.Length > 0 && args[0] == "connect")
+            {
+                if (args[1] == "192.168.1.20:40001" && File.Exists(Path.Combine(Storage, "new-service")))
+                    File.WriteAllText(Path.Combine(Storage, "wifi-return"), "connected");
+                Console.WriteLine("connected to " + args[1]); return 0;
+            }
             if (args.Contains("get-state")) { Console.WriteLine("device"); return 0; }
             if (args.Length > 0 && args[0] == "devices")
             {
                 string usbState = File.Exists(Path.Combine(Storage, "usb-unauthorized")) ? "unauthorized" : "device";
-                Console.WriteLine("List of devices attached\nTEST-PHONE " + usbState + " usb:1-1 model:Galaxy_S24 device:generic"
+                Console.WriteLine("List of devices attached" + (File.Exists(Path.Combine(Storage, "usb-absent")) ? "" : "\nTEST-PHONE " + usbState + " usb:1-1 model:Galaxy_S24 device:generic")
                     + (File.Exists(Path.Combine(Storage, "wifi-enabled")) ? "\n192.168.1.20:5555 device model:Galaxy_S24" : "")
                     + (File.Exists(Path.Combine(Storage, "wifi-return")) ? "\n192.168.1.20:5555 device model:Other\n192.168.1.20:40001 device model:Galaxy_S24" : "")
                     + (File.Exists(Path.Combine(Storage, "send-second-phone")) ? "\nSECOND-PHONE device usb:1-2 model:Second_phone" : ""));

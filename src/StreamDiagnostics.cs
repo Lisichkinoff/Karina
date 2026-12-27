@@ -36,8 +36,9 @@ namespace Karina
         double decodeTime, presentTime;
         double? previousTarget;
         double rateTime;
+        double congestionUntil;
 
-        internal bool ReadMirrorTelemetry(string line)
+        internal bool ReadMirrorTelemetry(string line, bool adaptiveWifi = false)
         {
             int pos = line.IndexOf("KARINA_", StringComparison.Ordinal);
             if (pos < 0) return false;
@@ -63,6 +64,9 @@ namespace Karina
             {
                 SentFps = fields.Length == 4 ? (int?)sent : null;
                 double next = target / 1000000.0;
+                // The adaptive encoder cuts its target by 25% after two congested intervals.
+                if (adaptiveWifi && TargetMbps.HasValue && Math.Abs(next - TargetMbps.Value * 0.75) < 0.000002)
+                    congestionUntil = Age.Elapsed.TotalSeconds + 10;
                 if (TargetMbps.HasValue && TargetMbps.Value != next) { previousTarget = TargetMbps; RateChanges++; }
                 TargetMbps = next;
                 Bitrate = measured / 1000000.0;
@@ -129,6 +133,10 @@ namespace Karina
             string line = Decoder ?? "";
             if (DecodeMs.HasValue) line += Localization.Text(" · Декодирование ") + DecodeMs.Value.ToString("0.00") + Localization.Text(" мс");
             if (PresentMs.HasValue) line += Localization.Text(" · Вывод ") + PresentMs.Value.ToString("0.00") + Localization.Text(" мс");
+            if (DecodeMs > 80 || PresentMs > 80)
+                line += Localization.Text(" · Высокая задержка изображения. Уменьшите битрейт или разрешение.");
+            if (Age.Elapsed.TotalSeconds < congestionUntil)
+                line += Environment.NewLine + Localization.Text("Задержки при отправке видео. Уменьшите битрейт или используйте USB.");
             if (previousTarget.HasValue) line += Localization.Text(" · Смен битрейта ") + RateChanges + " (" + previousTarget.Value.ToString("0.##") + " → " + TargetMbps.Value.ToString("0.##") + ")";
             if (rendered+lost > 0) line += Localization.Text(" · Пропуски за минуту ") + (lost*100/(lost+rendered)).ToString("0.0") + "%";
             var recent = History.Where(h => h.Values[0].HasValue && h.Time >= Age.Elapsed.TotalSeconds-10).ToArray();

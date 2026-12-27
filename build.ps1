@@ -22,6 +22,7 @@ $sources += Join-Path $projectRoot 'src\VideoQuality.cs'
 $sources += Join-Path $projectRoot 'src\LiveSettings.cs'
 $sources += Join-Path $projectRoot 'src\AndroidTools.cs'
 $sources += Join-Path $projectRoot 'src\AdbPairing.cs'
+$sources += 'DeviceManager.cs','DeviceConnections.cs' | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
 $sources += Join-Path $projectRoot 'src\PhotoSync.cs'
 $sources += 'FileManager.cs','TransferStream.cs','FolderSync.cs','FileWorkspace.cs','GalleryPanel.cs' | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }
 $sources += 'PhotoViewer.cs','PhotoImages.cs' | ForEach-Object { Join-Path $projectRoot ('src\' + $_) }

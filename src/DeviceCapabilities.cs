@@ -16,6 +16,37 @@ namespace Karina
         public int Width;
         public int Height;
         public double RefreshRate;
+        internal string Power = "";
+        internal string Storage = "";
+
+        internal void UpdateVitals(string output)
+        {
+            var parts = new System.Collections.Generic.List<string>();
+            Func<string, int?> number = key =>
+            {
+                int value;
+                var match = Regex.Match(output, @"(?m)^[ \t]*" + key + @":[ \t]*(-?\d+)\s*$");
+                return match.Success && int.TryParse(match.Groups[1].Value, out value) ? (int?)value : null;
+            };
+            int? level = number("level"), status = number("status"), temperature = number("temperature");
+            int scale = number("scale") ?? 100;
+            if (scale > 0 && level >= 0 && level <= scale)
+                parts.Add(Localization.Text("Заряд ") + Math.Round(100.0 * level.Value / scale) + "%");
+            if (status == 2) parts.Add(Localization.Text("Заряжается"));
+            if (status == 3 || status == 4) parts.Add(Localization.Text("Не заряжается"));
+            if (status == 5) parts.Add(Localization.Text("Заряжен"));
+            if (temperature >= -500 && temperature <= 1200) parts.Add((temperature.Value / 10.0).ToString("0.#") + " °C");
+            Power = string.Join(" · ", parts);
+            long blocks;
+            var df = Regex.Match(output, @"(?m)^\S+\s+\d+\s+\d+\s+(\d+)\s+\d+%\s+/data\s*$");
+            Storage = df.Success && long.TryParse(df.Groups[1].Value, out blocks)
+                ? Localization.Text("Свободно ") + (blocks / 1048576.0).ToString("0.#") + Localization.Text(" ГиБ") : "";
+        }
+
+        internal async Task ReadVitals(string adb, string serial, CancellationToken token)
+        {
+            UpdateVitals(await ReadOptional(adb, serial, token, "dumpsys battery; df -k /data"));
+        }
         public string ResolutionLabel { get { return Width > 0 && Height > 0 ? Width + " × " + Height : Localization.Text("Не определено"); } }
         public string RefreshLabel { get { return RefreshRate > 0 ? RefreshRate.ToString("0.#", CultureInfo.CurrentCulture) + Localization.Text(" Гц") : Localization.Text("Не определена"); } }
 

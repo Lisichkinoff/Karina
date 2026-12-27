@@ -22,6 +22,17 @@ namespace Karina
         IPhoneStreamWindow streamWindow;
         bool busy, listening, stopRequested, closeRequested, allowClose, standaloneClosing;
         string deviceName;
+        string usbId;
+        bool selectingSaved;
+        internal Action<string, string, bool> UsbConnected;
+        internal Func<string, bool> CanRecoverUsb;
+        internal string ActiveUsbId { get { return streamWindow == null ? null : usbId; } }
+        internal string CurrentUsbId { get { return engine.HasSession || Recovering ? usbId : null; } }
+        DateTime usbDeadline, nextProbe;
+        int receiverRestarts, usbRetries;
+        bool Recovering { get { return usbDeadline != DateTime.MinValue; } }
+        internal Func<bool> RememberWindow = () => true;
+        internal string LayoutPath;
         readonly Stopwatch operationTime = new Stopwatch();
         readonly Stopwatch frameSampleTime = new Stopwatch();
         ulong sampledFrames;
@@ -43,7 +54,10 @@ namespace Karina
             network.Visibility = WiFi && !string.IsNullOrEmpty(network.Text) ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        internal IPhoneMirrorDialog(string directory, Window owner = null) : this(new IPhoneMirrorEngine(directory), owner) { }
+        internal IPhoneMirrorDialog(string directory, Window owner = null) : this(new IPhoneMirrorEngine(directory), owner)
+        {
+            LayoutPath = Path.Combine(Path.GetDirectoryName(StreamSettings.UserPath), "iphone-window.json");
+        }
 
         internal IPhoneMirrorDialog(IIPhoneMirrorEngine engine, Window owner = null)
         {
@@ -70,7 +84,7 @@ namespace Karina
             Get<ComboBox>("Transport").SelectionChanged += async (s, e) =>
             {
                 TransportChanged();
-                if (!WiFi) await RefreshUsb();
+                if (!WiFi && !selectingSaved) await RefreshUsb();
             };
             Get<ComboBox>("Devices").SelectionChanged += (s, e) => UpdateButtons();
             Get<Button>("Refresh").Click += async (s, e) => await RefreshUsb();
@@ -83,7 +97,7 @@ namespace Karina
             timer.Start();
             timer.Tick += (s, e) =>
             {
-                if (!busy && !closeRequested && pendingPoll.IsCompleted && (listening || engine.HasSession))
+                if (!busy && !closeRequested && pendingPoll.IsCompleted && (listening || engine.HasSession || Recovering))
                     pendingPoll = Poll();
             };
             TransportChanged();
@@ -111,7 +125,7 @@ namespace Karina
 
         internal Window Window { get { return window; } }
         internal UserControl Content { get { return content; } }
-        internal bool Active { get { return busy || listening || streamWindow != null || engine.HasSession || !pendingPoll.IsCompleted; } }
+        internal bool Active { get { return busy || listening || Recovering || streamWindow != null || engine.HasSession || !pendingPoll.IsCompleted; } }
 
         internal Task Shutdown()
         {
@@ -159,7 +173,7 @@ namespace Karina
 
         void UpdateButtons()
         {
-            bool active = listening || engine.HasSession;
+            bool active = listening || engine.HasSession || Recovering;
             bool idle = !busy && !active && !closeRequested;
             Get<ComboBox>("Transport").IsEnabled = idle;
             Get<ComboBox>("Devices").IsEnabled = idle;
@@ -198,7 +212,23 @@ namespace Karina
             if (!closeRequested && stopRequested) await Stop();
         }
 
-        Task RefreshUsb()
+        internal async Task ConnectSavedUsb(string id, bool compatibility)
+        {
+            if (closeRequested) return;
+            if (Active)
+            {
+                if (ActiveUsbId == id) Activate();
+                else Status(Localization.Text("Сначала остановите текущее подключение iPhone."));
+                return;
+            }
+            selectingSaved = true;
+            try { Get<ComboBox>("Transport").SelectedIndex = 0; }
+            finally { selectingSaved = false; }
+            Get<CheckBox>("UsbCompatibility").IsChecked = compatibility;
+            await RefreshUsb(id);
+        }
+
+        Task RefreshUsb(string savedId = null)
         {
             return Run(async () =>
             {
@@ -207,8 +237,16 @@ namespace Karina
                 var devices = await Task.Run(() => { engine.Initialize(); return engine.Devices(false, false); });
                 var list = Get<ComboBox>("Devices");
                 var selected = list.SelectedItem as IPhoneMirrorEngine.Device?;
-                int index = selected.HasValue ? Array.FindIndex(devices, device => device.Id == selected.Value.Id) : -1;
+                string desired = savedId ?? (selected.HasValue ? selected.Value.Id : null);
+                int index = Array.FindIndex(devices, device => device.Id == desired);
                 list.ItemsSource = devices;
+                if (savedId != null)
+                {
+                    list.SelectedIndex = index;
+                    if (index < 0) Status(Localization.Text("Подключите сохранённый iPhone по USB, разблокируйте его и нажмите «Обновить»."));
+                    else if (!closeRequested) await StartSession(devices[index], false);
+                    return;
+                }
                 list.SelectedIndex = devices.Length == 0 ? -1 : Math.Max(0, index);
                 Status(devices.Length == 0 ? Localization.Text("iPhone не найден. Разблокируйте телефон или настройте USB-компонент Windows.") : Localization.Text("iPhone найден. Нажмите «Начать трансляцию»."));
             });
@@ -255,6 +293,7 @@ namespace Karina
 
         async Task StartAirPlay()
         {
+            receiverRestarts = 0;
             Status(Localization.Text("Запускаем приёмник AirPlay…"));
             Get<TextBlock>("NetworkStatus").Text = await Task.Run(() => IPhoneNetwork.Describe());
             UpdateNetworkStatus();
@@ -269,6 +308,7 @@ namespace Karina
             Status(Localization.Text("Подключаем экран iPhone…"));
             bool compatibilityMode = !wifi && Get<CheckBox>("UsbCompatibility").IsChecked == true;
             await Task.Run(() => engine.Start(device, wifi, compatibilityMode));
+            usbId = wifi ? null : device.Id;
             deviceName = device.Label;
             operationTime.Restart();
         }
@@ -281,15 +321,60 @@ namespace Karina
             if (failure != null)
             {
                 Trace.WriteLine(failure);
+                bool restart = listening && !engine.HasSession && receiverRestarts < 2;
                 try { await StopSession(); }
                 catch (Exception error) { Trace.WriteLine(error); }
                 Status(failure.Message);
+                if (restart && !busy && !closeRequested)
+                {
+                    try
+                    {
+                        receiverRestarts++;
+                        Status(Localization.Text("Приёмник AirPlay не отвечает. Перезапускаем…"));
+                        await Task.Delay(750 * receiverRestarts);
+                        if (!busy && !closeRequested)
+                        {
+                            await Task.Run(() => engine.Listen());
+                            listening = true;
+                            operationTime.Restart();
+                        }
+                    }
+                    catch (Exception error) { Status(error.Message); }
+                }
             }
             UpdateButtons();
         }
 
         async Task PollConnection()
         {
+            if (Recovering)
+            {
+                if (DateTime.UtcNow >= usbDeadline)
+                {
+                    usbDeadline = DateTime.MinValue;
+                    Get<ComboBox>("Devices").ItemsSource = null;
+                    Status(Localization.Text("iPhone не вернулся. Проверьте кабель, разблокируйте телефон и нажмите «Обновить»."));
+                    return;
+                }
+                if (DateTime.UtcNow < nextProbe) return;
+                nextProbe = DateTime.UtcNow.AddSeconds(2);
+                var attached = await Task.Run(() => engine.Devices(false, false));
+                if (busy || closeRequested) return;
+                int index = Array.FindIndex(attached, d => d.UsbConnected != 0 && d.Id == usbId);
+                if (index < 0) return;
+                try
+                {
+                    usbRetries++;
+                    await StartSession(attached[index], false);
+                    usbDeadline = DateTime.MinValue;
+                }
+                catch (IOException)
+                {
+                    if (usbRetries >= 3 || engine.HasSession) throw;
+                    Status(Localization.Text("Разблокируйте iPhone и подтвердите доверие к ПК. Повторяем подключение…"));
+                }
+                return;
+            }
             if (engine.HasSession)
             {
                 var state = await Task.Run(() => engine.Status());
@@ -297,7 +382,24 @@ namespace Karina
                 if (state.State == 6 || state.State == 7 || state.FailureKind != 0)
                 {
                     bool disconnected = state.FailureKind == 8 || (state.State == 6 && state.FailureKind == 0);
-                    await StopSession(!WiFi || !disconnected);
+                    bool retryUsb = !WiFi && disconnected && streamWindow != null && !string.IsNullOrEmpty(usbId)
+                        && (CanRecoverUsb == null || CanRecoverUsb(usbId));
+                    // A receiver subprocess failure also ends the active session.
+                    // Keep the receiver poll alive so it can relaunch the host.
+                    await StopSession(!WiFi || !disconnected && state.FailureKind != 11);
+                    if (retryUsb && !busy && !closeRequested)
+                    {
+                        usbRetries = 0;
+                        usbDeadline = DateTime.UtcNow.AddSeconds(45);
+                        nextProbe = DateTime.UtcNow.AddSeconds(1);
+                        Status(Localization.Text("USB отключён. Подключите тот же iPhone в течение 45 секунд или нажмите «Стоп»."));
+                        return;
+                    }
+                    if (state.FailureKind == 3)
+                    {
+                        Status(Localization.Text("Драйвер захвата не готов. Разблокируйте iPhone и нажмите «Настроить USB в Windows»."));
+                        return;
+                    }
                     Status(disconnected ? Localization.Text("iPhone отключился.") :
                         Localization.Text("Трансляция завершилась (код ") + state.ErrorCode + Localization.Text(", этап ") + state.FailureStage + "). " + state.Message +
                         (WiFi ? "" : Localization.Text(" Проверьте «Настроить USB в Windows» и переподключите кабель.")));
@@ -314,12 +416,16 @@ namespace Karina
                             throw new IOException(Localization.Text("iPhone не передал изображение. Разблокируйте телефон и попробуйте снова."));
                         return;
                     }
-                    streamWindow = new IPhoneStreamWindow(window, state, () => Stop(), () => Capture(false), () => Capture(true), standalone);
+                    streamWindow = new IPhoneStreamWindow(window, state, () => Stop(), () => Capture(false), () => Capture(true), standalone,
+                        LayoutPath, RememberWindow);
                     var handle = streamWindow.Show();
                     await Task.Run(() => engine.Attach(handle));
                     if (closeRequested || busy) return;
+                    if (!WiFi && UsbConnected != null) UsbConnected(usbId, deviceName, Get<CheckBox>("UsbCompatibility").IsChecked == true);
                 }
-                Status(Localization.Text("iPhone подключён · ") + deviceName + (WiFi ? " · AirPlay" : " · USB"));
+                receiverRestarts = 0;
+                Status(Localization.Text("iPhone подключён · ") + deviceName + (WiFi ? " · AirPlay" : " · USB") +
+                    (state.Latency > 100 ? Localization.Text(" · Медленное декодирование. Снизьте нагрузку на ПК.") : ""));
                 bool firstSample = !frameSampleTime.IsRunning;
                 bool sampled = UpdateFrameRate(state.VideoFrames);
                 if (Statistics != null && (firstSample || sampled))
@@ -413,6 +519,7 @@ namespace Karina
             }
             finally
             {
+                usbDeadline = DateTime.MinValue;
                 if (stopReceiver) listening = false;
                 operationTime.Restart();
                 CloseStream();

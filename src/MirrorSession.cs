@@ -25,6 +25,7 @@ namespace Karina
         internal PictureControls Picture;
         internal bool Started, StopRequested, Pinned, EncoderStartupFailed;
         internal bool AudioEnabled;
+        internal bool ReturningToUsb;
         internal int ShortRetries;
         internal System.Threading.CancellationTokenSource Reconnect;
 

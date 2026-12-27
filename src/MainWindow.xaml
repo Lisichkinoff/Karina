@@ -423,6 +423,7 @@
       <StackPanel Orientation="Horizontal" Margin="9,0,0,22"><Image x:Name="BrandIcon" Width="32" Height="32"/><TextBlock x:Name="BrandLabel" Text="karina." Foreground="#F3E9FD" FontSize="22" FontWeight="SemiBold" Margin="8,0,0,0" VerticalAlignment="Center"/></StackPanel>
       <StackPanel Grid.Row="1">
         <Button x:Name="OverviewNav" Style="{StaticResource NavButton}" Tag="Selected" ToolTip="Главная" AutomationProperties.Name="Главная"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE80F;" Style="{StaticResource Icon}" Width="20" VerticalAlignment="Center"/><TextBlock x:Name="OverviewLabel" Text="Главная" Margin="8,0,0,0"/></StackPanel></Button>
+        <Button x:Name="DevicesNav" Style="{StaticResource NavButton}" ToolTip="Устройства" AutomationProperties.Name="Устройства"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE772;" Style="{StaticResource Icon}" Width="20" VerticalAlignment="Center"/><TextBlock x:Name="DevicesLabel" Text="Устройства" Margin="8,0,0,0"/></StackPanel></Button>
         <Button x:Name="TransferButton" Style="{StaticResource NavButton}" ToolTip="Фото и файлы" AutomationProperties.Name="Фото и файлы"><DockPanel><TextBlock DockPanel.Dock="Left" Text="&#xEB9F;" Style="{StaticResource Icon}" Width="20" VerticalAlignment="Center"/><TextBlock x:Name="TransferLabel" Text="Фото и файлы" Margin="8,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/></DockPanel></Button>
         <Button x:Name="ShowRecordings" Style="{StaticResource NavButton}" ToolTip="Библиотека записей" AutomationProperties.Name="Библиотека записей"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE714;" Style="{StaticResource Icon}" Width="20" VerticalAlignment="Center"/><TextBlock x:Name="RecordingsLabel" Text="Записи" Margin="12,0,0,0"/></StackPanel></Button>
         <Button x:Name="SecondScreenButton" Style="{StaticResource NavButton}" ToolTip="Телефон как дополнительный монитор" AutomationProperties.Name="Дополнительный монитор"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7F4;" Style="{StaticResource Icon}" Width="20" VerticalAlignment="Center"/><TextBlock x:Name="SecondScreenLabel" Text="Второй экран" Margin="12,0,0,0"/></StackPanel></Button>
@@ -630,6 +631,72 @@
             <ContentControl x:Name="IPhoneSetup" Visibility="Collapsed" HorizontalContentAlignment="Stretch"/>
             <ContentControl x:Name="SecondScreenSetup" Visibility="Collapsed" HorizontalContentAlignment="Stretch"/>
           </StackPanel>
+          <StackPanel x:Name="DevicesPage" Visibility="Collapsed">
+            <DockPanel Margin="0,0,0,16">
+              <Button DockPanel.Dock="Right" x:Name="AddIPhone" Content="iPhone" Margin="8,0,0,0"/>
+              <Button DockPanel.Dock="Right" x:Name="AddAndroid" Content="+ Android"/>
+              <TextBlock x:Name="DeviceCount" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+            </DockPanel>
+            <Border x:Name="PhoneEditor" Style="{StaticResource Card}" Visibility="Collapsed" Margin="0,0,0,16">
+              <StackPanel>
+                <TextBlock x:Name="EditPhoneTitle" FontSize="18" FontWeight="SemiBold"/>
+                <TextBlock Text="Название и значок" Style="{StaticResource Label}" Margin="0,16,0,6"/>
+                <DockPanel>
+                  <ComboBox x:Name="PhoneIcon" DockPanel.Dock="Right" MinWidth="135" Margin="10,0,0,0" AutomationProperties.Name="Значок">
+                    <ComboBoxItem Content="Телефон"/><ComboBoxItem Content="Планшет"/><ComboBoxItem Content="Ноутбук"/><ComboBoxItem Content="Геймпад"/>
+                  </ComboBox>
+                  <TextBox x:Name="PhoneName" MaxLength="64" AutomationProperties.Name="Название устройства"/>
+                </DockPanel>
+                <CheckBox x:Name="PhoneFavorite" Content="В избранном" Margin="0,16,0,0"/>
+                <CheckBox x:Name="PhoneAuto" Content="Подключать по Wi-Fi автоматически" Margin="0,10,0,0"/>
+                <CheckBox x:Name="PhoneCompatibility" Content="Снизить нагрузку по USB" Margin="0,10,0,0"/>
+                <StackPanel x:Name="PhoneSwitchOptions">
+                  <CheckBox x:Name="PhoneSwitch" Content="Продолжать трансляцию по Wi-Fi при отключении USB" Margin="0,10,0,0"/>
+                  <CheckBox x:Name="PhoneUsb" Content="Возвращаться на USB при подключении кабеля" Margin="0,10,0,0"/>
+                  <TextBlock Text="Сначала настройте Wi-Fi. При смене подключения видео ненадолго прервётся. Для восстановления включите автопереподключение в профиле трансляции." Style="{StaticResource Label}" Margin="0,10,0,6" TextWrapping="Wrap"/>
+                </StackPanel>
+                <WrapPanel Margin="0,10,0,0">
+                  <Button x:Name="SavePhone" Style="{StaticResource PrimaryAction}" Content="Сохранить" Margin="0,0,8,4"/>
+                  <Button x:Name="CancelPhone" Content="Отмена" Margin="0,0,8,4"/>
+                  <Button x:Name="ForgetPhone" Content="Забыть устройство" Foreground="#FFB6C5" Margin="0,0,0,4"/>
+                </WrapPanel>
+              </StackPanel>
+            </Border>
+            <TextBlock x:Name="PhoneIssue" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#FFDBAC" Margin="0,0,0,14"/>
+            <Border x:Name="EmptyPhones" Style="{StaticResource Card}">
+              <StackPanel>
+                <TextBlock Text="Подключите первый телефон" FontSize="19" FontWeight="SemiBold"/>
+                <TextBlock Text="Подключите Android по USB или выполните сопряжение по Wi-Fi. Karina запомнит телефон и его профили трансляции." Style="{StaticResource Label}" Margin="0,8,0,0" TextWrapping="Wrap"/>
+              </StackPanel>
+            </Border>
+            <ItemsControl x:Name="PhoneCards">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                    <StackPanel>
+                      <DockPanel>
+                        <Button DockPanel.Dock="Right" Tag="edit" Style="{StaticResource PanelIconButton}" Content="&#xE713;" ToolTip="Настройки устройства" AutomationProperties.Name="Настройки устройства" VerticalAlignment="Top"/>
+                        <Border DockPanel.Dock="Left" Width="48" Height="48" CornerRadius="14" Background="#493B62" Margin="0,0,14,0" VerticalAlignment="Top">
+                          <TextBlock Text="{Binding Icon}" Style="{StaticResource Icon}" FontSize="23" Foreground="#E2CDFF" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                        </Border>
+                        <StackPanel Margin="0,0,8,0">
+                          <TextBlock Text="{Binding Title}" FontSize="19" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                          <TextBlock Text="{Binding Status}" Foreground="{Binding Tone}" Margin="0,4,0,0"/>
+                        </StackPanel>
+                      </DockPanel>
+                      <TextBlock Text="{Binding Details}" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,12,0,0" LineHeight="22"/>
+                      <WrapPanel Margin="0,12,0,0">
+                        <Button Tag="primary" Style="{StaticResource PrimaryAction}" Content="{Binding Action}" Margin="0,4,8,0"/>
+                        <Button Tag="files" Content="Файлы" Visibility="{Binding Online}" Margin="0,4,8,0"/>
+                        <Button Tag="profile" Content="Профиль" Visibility="{Binding Online}" Margin="0,4,8,0"/>
+                        <Button Tag="wifi" Content="Wi-Fi" Visibility="{Binding UsbOnly}" Margin="0,4,0,0"/>
+                      </WrapPanel>
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
           <StackPanel x:Name="SettingsPage" Visibility="Collapsed">
             <TextBlock x:Name="StreamProfileLabel" Text="Профиль по умолчанию" Foreground="#CDBBFF" FontWeight="SemiBold" Margin="2,0,0,4"/>
             <TextBlock Text="Изменения сохраняются автоматически. Качество видео применяется при следующем запуске трансляции." Foreground="{StaticResource Muted}" FontSize="13" Margin="2,0,0,12"/>
@@ -740,7 +807,7 @@
                 <CheckBox x:Name="AdaptiveAudio" Content="Автоподстройка буфера звука" IsChecked="True" Margin="0,0,0,6"/>
                 <TextBlock Text="При перебоях буфер растёт. Когда звук стабилен, задержка постепенно уменьшается." FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,14"/>
                 <CheckBox x:Name="AutoReconnect" Content="Автопереподключение" IsChecked="True" Margin="0,0,0,6"/>
-                <TextBlock Text="После обрыва Karina до минуты ищет тот же телефон по тому же типу подключения. Запись нужно начать заново." FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0"/>
+                <TextBlock Text="После обрыва Karina до минуты ищет тот же телефон. Смену USB и Wi-Fi можно настроить в разделе «Устройства». Запись нужно начать заново." FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0"/>
               </StackPanel>
             </Expander>
             <Expander x:Name="ControlPanel" Style="{StaticResource SettingsSection}" Header="Управление" Tag="&#xE765;" AutomationProperties.HelpText="Мышь, клавиатура, буфер обмена">

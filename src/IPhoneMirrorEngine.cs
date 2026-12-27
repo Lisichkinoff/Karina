@@ -48,9 +48,12 @@ namespace Karina
             if (initialized) return;
             string path = Path.Combine(directory, Core);
             if (!File.Exists(path)) throw new IOException(Localization.Text("В сборке отсутствует компонент iPhone. Установите полный пакет Karina."));
+            foreach (string library in new[] { "mfplat.dll", "mf.dll", "d3d11.dll", "dxgi.dll" })
+                if (!File.Exists(Path.Combine(Environment.SystemDirectory, library)))
+                    throw new IOException(library + Localization.Text(" отсутствует. Проверьте мультимедийные компоненты Windows и драйвер видеокарты. В Windows N установите Media Feature Pack."));
             // Resolve native dependencies from the bundled core directory and System32.
             module = LoadLibraryEx(path, IntPtr.Zero, 0x100 | 0x800);
-            if (module == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), Localization.Text("Не удалось загрузить компонент iPhone."));
+            if (module == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), Localization.Text("Не удалось загрузить компонент iPhone. Переустановите полную сборку Karina и проверьте компоненты Visual C++ x64."));
             try
             {
                 if (im_api_version() != Api) throw new IOException(Localization.Text("Версия компонента iPhone не соответствует этой сборке Karina."));
@@ -99,6 +102,8 @@ namespace Karina
 
         public void Start(Device device, bool wiFi, bool usbCompatibility)
         {
+            if (!wiFi && !File.Exists(Path.Combine(directory, "libusb-1.0.dll")))
+                throw new IOException(Localization.Text("Отсутствует библиотека USB. Установите полный пакет Karina."));
             var options = new CaptureOptions
             {
                 Size = (uint)Marshal.SizeOf(typeof(CaptureOptions)), ApiVersion = Api, PlayAudio = 1, Volume = 1,
