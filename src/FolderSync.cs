@@ -40,16 +40,61 @@ namespace Karina
         CancellationTokenSource active;
         bool polling;
 
+        internal string StorageError { get; private set; }
+
+        internal static bool SupportedRate(int rate)
+        {
+            return rate == 0 || rate == 1 || rate == 2 || rate == 4 || rate == 8 || rate == 16 || rate == 32;
+        }
+
         internal FolderSync(string state)
         {
             this.state = state;
-            pairs = Read<List<FolderPair>>("folders") ?? new List<FolderPair>();
-            var limits = Read<int[]>("rate");
-            if (limits != null && limits.Length == 2)
+            try
             {
-                Bandwidth.Megabytes = Math.Max(0, Math.Min(1000, limits[0]));
-                Bandwidth.Adaptive = limits[1] == 1;
+                pairs = Read<List<FolderPair>>("folders") ?? new List<FolderPair>();
+                foreach (var pair in pairs)
+                {
+                    Guid id;
+                    if (pair == null || !Guid.TryParseExact(pair.Id, "N", out id) || string.IsNullOrEmpty(pair.Device) ||
+                        pair.Direction < 0 || pair.Direction > 2 || !Path.IsPathRooted(pair.Computer) ||
+                        FileTransfer.ManagedPath(pair.Phone) != pair.Phone)
+                        throw new InvalidDataException();
+                }
             }
+            catch (Exception error)
+            {
+                StorageError = Localization.Text("Не удалось прочитать пары. Изменения не сохранятся. ") + error.Message;
+                pairs = new List<FolderPair>();
+            }
+            LoadRate();
+        }
+
+        internal static TransferBandwidth ExplorerBandwidth(string state)
+        {
+            var sync = new FolderSync(state);
+            sync.Bandwidth.RefreshLimits = () =>
+            {
+                sync.LoadRate();
+                sync.Bandwidth.Streaming = TransferBandwidth.WirelessMirrorActive();
+            };
+            return sync.Bandwidth;
+        }
+
+        void LoadRate()
+        {
+            Bandwidth.Megabytes = 0;
+            Bandwidth.Adaptive = true;
+            try
+            {
+                var limits = Read<int[]>("rate");
+                if (limits != null && limits.Length == 2)
+                {
+                    Bandwidth.Megabytes = SupportedRate(limits[0]) ? limits[0] : 0;
+                    Bandwidth.Adaptive = limits[1] != 0;
+                }
+            }
+            catch (Exception error) { System.Diagnostics.Trace.WriteLine(error); }
         }
 
         internal void SaveRate()
@@ -66,12 +111,16 @@ namespace Karina
         T Read<T>(string key) where T : class
         {
             string path = FileName(key);
-            return File.Exists(path) ? json.Deserialize<T>(File.ReadAllText(path)) : null;
+            if (path == null) return null;
+            try { return json.Deserialize<T>(File.ReadAllText(path)); }
+            catch (FileNotFoundException) { return null; }
+            catch (DirectoryNotFoundException) { return null; }
         }
 
         void Save(string key, object data)
         {
-            if (state == null) return;
+            if (state == null) throw new IOException(Localization.Text("Хранилище недоступно. Изменения не сохранены."));
+            if (key == "folders" && StorageError != null) throw new IOException(StorageError);
             Directory.CreateDirectory(state);
             string file = FileName(key), temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
@@ -107,9 +156,21 @@ namespace Karina
             if (File.Exists(path)) File.Delete(path);
         }
 
+        internal void DisableAutomatic(string device)
+        {
+            var rules = For(device).Where(p => p.Automatic).ToArray();
+            if (rules.Length == 0) return;
+            foreach (var rule in rules) rule.Automatic = false;
+            try { Save("folders", pairs); }
+            catch { foreach (var rule in rules) rule.Automatic = true; throw; }
+            if (rules.Contains(Current)) Cancel();
+            if (Changed != null) Changed();
+        }
+
         internal void Cancel() { if (active != null) active.Cancel(); }
         internal string Message(string device)
         {
+            if (StorageError != null) return StorageError;
             string value;
             return device != null && messages.TryGetValue(device, out value) ? value : "";
         }
@@ -136,7 +197,7 @@ namespace Karina
                     foreach (var pair in For(device).Where(p => p.Automatic))
                     {
                         if (Current != null || token.IsCancellationRequested) return;
-                        if (pairs.Contains(pair)) await Run(pair, transfer, token);
+                        if (pair.Automatic && pairs.Contains(pair)) await Run(pair, transfer, token);
                     }
                     connected.Add(device);
                 }
@@ -167,11 +228,11 @@ namespace Karina
             throw new IOException(Localization.Text("Недопустимое имя файла."));
         }
 
-        static Dictionary<string,string> LocalFiles(string root, CancellationToken token)
+        static Dictionary<string,string> LocalFiles(string root, CancellationToken token, out int skipped, Action<string> skippedLink)
         {
-            int skipped;
-            var files = LocalTransferItem.Expand(Directory.EnumerateFileSystemEntries(root), token, out skipped, true);
-            return files.Where(f => !f.IsDirectory && !(f.FullName.EndsWith(".part", StringComparison.OrdinalIgnoreCase) && f.Name.Contains(".karina-")))
+            ValidateLocal(root, root);
+            var files = LocalTransferItem.Expand(Directory.EnumerateFileSystemEntries(root), token, out skipped, true, skippedLink);
+            return files.Where(f => !f.IsDirectory && !FileTransfer.IsPartial(Path.GetFileName(f.FullName)))
                 .ToDictionary(f => f.FullName.Substring(root.TrimEnd('\\').Length + 1).Replace('\\','/'), f => LocalStamp(f.FullName), StringComparer.OrdinalIgnoreCase);
         }
 
@@ -191,8 +252,10 @@ namespace Karina
                 Report(device, Localization.Text("Сравниваем папки…"));
                 if (!transfer.StableIdentity(device) || await transfer.FolderKey(token) != device)
                     throw new IOException(Localization.Text("Не удалось подтвердить устройство."));
-                var known = Read<Dictionary<string,string>>(pair.Id) ?? new Dictionary<string,string>();
-                var local = await Task.Run(() => LocalFiles(pair.Computer, token), token);
+                var known = new Dictionary<string,string>(Read<Dictionary<string,string>>(pair.Id) ??
+                    new Dictionary<string,string>(), StringComparer.OrdinalIgnoreCase);
+                int skipped = 0, links = 0;
+                var local = await Task.Run(() => LocalFiles(pair.Computer, token, out skipped, path => links++), token);
                 var remote = await transfer.Tree(FileTransfer.ManagedPath(pair.Phone), token);
                 var phone = remote.Where(e => !e.IsDirectory).ToDictionary(e => e.Path.Substring(pair.Phone.Length + 1), StringComparer.OrdinalIgnoreCase);
                 var jobs = new List<TransferJob>();
@@ -212,21 +275,23 @@ namespace Karina
                     string r = PhoneStamp(entry);
                     bool upload = r == "";
                     if (upload && pair.Direction == 0 || l == "" && pair.Direction == 1) continue;
+                    string pcDigest = null, phoneDigest = null;
                     if (!upload && l != "")
                     {
                         if (!pair.Changes) continue;
-                        bool tracked = known.TryGetValue(name, out baseline);
-                        if (tracked && baseline == l + "|" + r) continue;
-                        bool pcChanged = !tracked || !baseline.StartsWith(l + "|", StringComparison.Ordinal);
-                        bool phoneChanged = !tracked || !baseline.EndsWith("|" + r, StringComparison.Ordinal);
-                        upload = pcChanged;
-                        if (pcChanged && phoneChanged || upload && pair.Direction == 0 || !upload && pair.Direction == 1)
+                        ValidateLocal(pair.Computer, pc);
+                        pcDigest = await FileTransfer.LocalDigest(pc, token);
+                        phoneDigest = await transfer.RemoteDigest(android, token);
+                        if (pcDigest == phoneDigest)
                         {
-                            if (entry.Bytes == new FileInfo(pc).Length && await transfer.SameContent(android, pc, token))
-                                known[name] = l + "|" + r;
-                            else conflicts.Add(name);
+                            known[name] = pcDigest;
                             continue;
                         }
+                        // Legacy size/time pairs cannot authorize a replacement.
+                        known.TryGetValue(name, out baseline);
+                        if (phoneDigest == baseline && pair.Direction != 0) upload = true;
+                        else if (pcDigest == baseline && pair.Direction != 1) upload = false;
+                        else { conflicts.Add(name); continue; }
                     }
                     long? size = upload ? new FileInfo(pc).Length : entry.Bytes;
                     jobs.Add(new TransferJob((upload ? "↑ " : "↓ ") + name, size, async (ct, progress) =>
@@ -238,15 +303,16 @@ namespace Karina
                         checkLocal();
                         if (upload)
                         {
-                            var item = new LocalTransferItem(pc, "") { SyncTarget = r };
+                            var item = new LocalTransferItem(pc, "") { SyncTarget = phoneDigest ?? "", SourceDigest = pcDigest };
                             await transfer.Push(item, android.Substring(0, android.LastIndexOf('/')), ct, progress);
-                            known[name] = l + "|" + await transfer.Revision(android, ct);
+                            known[name] = item.SourceDigest;
                         }
                         else
                         {
                             if (await transfer.Revision(android, ct) != r) throw new IOException(Localization.Text("Размер файла изменился."));
-                            await transfer.PullWithHistory(android, pc, ct, l != "", progress, null, size, checkLocal);
-                            known[name] = LocalStamp(pc) + "|" + r;
+                            string original = phoneDigest ?? await transfer.RemoteDigest(android, ct);
+                            await transfer.PullWithHistory(android, pc, ct, l != "", progress, null, size, checkLocal, pcDigest, original);
+                            known[name] = original;
                         }
                     }));
                 }
@@ -254,6 +320,8 @@ namespace Karina
                 try { await Queue.Run(token, null, s => Report(device, s)); }
                 finally { Save(pair.Id, known); }
                 result = Localization.Text("Скопировано файлов: ") + jobs.Count;
+                if (links > 0) result += Localization.Text(" · Пропущено ссылок: ") + links;
+                if (skipped > links) result += Localization.Text(" · Пропущено недоступных элементов: ") + (skipped - links);
                 if (conflicts.Count != 0) result += Localization.Text(" · Конфликты имён или версий: ") + conflicts.Count + "\n" + string.Join(", ", conflicts.Take(5));
             }
             catch (OperationCanceledException) { result = Localization.Text("Передача отменена."); }

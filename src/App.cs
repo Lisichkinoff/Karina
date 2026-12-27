@@ -73,8 +73,7 @@ namespace Karina
             this.restoreSignalName = restoreSignalName;
             this.checkForUpdates = checkForUpdates;
             this.settingsPath = settingsPath;
-            try { folders = new FolderSync(settingsPath == null ? null : Path.Combine(Path.GetDirectoryName(settingsPath), "FolderSync")); }
-            catch (Exception error) { Trace.WriteLine(error); folders = new FolderSync(null); }
+            folders = new FolderSync(settingsPath == null ? null : Path.Combine(Path.GetDirectoryName(settingsPath), "FolderSync"));
             if (settingsPath != null)
                 transferHistory = new TransferHistory(Path.Combine(Path.GetDirectoryName(settingsPath), "transfer-history.jsonl"));
         }
@@ -101,7 +100,7 @@ namespace Karina
         }
         bool FeatureActive
         {
-            get { return camera != null || retryingHistory || folders.Current != null || photos != null && photos.Busy || iPhone != null && iPhone.Active || secondScreen != null && secondScreen.Active || transferPage != null && transferPage.IsTransferring; }
+            get { return androidShares != null && androidShares.IsReceiving || camera != null || retryingHistory || folders.Current != null || photos != null && photos.Busy || iPhone != null && iPhone.Active || secondScreen != null && secondScreen.Active || transferPage != null && transferPage.IsTransferring; }
         }
 
         [STAThread]
@@ -405,6 +404,14 @@ namespace Karina
                 if (testCancellation != null) testCancellation.Cancel();
                 StopCamera();
                 if (!exitRequested && (Running || FeatureActive) && tray != null) { e.Cancel = true; HideToTray(); return; }
+                if (exitRequested && !closingFeatures && androidShares != null && androidShares.IsReceiving &&
+                    MessageBox.Show(window, Localization.Text("Прервать приём с Android и выйти? Неполный файл не будет сохранён."),
+                        "Karina", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+                {
+                    e.Cancel = true;
+                    exitRequested = false;
+                    return;
+                }
                 if (!featuresClosed && (iPhone != null || secondScreen != null || androidShares != null))
                 {
                     e.Cancel = true;
@@ -795,7 +802,6 @@ namespace Karina
             string language = Localization.Normalize(Get<ComboBox>("InterfaceLanguage").SelectedValue as string);
             if (language == Localization.Normalize(Localization.Language)) return;
             if (Running || FeatureActive || starting || networkBusy || enablingAndroidShare ||
-                (androidShares != null && androidShares.IsReceiving) ||
                 window.OwnedWindows.Cast<Window>().Any(owned => owned.IsVisible) ||
                 !Get<Button>("DownloadUpdate").IsEnabled || AppUpdate.IsInstalling())
             {
@@ -853,6 +859,15 @@ namespace Karina
                 });
                 folder = await availableUpdate.DownloadAsync(progress, updateLifetime.Token);
                 status.Text = Localization.Text("Установщик проверен.");
+                if (androidShares != null)
+                {
+                    status.Text = Localization.Text("Обновление начнётся после завершения текущей операции.");
+                    if (!await androidShares.Drain())
+                    {
+                        status.Text = Localization.Text("Телефон не подтвердил получение файла. Повторите обновление после подключения.");
+                        return;
+                    }
+                }
                 if (Running || window.OwnedWindows.Cast<Window>().Any(owned => owned.IsVisible) || FeatureActive || starting || networkBusy)
                     status.Text = Localization.Text("Обновление начнётся после завершения текущей операции.");
                 while (!closing && (Running || window.OwnedWindows.Cast<Window>().Any(owned => owned.IsVisible) || FeatureActive || starting || networkBusy))
@@ -883,6 +898,7 @@ namespace Karina
             }
             finally
             {
+                if (!closing && !exitRequested && androidShares != null) androidShares.Resume();
                 AppUpdate.DeleteStaging(folder);
                 if (!closing) download.IsEnabled = later.IsEnabled = true;
             }
@@ -1146,6 +1162,7 @@ namespace Karina
                 if (transfer == null)
                     throw new IOException(Localization.Text("Подключите исходное устройство, чтобы повторить передачу."));
                 transfer.Flow = new TransferFlow(folders.Bandwidth);
+                transfer.KeepBoth = path => TransferFolderDialog.ConfirmKeepBoth(window, path);
                 await transfer.Retry(entry, token);
                 message = Localization.Text("Передача завершена.");
             }
@@ -1710,7 +1727,7 @@ namespace Karina
                 process.Start();
                 launched = true;
                 mirrors.Add(device.Serial, session);
-                folders.Bandwidth.Streaming = mirrors.Values.Any(m => m.Device.Wireless);
+                folders.Bandwidth.SetStreaming(mirrors.Values.Any(m => m.Device.Wireless));
                 int quality = (int)settings["Quality"];
                 int edge = Protocol.MaxEdge(quality);
                 session.Stats = diagnostics.Start(session.Name,
@@ -2004,7 +2021,7 @@ namespace Karina
             string recording = capture == null ? null : capture.FindLastSaved();
             bool unfinished = capture != null && capture.IsBusy && recording == capture.LastPath;
             mirrors.Remove(session.Device.Serial);
-            folders.Bandwidth.Streaming = mirrors.Values.Any(m => m.Device.Wireless);
+            folders.Bandwidth.SetStreaming(mirrors.Values.Any(m => m.Device.Wireless));
             if (mirrors.Count == 0) watchMirrors.Stop();
             FlushLayouts();
             diagnostics.End(session.Stats);
@@ -2063,7 +2080,7 @@ namespace Karina
                 session.Dispose();
             }
             mirrors.Clear();
-            folders.Bandwidth.Streaming = false;
+            folders.Bandwidth.SetStreaming(false);
         }
 
         bool CanFindVideoEncoders

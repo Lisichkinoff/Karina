@@ -26,6 +26,7 @@ namespace Karina
         public string OperationId { get; set; }
         public string UploadTargetFolder { get; set; }
         public string UploadTargetPath { get; set; }
+        public string UploadDigest { get; set; }
         public bool UploadCommitAttempted { get; set; }
 
         [ScriptIgnore] public string Name { get { return Path.GetFileName(LocalPath); } }
@@ -64,6 +65,8 @@ namespace Karina
         {
             return new TransferHistory(Path.Combine(Path.GetDirectoryName(StreamSettings.UserPath), "transfer-history.jsonl"));
         }
+
+        internal string PendingShares { get { return Path.Combine(Path.GetDirectoryName(path), "PendingShares"); } }
 
         internal TransferHistory(string path) { this.path = path; }
 

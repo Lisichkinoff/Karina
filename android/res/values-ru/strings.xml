@@ -52,4 +52,8 @@
     <string name="qr_received">Сохранено %1$d из %2$d во «Входящих с ПК».</string>
     <string name="qr_queued">Готово к отправке. Оставьте Karina открытой на обоих устройствах.</string>
     <string name="qr_prepare_failed">Не удалось прочитать выбранные элементы. Проверьте доступ и выберите до 1000 файлов и папок.</string>
+    <string name="qr_path_invalid">Недопустимый путь (до 32 компонентов и 4096 байт): %1$s</string>
+    <string name="qr_cancel_batch">Отменить отправку</string>
+    <string name="qr_cancelled">Отправка отменена.</string>
+    <string name="qr_rejected">Пакет отклонён. Проверьте файл: %1$s</string>
 </resources>

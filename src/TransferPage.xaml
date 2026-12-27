@@ -326,7 +326,7 @@
             </ComboBox>
             <CheckBox x:Name="AdaptiveRate" Margin="12,6,0,6" Foreground="#DED6F7" Content="До 4 МБ/с при трансляции по Wi-Fi"/>
           </WrapPanel>
-          <TextBlock Text="Файлы от 64 МБ проверяются по SHA-256. Передача продолжается в трее." Margin="0,8,0,0" Foreground="{DynamicResource Muted}" FontSize="12"/>
+          <TextBlock Text="Файлы проверяются по SHA-256. Лимит действует отдельно для каждого окна отправки из Проводника." Margin="0,8,0,0" Foreground="{DynamicResource Muted}" FontSize="12"/>
         </StackPanel>
         <Grid>
           <ListBox x:Name="TransferQueueItems" Margin="0,6,0,0" Background="#252631" BorderThickness="0" ItemContainerStyle="{StaticResource FileItem}"

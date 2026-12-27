@@ -49,12 +49,11 @@ final class QrFileDocuments {
         }
         List<Item> files = new ArrayList<>();
         add(files, new Item(root, name, QrFileWire.DIRECTORY));
-        children(resolver, tree, rootId, name, 1, files);
+        children(resolver, tree, rootId, name, files);
         return files;
     }
 
-    private static void children(ContentResolver resolver, Uri tree, String parent, String path, int depth, List<Item> files) throws IOException {
-        if (depth >= 32) throw new IOException("QR folder tree is too deep");
+    private static void children(ContentResolver resolver, Uri tree, String parent, String path, List<Item> files) throws IOException {
         String[] columns = { DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
                 DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE };
         Uri directory = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent);
@@ -70,13 +69,14 @@ final class QrFileDocuments {
                 String relative = path + "/" + name;
                 long size = folder ? QrFileWire.DIRECTORY : cursor.isNull(3) ? -1 : Math.max(-1, cursor.getLong(3));
                 add(files, new Item(DocumentsContract.buildDocumentUriUsingTree(tree, id), relative, size));
-                if (folder) children(resolver, tree, id, relative, depth + 1, files);
+                if (folder) children(resolver, tree, id, relative, files);
             }
         }
     }
 
     private static void add(List<Item> files, Item item) throws IOException {
         if (files.size() >= QrFileWire.MAX_ENTRIES) throw new IOException("Too many files in QR transfer");
+        QrFileWire.parts(item.path);
         files.add(item);
     }
 }

@@ -102,13 +102,35 @@ namespace Karina
             name = new string(name.Select(c => invalid.Contains(c) || char.IsControl(c) ? '_' : c).ToArray()).Trim().TrimEnd('.');
             if (string.IsNullOrEmpty(name)) name = "file";
             if (Regex.IsMatch(name, @"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$", RegexOptions.IgnoreCase)) name = "_" + name;
-            if (name.Length > 160) name = name.Substring(0, 140) + System.IO.Path.GetExtension(name).Substring(0, Math.Min(15, System.IO.Path.GetExtension(name).Length));
-            return name;
+            if (name.Length <= 160 && Encoding.UTF8.GetByteCount(name) <= 220) return name;
+            int dot = name.LastIndexOf('.');
+            string extension = dot > 0 ? Prefix(name.Substring(dot), 40, 80) : "";
+            string stem = dot > 0 ? name.Substring(0, dot) : name;
+            return Prefix(stem, 160 - extension.Length, 220 - Encoding.UTF8.GetByteCount(extension)).TrimEnd(' ', '.') + extension;
+        }
+
+        static string Prefix(string text, int units, int bytes)
+        {
+            int length = 0;
+            while (length < text.Length)
+            {
+                int count = char.IsSurrogatePair(text, length) ? 2 : 1;
+                if (length + count > units || (bytes -= Encoding.UTF8.GetByteCount(text.Substring(length, count))) < 0) break;
+                length += count;
+            }
+            return text.Substring(0, length);
+        }
+
+        internal static bool IsPartial(string name)
+        {
+            return Regex.IsMatch(name, @"(?:^\.karina-(?:share-|qr-)?|\.karina-)[0-9a-f]{32}\.part\z", RegexOptions.CultureInvariant);
         }
         public static string NewLocalPath(string folder, string name)
         {
             Directory.CreateDirectory(folder); name = SafeName(name);
-            string stem = System.IO.Path.GetFileNameWithoutExtension(name), extension = System.IO.Path.GetExtension(name);
+            int dot = name.LastIndexOf('.');
+            string stem = dot > 0 ? name.Substring(0, dot) : name;
+            string extension = dot > 0 ? name.Substring(dot) : "";
             for (int index = 0; index < 10000; index++)
             {
                 string target = System.IO.Path.Combine(folder, stem + (index == 0 ? "" : " (" + index + ")") + extension);
@@ -181,7 +203,7 @@ namespace Karina
         {
             return name.Length != 0 && name != "." && name != ".." && !name.Any(char.IsControl) &&
                 !name.Contains("/") && !name.Contains("\\") &&
-                !(name.StartsWith(".karina-", StringComparison.Ordinal) && name.EndsWith(".part", StringComparison.Ordinal));
+                !IsPartial(name);
         }
 
         internal async Task<string> FolderKey(CancellationToken token)
@@ -212,21 +234,21 @@ namespace Karina
         }
 
         internal Task<string> PullWithHistory(string remote, string destination, CancellationToken token, bool replaceExisting,
-            Action<long, long> progress, string operationId, long? listedBytes = null, Action beforeCommit = null)
+            Action<long, long> progress, string operationId, long? listedBytes = null, Action beforeCommit = null, string baseDigest = null, string sourceDigest = null)
         {
             var entry = new TransferHistoryEntry { LocalPath = destination, RemotePath = remote,
                 OperationId = operationId ?? Guid.NewGuid().ToString("N") };
-            return Track(entry, () => PullFile(remote, destination, token, replaceExisting, progress, listedBytes, beforeCommit), path => entry.LocalPath = path);
+            return Track(entry, () => PullFile(remote, destination, token, replaceExisting, progress, listedBytes, beforeCommit, baseDigest, sourceDigest), path => entry.LocalPath = path);
         }
 
         async Task<string> PullFile(string remote, string destination, CancellationToken token, bool replaceExisting,
-            Action<long, long> progress, long? listedBytes, Action beforeCommit)
+            Action<long, long> progress, long? listedBytes, Action beforeCommit, string baseDigest = null, string sourceDigest = null)
         {
             token.ThrowIfCancellationRequested();
             remote = SharedPath(remote); destination = System.IO.Path.GetFullPath(destination);
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(destination));
             if (!replaceExisting && File.Exists(destination)) throw new IOException(Localization.Text("Файл на ПК уже существует. Выберите другое имя."));
-            string partial = destination + ".karina-" + Guid.NewGuid().ToString("N") + ".part";
+            string partial = Path.Combine(Path.GetDirectoryName(destination), ".karina-" + Guid.NewGuid().ToString("N") + ".part");
             try
             {
                 long? expected = listedBytes ?? await RemoteSize(remote, token, 10000);
@@ -244,11 +266,17 @@ namespace Karina
                 if (actual != expected)
                     throw new IOException(Localization.Text("Файл с телефона не скопирован полностью. Проверьте подключение и повторите передачу."));
                 token.ThrowIfCancellationRequested();
-                await Verify(remote, partial, actual, token);
-                token.ThrowIfCancellationRequested();
-                if (beforeCommit != null) beforeCommit();
-                if (replaceExisting && File.Exists(destination)) File.Replace(partial, destination, null);
-                else File.Move(partial, destination);
+                string digest = await Verify(remote, partial, token);
+                if (sourceDigest != null && digest != sourceDigest) throw Conflict(remote);
+                using (var guard = baseDigest == null ? null :
+                    File.Open(destination, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                {
+                    if (guard != null && await LocalDigest(destination, token) != baseDigest) throw Conflict(destination);
+                    token.ThrowIfCancellationRequested();
+                    if (beforeCommit != null) beforeCommit();
+                    if (replaceExisting && File.Exists(destination)) File.Replace(partial, destination, null);
+                    else File.Move(partial, destination);
+                }
                 if (progress != null) progress(actual, actual);
                 return destination;
             }
@@ -391,6 +419,7 @@ namespace Karina
                 try { return await PushFile(item, destination, token, progress); }
                 finally
                 {
+                    entry.UploadDigest = item.SourceDigest;
                     entry.UploadTargetFolder = item.TargetFolder;
                     entry.UploadTargetPath = item.TargetPath;
                     entry.UploadCommitAttempted = item.CommitAttempted;
@@ -403,6 +432,7 @@ namespace Karina
             if (entry.ToPhone)
             {
                 var item = new LocalTransferItem(entry.LocalPath, entry.RelativeFolder ?? "", entry.IsDirectory, entry.OperationId);
+                item.SourceDigest = entry.UploadDigest;
                 if (entry.UploadCommitAttempted)
                 {
                     item.TargetDevice = serial;
@@ -438,6 +468,13 @@ namespace Karina
             finally { history.Add(entry); }
         }
 
+        internal Func<string, bool> KeepBoth;
+
+        internal static IOException Conflict(string path)
+        {
+            return new IOException(Localization.Text("Конфликт версий. Файл изменился: ") + path);
+        }
+
         async Task<TransferReceipt> PushFile(LocalTransferItem item, string destination, CancellationToken token, Action<long, long> progress)
         {
             string source = item.FullName;
@@ -451,17 +488,39 @@ namespace Karina
             if (folder.ExitCode != 0) throw new IOException(Localization.Text("Не удалось создать папку на телефоне: ") + directory);
             if (item.IsDirectory) return new TransferReceipt { Path = directory };
             if (!File.Exists(source)) throw new FileNotFoundException(Localization.Text("Файл на ПК не найден."));
-            long expected = new FileInfo(source).Length;
-            string name = SafeName(System.IO.Path.GetFileName(source));
-            if (Encoding.UTF8.GetByteCount(name) > 220) name = item.Id + System.IO.Path.GetExtension(name);
+            using (var guard = File.OpenRead(source))
+                return await UploadLocked(item, destination, directory, guard.Length, token, progress);
+        }
+
+        async Task<TransferReceipt> UploadLocked(LocalTransferItem item, string destination, string directory,
+            long expected, CancellationToken token, Action<long, long> progress)
+        {
+            string source = item.FullName;
+            string name = SafeName(Path.GetFileName(source));
             string partial = directory + "/.karina-" + item.Id + ".part";
+            string digest = await LocalDigest(source, token);
+            bool changed = item.SourceDigest != null && digest != item.SourceDigest;
             string remote = item.TargetDevice == serial && item.TargetFolder == directory && item.CommitAttempted ? item.TargetPath : null;
-            if (remote != null && await RemoteSize(remote, token, 5000) == expected &&
-                (await Run(token, "shell", "test ! -e " + ShellQuote(partial))).ExitCode == 0)
-                return await CompleteUpload(remote, expected, token);
+            if (!changed && remote != null)
+            {
+                if (await RemoteSize(remote, token, 5000) != null)
+                {
+                    if (await RemoteDigest(remote, token) == digest)
+                    {
+                        item.SourceDigest = digest;
+                        return await CompleteUpload(remote, expected, token);
+                    }
+                    changed = true;
+                }
+                else if ((await Run(token, "shell", "test ! -e " + ShellQuote(remote))).ExitCode != 0)
+                    throw Conflict(remote);
+            }
+            if (changed && (item.SyncTarget != null || KeepBoth == null || !KeepBoth(source))) throw Conflict(source);
+            token.ThrowIfCancellationRequested();
+            item.SourceDigest = digest;
             bool automaticFile = string.IsNullOrEmpty(destination) && item.RelativeFolder.Length == 0;
             remote = item.SyncTarget != null ? SharedPath(directory + "/" + Path.GetFileName(source))
-                : await FindDestination(directory, name, automaticFile, item.Id, token);
+                : await FindDestination(directory, name, automaticFile, changed ? Guid.NewGuid().ToString("N") : item.Id, token);
             item.TargetDevice = serial;
             item.TargetFolder = directory;
             item.TargetPath = remote;
@@ -475,7 +534,7 @@ namespace Karina
                     ct => RemoteSize(partial, ct, 3000), "push", source, partial);
                 token.ThrowIfCancellationRequested();
                 if (pushed.ExitCode != 0) throw new IOException(Localization.Text("Не удалось отправить файл. Проверьте подключение и свободное место на телефоне."));
-                await Verify(partial, source, expected, token);
+                await Verify(partial, source, token, digest);
                 token.ThrowIfCancellationRequested();
                 item.CommitAttempted = true;
                 string sourceArgument = ShellQuote(partial), targetArgument = ShellQuote(remote);
@@ -483,14 +542,20 @@ namespace Karina
                 string verifySize = "test \"$(stat -c %s -- " + sourceArgument + ")\" = " + expected.ToString(CultureInfo.InvariantCulture) + " || exit 42; ";
                 string verify = " && test ! -e " + sourceArgument + " && test -f " + targetArgument;
                 bool replace = !string.IsNullOrEmpty(item.SyncTarget);
-                if (replace) verifySize += "test \"$(stat -c '%s:%Y' -- " + targetArgument + ")\" = " + ShellQuote(item.SyncTarget) + " || exit 43; ";
+                if (replace)
+                {
+                    // Check the agreed content on the device immediately before the rename.
+                    verifySize += "h=$(sha256sum < " + targetArgument + ") && test \"${h%% *}\" = " +
+                        ShellQuote(item.SyncTarget) + " || exit 43; ";
+                }
                 string move = replace ? "mv -fT -- " : "mv -nT -- ";
                 var commit = await Run(token, "shell", verifySize + move + sourceArgument + " " + targetArgument + verify);
                 if (commit.ExitCode != 0 && Regex.IsMatch(commit.Combined, @"(?i)(unknown|invalid|unrecognized|bad) option[^\r\n]*\bT\b"))
                     commit = await Run(token, "shell", verifySize + "test ! -d " + targetArgument + (replace ? " && mv -f -- " : " && mv -n -- ") + sourceArgument + " " + targetArgument + verify);
                 if (commit.ExitCode != 0)
                 {
-                    item.CommitAttempted = false;
+                    if (commit.ExitCode == 42 || commit.ExitCode == 43) item.CommitAttempted = false;
+                    if (commit.ExitCode == 43) throw Conflict(remote);
                     throw new IOException(Localization.Text(commit.ExitCode == 42
                         ? "Телефон не подтвердил полный размер файла. Передача не завершена; повторите попытку."
                         : "Не удалось сохранить файл под выбранным именем. Повторите передачу."));
@@ -504,6 +569,7 @@ namespace Karina
                     try { await Commands.Run(adb, 3000, "-s", serial, "shell", "rm -f -- " + ShellQuote(partial)); } catch (Exception) { }
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(transferError).Throw();
             }
+            await Verify(remote, source, token, digest);
             return await CompleteUpload(remote, expected, token);
         }
 

@@ -181,7 +181,7 @@ class TransferTests
                 QrBatch(stream, Guid.NewGuid().ToString("N"), 1);
                 QrHeader(stream, "../escape.bin", 3);
                 bool refused;
-                try { refused = stream.ReadByte() == -1; }
+                try { refused = stream.ReadByte() == QrFileProtocol.Rejected; }
                 catch (IOException) { refused = true; }
                 Check(refused && !File.Exists(Path.Combine(root, "escape.bin")), "QR upload refuses paths outside the chosen folder");
             }
@@ -191,6 +191,14 @@ class TransferTests
             string fromPc = Path.Combine(source, "source.bin");
             File.WriteAllBytes(fromPc, new byte[] { 11, 12, 13, 14, 15 });
             int skipped;
+            string depth = string.Join("/", Enumerable.Repeat("x", 31));
+            Check(receiver.Queue(new List<LocalTransferItem> { new LocalTransferItem(fromPc, depth) }),
+                "QR accepts exactly 32 path components");
+            receiver.CancelOutgoing();
+            bool tooDeep = false;
+            try { receiver.Queue(new List<LocalTransferItem> { new LocalTransferItem(fromPc, depth + "/x") }); }
+            catch (InvalidDataException error) { tooDeep = error.Message.Contains("source.bin"); }
+            Check(tooDeep && !receiver.HasOutgoing && receiver.IsPaired, "A 33-part QR path is refused before sending and preserves pairing");
             Check(receiver.Queue(LocalTransferItem.Expand(new[] { source }, CancellationToken.None, out skipped, true)) && skipped == 0,
                 "The same QR session queues files and folders from Windows");
             string outgoingId;
@@ -271,11 +279,23 @@ class TransferTests
                 bytes.SequenceEqual(File.ReadAllBytes(delivered[0])) && File.ReadAllText(original) == "existing",
                 "Android shares preserve binary data and Unicode filenames without overwriting existing files");
 
+            Check(!await receiver.Drain(), "Update waits for the pending Android acknowledgement");
+            await receiver.Stop();
+            receiver = new AndroidShareReceiver(Path.Combine(runtime, "adb.exe"), () => receive, delivered.AddRange, log.Add);
+            File.Delete(blockAck);
+            await receiver.Poll();
+            Check(!File.Exists(item) && delivered.Count == 1 && Directory.GetFiles(receive).Length == 2,
+                "A receiver restart after lost acknowledgement does not duplicate the file");
+            File.WriteAllText(blockAck, "fixture");
+            using (var hash = SHA256.Create())
+                File.WriteAllText(item, id + ":5:" + Convert.ToBase64String(Encoding.UTF8.GetBytes(name)) + ":" + Convert.ToBase64String(hash.ComputeHash(bytes)));
+            await receiver.Poll();
+            File.Delete(delivered.Last());
             File.Delete(blockAck);
             receiver.CheckOnNextPoll("TEST-PHONE");
             await receiver.Poll();
-            Check(!File.Exists(item) && delivered.Count == 1 && Directory.GetFiles(receive).Length == 2,
-                "A lost Android share acknowledgement is retried without saving the same file twice");
+            Check(delivered.Count == 3 && File.ReadAllBytes(delivered.Last()).SequenceEqual(bytes) && await receiver.Drain(),
+                "A missing copy is downloaded again before acknowledgement");
         }
         finally
         {
@@ -333,6 +353,66 @@ class TransferTests
         File.Delete(source);
         await sync.Run(pair, transfer, token);
         Check(File.Exists(target) && File.ReadAllText(source) == "Android edit", "A deletion never deletes the other copy");
+        // Change just the destination after the comparison and before publication.
+        string agreed = await FileTransfer.LocalDigest(source, token);
+        bool blocked = false;
+        try
+        {
+            await transfer.Push(new LocalTransferItem(source, "") { SyncTarget = agreed }, remote, token,
+                (sent, total) => { if (sent == 0) File.WriteAllText(target, "Android copy"); });
+        }
+        catch (IOException) { blocked = true; }
+        Check(blocked && File.ReadAllText(target) == "Android copy", "The phone verifies the baseline again at rename time");
+        blocked = false;
+        try
+        {
+            await transfer.PullWithHistory(remote + "/local.txt", source, token, true,
+                (copied, total) => { if (copied == 0) File.WriteAllText(source, "Another edit"); },
+                null, null, null, agreed);
+        }
+        catch (IOException) { blocked = true; }
+        Check(blocked && File.ReadAllText(source) == "Another edit", "A concurrent PC edit survives the download commit");
+        File.WriteAllText(source, "Android edit");
+        File.WriteAllText(target, "Android edit");
+        string temp = Path.Combine(local, "draft.karina-" + Guid.NewGuid().ToString("N") + ".part");
+        string userPart = "draft.karina-v1.part";
+        File.WriteAllText(temp, "partial");
+        File.WriteAllText(Path.Combine(local, userPart), "mine");
+        DateTime sameTime = File.GetLastWriteTimeUtc(target);
+        File.WriteAllText(target, "Android copy");
+        File.SetLastWriteTimeUtc(target, sameTime);
+        File.WriteAllText(source, "longer PC version");
+        await sync.Run(pair, transfer, token);
+        Check(File.ReadAllText(target) == "Android copy" && File.ReadAllText(source) == "longer PC version" &&
+            sync.Message(pair.Device).Contains("local.txt"), "A same-size phone edit with preserved date cannot be overwritten");
+        Check(File.ReadAllText(Path.Combine(fixture, userPart)) == "mine" && !File.Exists(Path.Combine(fixture, Path.GetFileName(temp))),
+            "Only actual Karina temporary names are excluded from sync");
+        File.Delete(temp);
+        File.Delete(Path.Combine(local, userPart));
+        File.Delete(Path.Combine(fixture, userPart));
+        File.WriteAllText(source, "Android edit");
+        await sync.Run(pair, transfer, token);
+        Check(File.ReadAllText(source) == "Android copy", "An unchanged PC copy receives the verified phone edit");
+        sameTime = File.GetLastWriteTimeUtc(source);
+        File.WriteAllText(source, "Another edit");
+        File.SetLastWriteTimeUtc(source, sameTime);
+        File.WriteAllText(target, "larger phone version");
+        await sync.Run(pair, transfer, token);
+        Check(File.ReadAllText(source) == "Another edit" && File.ReadAllText(target) == "larger phone version" &&
+            sync.Message(pair.Device).Contains("local.txt"), "A same-size PC edit with preserved date cannot be overwritten");
+        File.WriteAllText(Path.Combine(state, pair.Id + ".json"), "{\"local.txt\":\"1:1|2:2\"}");
+        await sync.Run(pair, transfer, token);
+        Check(sync.Message(pair.Device).Contains("local.txt"), "Unverified legacy baselines cannot authorize replacements");
+        File.WriteAllText(source, "Android edit");
+        File.WriteAllText(Path.Combine(state, "rate.json"), "{bad");
+        var recovered = new FolderSync(state);
+        Check(recovered.For(pair.Device).Length == 1 && recovered.Bandwidth.Megabytes == 0, "Corrupt rate does not hide folder rules");
+        recovered.Add(new FolderPair { Computer = local, Device = pair.Device, Phone = remote + "/extra" });
+        File.WriteAllText(Path.Combine(state, "rate.json"), "[3,1]");
+        recovered = new FolderSync(state);
+        Check(recovered.For(pair.Device).Length == 2 && recovered.Bandwidth.Megabytes == 0, "Invalid rate falls back and new rules persist");
+        recovered.DisableAutomatic(pair.Device);
+        Check(!new FolderSync(state).For(pair.Device).Any(p => p.Automatic) && File.Exists(target), "Disabling automatic rules preserves copies across restart");
         pair.Changes = false;
         pair.Direction = 0;
         File.WriteAllText(target, "phone changed again");
@@ -345,6 +425,21 @@ class TransferTests
         queue.Prioritize(queue.Items.Last());
         await queue.Run(token, null, s => { });
         Check(string.Join(",", order) == "one,three,two", "Priority changes the next job only");
+        sync.Bandwidth.Megabytes = 1;
+        sync.SaveRate();
+        var explorer = FolderSync.ExplorerBandwidth(state);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        await explorer.Charge(1048576, true, token);
+        Check(clock.ElapsedMilliseconds >= 950 && explorer.Limit(false) == 1, "Explorer applies the saved 1 MiB/s cap");
+        sync.Bandwidth.Megabytes = 16;
+        sync.SaveRate();
+        sync.Bandwidth.SetStreaming(true);
+        try
+        {
+            explorer.RefreshLimits();
+            Check(explorer.Limit(true) == 4 && explorer.Limit(false) == 16, "Explorer follows the live wireless mirror cap");
+        }
+        finally { sync.Bandwidth.SetStreaming(false); }
         var bandwidth = new TransferBandwidth { Streaming = true };
         Check(bandwidth.Limit(true) == 4 && bandwidth.Limit(false) == 0, "Stream cap applies only to wireless copies");
         bandwidth.Megabytes = 1;
@@ -437,8 +532,71 @@ class TransferTests
         finally { File.Delete(corrupt); }
     }
 
+    static async Task RetryUploads(FileTransfer transfer, string historyPath, string local, string storage, string test)
+    {
+        string remote = "/sdcard/retry-" + test;
+        string folder = Path.Combine(storage, "retry-" + test);
+        var history = new TransferHistory(historyPath);
+        var token = CancellationToken.None;
+        foreach (int size in new[] { 0, 1024, 64 * 1024 * 1024, 64 * 1024 * 1024 + 1 })
+        {
+            string file = Path.Combine(local, "lost-ack-" + size);
+            using (var output = File.Create(file)) output.SetLength(size);
+            try { await transfer.Push(new LocalTransferItem(file, ""), remote, token, null); }
+            catch (IOException) { }
+            var failed = history.Load().First();
+            Check(failed.State == "failed" && failed.UploadCommitAttempted && failed.UploadDigest != null,
+                "Lost acknowledgement is recorded with source digest, bytes=" + size);
+            await transfer.Retry(failed, token);
+            Check(history.Load().First().State == "completed" && Directory.GetFiles(folder).Length == 1,
+                "Retry verifies the committed file without duplicates, bytes=" + size);
+            string final = Path.Combine(folder, Path.GetFileName(file));
+            if (size == 1024)
+            {
+                File.WriteAllBytes(final, Enumerable.Repeat((byte)2, size).ToArray());
+                bool conflict = false;
+                try { await transfer.Retry(failed, token); } catch (IOException) { conflict = true; }
+                Check(conflict && history.Load().First().State == "failed" && File.ReadAllBytes(final)[0] == 2,
+                    "A different destination with the same length is never acknowledged");
+                File.WriteAllBytes(final, new byte[size]);
+                File.WriteAllBytes(file, Enumerable.Repeat((byte)1, size).ToArray());
+                conflict = false;
+                try { await transfer.Retry(failed, token); } catch (IOException) { conflict = true; }
+                Check(conflict && history.Load().First().State == "failed" && File.ReadAllBytes(final)[0] == 0,
+                    "Changed source cannot turn a lost acknowledgement into success");
+                failed.UploadDigest = null;
+                conflict = false;
+                try { await transfer.Retry(failed, token); } catch (IOException) { conflict = true; }
+                Check(conflict, "A legacy retry also compares bytes, not just length");
+                transfer.KeepBoth = path => true;
+                await transfer.Retry(failed, token);
+                transfer.KeepBoth = null;
+                Check(Directory.GetFiles(folder).Length == 2 && File.ReadAllBytes(final)[0] == 0,
+                    "Explicit keep-both sends a fresh copy without changing the existing version");
+                File.Delete(Directory.GetFiles(folder).Single(p => p != final));
+            }
+            File.Delete(file);
+            File.Delete(final);
+        }
+        string before = Path.Combine(local, "lost-before-rename");
+        File.WriteAllText(before, "new");
+        try { await transfer.Push(new LocalTransferItem(before, ""), remote, token, null); }
+        catch (IOException) { }
+        var interrupted = history.Load().First();
+        Check(interrupted.State == "failed" && !File.Exists(Path.Combine(folder, Path.GetFileName(before))), "Interrupted rename never publishes a partial file");
+        await transfer.Retry(interrupted, token);
+        Check(Directory.GetFiles(folder).Length == 1 && File.ReadAllText(Path.Combine(folder, Path.GetFileName(before))) == "new",
+            "A retry before the rename completes the same operation");
+    }
+
     static async Task Run()
     {
+        string unicode = FileTransfer.SafeName(new string('a', 139) + "🌍" + new string('b', 22) + ".txt");
+        Check(new UTF8Encoding(false, true).GetByteCount(unicode) <= 220 && unicode.EndsWith(".txt") && unicode.Contains("🌍"),
+            "A shortened Unicode name retains complete characters and its extension");
+        Check(StreamStats.FormatDuration(TimeSpan.FromSeconds(86399)) == "23:59:59" &&
+            StreamStats.FormatDuration(TimeSpan.FromHours(24)) == "24:00:00" &&
+            StreamStats.FormatDuration(TimeSpan.FromHours(25)) == "25:00:00", "Elapsed hours never wrap at midnight");
         string test = Guid.NewGuid().ToString("N");
         string basePath = AppDomain.CurrentDomain.BaseDirectory;
         string runtime = Path.Combine(basePath,"FakeRuntime"), storage = Path.Combine(runtime,"Storage");
@@ -520,6 +678,7 @@ class TransferTests
         var newest = new TransferHistory(historyPath).Load().First();
         Check(newest.ToPhone && newest.State == "completed" && newest.RemotePath == historyReceipt.Path,
             "A completed upload persists the verified Android destination");
+        await RetryUploads(tracked, historyPath, targetFolder, storage, test);
         bool partialFailed = false; string failed = Path.Combine(targetFolder,"failed.png");
         File.Copy(original, Path.Combine(sourceFolder, "fail.png"));
         try { await transfer.Pull(remoteFolder + "/fail.png",failed,CancellationToken.None); } catch (IOException) { partialFailed = true; }

@@ -93,8 +93,9 @@ class PairingTests
     }
 
     [STAThread]
-    static int Main()
+    static int Main(string[] options)
     {
+        if (options.Contains("wait")) { Thread.Sleep(15000); return 0; }
         try { Run().GetAwaiter().GetResult(); Console.WriteLine(count + " QR pairing checks passed."); return 0; }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
     }
@@ -251,7 +252,7 @@ class PairingTests
         canceled = false; var elapsed = Stopwatch.StartNew();
         using (var source = new CancellationTokenSource(80))
         {
-            try { await Commands.RunCancellable(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Karina.Tests.exe"), 15000, source.Token, "wait"); }
+            try { await Commands.RunCancellable(typeof(PairingTests).Assembly.Location, 15000, source.Token, "wait"); }
             catch (OperationCanceledException) { canceled = true; }
         }
         Check(canceled && elapsed.ElapsedMilliseconds < 5000, "Cancel terminates the owned command promptly instead of leaving it waiting");

@@ -52,4 +52,8 @@
     <string name="queued">Queued for Karina</string>
     <string name="close">Close</string>
     <string name="share_confirm_multiple">%1$d files selected. They’ll be sent when you connect to Karina over USB or Wi-Fi.</string>
+    <string name="qr_path_invalid">Invalid path (up to 32 components and 4096 bytes): %1$s</string>
+    <string name="qr_cancel_batch">Cancel transfer</string>
+    <string name="qr_cancelled">Transfer cancelled.</string>
+    <string name="qr_rejected">Batch rejected. Check the file: %1$s</string>
 </resources>

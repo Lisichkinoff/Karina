@@ -34,7 +34,7 @@ public final class QrFileActivity extends Activity implements SurfaceHolder.Call
     private SurfaceView preview;
     private TextView status;
     private LinearLayout actions;
-    private Button filesButton, folderButton;
+    private Button filesButton, folderButton, cancelButton;
     private QrFileSession session;
     private boolean resumed, destroyed, preparing;
     private int generation;
@@ -72,6 +72,10 @@ public final class QrFileActivity extends Activity implements SurfaceHolder.Call
         });
         folderButton = addButton(actions, R.string.qr_choose_folder,
                 () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_FOLDER));
+        cancelButton = addButton(actions, R.string.qr_cancel_batch, () -> {
+            if (session != null) session.cancelBatch();
+            updateButtons();
+        });
         addButton(actions, R.string.pc_inbox, () -> startActivity(new Intent(this, KarinaActivity.class)));
         addButton(actions, R.string.qr_scan_again, this::showScanner);
         layout.addView(actions);
@@ -210,6 +214,7 @@ public final class QrFileActivity extends Activity implements SurfaceHolder.Call
         filesButton.setText(shared.isEmpty() ? getString(R.string.qr_choose_files) : getString(R.string.qr_send_selection, shared.size()));
         filesButton.setEnabled(enabled);
         folderButton.setEnabled(enabled);
+        cancelButton.setVisibility(session != null && session.hasBatch() ? View.VISIBLE : View.GONE);
     }
 
     private void chooseFiles() {
@@ -240,6 +245,14 @@ public final class QrFileActivity extends Activity implements SurfaceHolder.Call
             List<QrFileDocuments.Item> items;
             try {
                 items = tree == null ? QrFileDocuments.files(getContentResolver(), uris) : QrFileDocuments.tree(getContentResolver(), tree);
+            } catch (QrFileWire.Rejected error) {
+                runOnUiThread(() -> {
+                    if (destroyed || session != current) return;
+                    preparing = false;
+                    status.setText(getString(R.string.qr_path_invalid, error.getMessage()));
+                    updateButtons();
+                });
+                return;
             } catch (Exception error) {
                 android.util.Log.w("Karina", "Could not prepare QR transfer", error);
                 items = new ArrayList<>();

@@ -162,6 +162,7 @@ class FakeDevice
             if (args.Length > 3 && args[2] == "exec-in" && args[3].StartsWith("cat > "))
             {
                 using (var file = File.Create(Local(LastShellArgument(args[3])))) Console.OpenStandardInput().CopyTo(file);
+                if (File.Exists(Path.Combine(Storage, "send-second-phone"))) File.WriteAllText(Path.Combine(Storage, "last-send-target"), args[1]);
                 return 0;
             }
             if (args.Length > 3 && args[2] == "shell")
@@ -266,7 +267,10 @@ class FakeDevice
                         var paths = Regex.Matches(command.Substring(command.IndexOf("mv -fT -- ")), @"'((?:[^']|'\\'')*)'").Cast<Match>()
                             .Select(match => Local(match.Groups[1].Value.Replace("'\\''", "'"))).ToArray();
                         var file = new FileInfo(paths[1]);
-                        if (!file.Exists || !command.Contains("= '" + file.Length + ":" + new DateTimeOffset(file.LastWriteTimeUtc).ToUnixTimeSeconds() + "'")) return 43;
+                        if (!file.Exists || !command.Contains("sha256sum < ")) return 43;
+                        using (var hash = System.Security.Cryptography.SHA256.Create())
+                        using (var input = file.OpenRead())
+                            if (!command.Contains("= '" + BitConverter.ToString(hash.ComputeHash(input)).Replace("-", "").ToLowerInvariant() + "'")) return 43;
                         File.Replace(paths[0], paths[1], null);
                         return 0;
                     }
@@ -276,8 +280,14 @@ class FakeDevice
                     var paths = Regex.Matches(command, @"'((?:[^']|'\\'')*)'").Cast<Match>()
                         .Select(match => Local(match.Groups[1].Value.Replace("'\\''", "'"))).ToArray();
                     if (paths.Length != 4 || File.Exists(paths[1]) || Directory.Exists(paths[1])) return 1;
+                    if (Path.GetFileName(paths[1]) == "lost-before-rename" && !File.Exists(Path.Combine(Storage, "retry-before")))
+                    {
+                        File.WriteAllText(Path.Combine(Storage, "retry-before"), "");
+                        return 1;
+                    }
+                    if (Path.GetFileName(paths[1]) == "lost-before-rename") File.Delete(Path.Combine(Storage, "retry-before"));
                     File.Move(paths[0], paths[1]);
-                    return 0;
+                    return Path.GetFileName(paths[1]).StartsWith("lost-ack-") ? 1 : 0;
                 }
                 if (command.StartsWith("rm -f -- ")) { File.Delete(Local(LastShellArgument(command))); return 0; }
                 if (command.StartsWith("stat -c %s -- "))

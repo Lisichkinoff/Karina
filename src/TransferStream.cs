@@ -11,7 +11,29 @@ namespace Karina
     {
         internal volatile int Megabytes;
         internal volatile bool Adaptive = true, Streaming;
-        long next;
+        long next, nextRefresh;
+        internal Action RefreshLimits;
+        const string StreamEvent = @"Local\Karina.WirelessMirror";
+        EventWaitHandle signal;
+        internal void SetStreaming(bool active)
+        {
+            Streaming = active;
+            // The named event lives until the last mirroring process releases it.
+            if (active && signal == null)
+            {
+                try { signal = new EventWaitHandle(true, EventResetMode.ManualReset, StreamEvent); }
+                catch (UnauthorizedAccessException error) { Trace.WriteLine(error); }
+                catch (WaitHandleCannotBeOpenedException error) { Trace.WriteLine(error); }
+            }
+            if (!active && signal != null) { signal.Dispose(); signal = null; }
+        }
+
+        internal static bool WirelessMirrorActive()
+        {
+            EventWaitHandle handle;
+            if (!EventWaitHandle.TryOpenExisting(StreamEvent, out handle)) return false;
+            using (handle) return handle.WaitOne(0);
+        }
         internal int Limit(bool wireless)
         {
             int cap = Megabytes;
@@ -19,6 +41,11 @@ namespace Karina
         }
         internal Task Charge(int bytes, bool wireless, CancellationToken token)
         {
+            if (RefreshLimits != null && Stopwatch.GetTimestamp() >= nextRefresh)
+            {
+                nextRefresh = Stopwatch.GetTimestamp() + Stopwatch.Frequency;
+                RefreshLimits();
+            }
             int limit = Limit(wireless);
             if (limit == 0) return Task.FromResult(0);
             lock (this)
@@ -136,13 +163,19 @@ namespace Karina
             }, token);
         }
 
-        internal async Task<bool> SameContent(string remote, string local, CancellationToken token)
+        internal async Task<string> RemoteDigest(string remote, CancellationToken token)
         {
             var result = await Commands.RunCancellable(adb, 1800000, token, "-s", serial, "shell",
                 "sha256sum < " + ShellQuote(SharedPath(remote)));
-            if (result.ExitCode != 0 || result.Output.Trim().Length < 64)
+            var match = System.Text.RegularExpressions.Regex.Match(result.Output.Trim(), @"^([a-fA-F0-9]{64})(?:\s+-)?$");
+            if (result.ExitCode != 0 || !match.Success)
                 throw new IOException(Localization.Text("Телефон не вернул SHA-256."));
-            string digest = await Task.Run(() =>
+            return match.Groups[1].Value.ToLowerInvariant();
+        }
+
+        internal static Task<string> LocalDigest(string local, CancellationToken token)
+        {
+            return Task.Run(() =>
             {
                 using (var stream = File.OpenRead(local))
                 using (var hash = SHA256.Create())
@@ -155,17 +188,23 @@ namespace Karina
                         hash.TransformBlock(buffer, 0, count, null, 0);
                     }
                     hash.TransformFinalBlock(buffer, 0, 0);
-                    return BitConverter.ToString(hash.Hash).Replace("-", "");
+                    return BitConverter.ToString(hash.Hash).Replace("-", "").ToLowerInvariant();
                 }
             }, token);
-            return digest.Equals(result.Output.Trim().Substring(0, 64), StringComparison.OrdinalIgnoreCase);
         }
 
-        async Task Verify(string remote, string local, long bytes, CancellationToken token)
+        internal async Task<bool> SameContent(string remote, string local, CancellationToken token)
         {
-            if (bytes >= 64L * 1024 * 1024 && !await SameContent(remote, local, token))
-                throw new IOException(Localization.Text("Контрольные суммы SHA-256 не совпадают."));
+            return await LocalDigest(local, token) == await RemoteDigest(remote, token);
+        }
+
+        async Task<string> Verify(string remote, string local, CancellationToken token, string expectedDigest = null)
+        {
             if (Flow != null) await Flow.Wait(token);
+            string digest = await RemoteDigest(remote, token);
+            if (digest != (expectedDigest ?? await LocalDigest(local, token)))
+                throw new IOException(Localization.Text("Контрольные суммы SHA-256 не совпадают."));
+            return digest;
         }
     }
 }

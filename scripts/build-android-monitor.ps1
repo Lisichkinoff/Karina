@@ -1,3 +1,4 @@
+param([switch]$Test)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path $PSScriptRoot
 $toolRoot = Join-Path $projectRoot 'tools\native-monitor'
@@ -31,6 +32,13 @@ try {
 $sources = Get-ChildItem -LiteralPath (Join-Path $projectRoot 'android\src'),$generatedJava -Filter '*.java' -Recurse -File | ForEach-Object FullName
 & (Join-Path $jdk 'bin\javac.exe') -encoding UTF-8 -source 8 -target 8 -classpath "$androidJar;$androidQr" -d $classes $sources
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции Android-клиента.' }
+if ($Test) {
+    $testClasses = Join-Path $buildDir 'test-classes'
+    & (Join-Path $jdk 'bin\javac.exe') -encoding UTF-8 -classpath $classes -d $testClasses (Join-Path $projectRoot 'tests\QrFileWireTest.java')
+    if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок QR.' }
+    & (Join-Path $jdk 'bin\java.exe') -cp "$testClasses;$classes" ru.morror.monitor.QrFileWireTest
+    if ($LASTEXITCODE -ne 0) { throw 'Ошибка проверок QR для Android.' }
+}
 $classFiles = Get-ChildItem -LiteralPath $classes -Filter '*.class' -Recurse -File | ForEach-Object FullName
 & (Join-Path $jdk 'bin\java.exe') -cp (Join-Path $androidTools 'lib\d8.jar') com.android.tools.r8.D8 --lib $androidJar --min-api 26 --output $dex $classFiles $androidQr
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка D8.' }
@@ -56,7 +64,7 @@ if (!(Test-Path -LiteralPath $keyStore)) {
     & (Join-Path $jdk 'bin\keytool.exe') -genkeypair -keystore $keyStore -storepass karina-local-build -keypass karina-local-build -alias karina -keyalg RSA -keysize 3072 -validity 10000 -dname 'CN=Karina Local Build' -storetype JKS
     if ($LASTEXITCODE -ne 0) { throw 'Не удалось создать локальный ключ APK.' }
 }
-$output = Join-Path $toolRoot 'Karina.apk'
+$output = if ($Test) { Join-Path $buildDir 'Karina.apk' } else { Join-Path $toolRoot 'Karina.apk' }
 & (Join-Path $jdk 'bin\java.exe') -jar (Join-Path $androidTools 'lib\apksigner.jar') sign --ks $keyStore --ks-key-alias $keyAlias --ks-pass "pass:$keyAlias-local-build" --key-pass "pass:$keyAlias-local-build" --out $output $aligned
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка подписи APK.' }
 & (Join-Path $jdk 'bin\java.exe') -jar (Join-Path $androidTools 'lib\apksigner.jar') verify $output

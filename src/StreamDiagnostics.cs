@@ -103,7 +103,11 @@ namespace Karina
         }
 
         public override string ToString() { return Name; }
-        internal string Duration { get { return Age.Elapsed.ToString(@"hh\:mm\:ss"); } }
+        internal static string FormatDuration(TimeSpan time)
+        {
+            return string.Format("{0:00}:{1:00}:{2:00}", time.Ticks / TimeSpan.TicksPerHour, time.Minutes, time.Seconds);
+        }
+        internal string Duration { get { return FormatDuration(Age.Elapsed); } }
 
         internal void Report(double? fps, long? dropped)
         {

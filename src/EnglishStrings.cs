@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 
 namespace Karina
@@ -8,6 +8,17 @@ namespace Karina
         internal static readonly Dictionary<string, string> Values = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             { "Устройства", "Devices" },
+            { "Импорт фото", "Photo import" },
+            { "Отключить эти правила? «Нет» оставит их активными. «Отмена» сохранит карточку. Файлы останутся на месте.", "Disable these rules? No keeps them active. Cancel keeps the device card. Your files will remain in place." },
+            { "Недопустимый путь QR (до 32 компонентов и 4096 байт): ", "Invalid QR path (up to 32 components and 4096 bytes): " },
+            { "Телефон отклонил файл: ", "The phone rejected the file: " },
+            { "Конфликт версий. Файл изменился: ", "Version conflict. This file changed: " },
+            { "Прервать приём с Android и выйти? Неполный файл не будет сохранён.", "Cancel the Android transfer and exit? Incomplete files will be discarded." },
+            { "Телефон не подтвердил получение файла. Повторите обновление после подключения.", "The phone has not acknowledged the transfer. Retry the update after reconnecting." },
+            { "Исходный файл или копия на телефоне изменились. Сохранить обе версии? Новый файл будет отправлен без замены.", "The source or the copy on the phone has changed. Keep both versions? The new file will be sent without replacing the existing one." },
+            { "Не удалось прочитать пары. Изменения не сохранятся. ", "Cannot read folder pairs. Changes will not be saved. " },
+            { "Хранилище недоступно. Изменения не сохранены.", "Storage unavailable. Changes were not saved." },
+            { " · Пропущено ссылок: ", " · Skipped links: " },
             { " · Возвращаемся на USB…", " · Switching back to USB…" },
             { "Задержки при отправке видео. Уменьшите битрейт или используйте USB.", "Video transmission is stalling. Reduce the bitrate or use USB." },
             { "Удалить карточку и настройки USB этого iPhone?", "Remove this iPhone card and its USB settings?" },
@@ -106,7 +117,7 @@ namespace Karina
             { "Скорость, МБ/с", "Speed, MB/s" },
             { "Без ограничений", "Unlimited" },
             { "До 4 МБ/с при трансляции по Wi-Fi", "Up to 4 MB/s while mirroring over Wi-Fi" },
-            { "Файлы от 64 МБ проверяются по SHA-256. Передача продолжается в трее.", "Files of 64 MB or more are verified with SHA-256. Transfers continue in the tray." },
+            { "Файлы проверяются по SHA-256. Лимит действует отдельно для каждого окна отправки из Проводника.", "Files are verified with SHA-256. Each File Explorer send window has its own rate limit." },
             { "Синхронизация папок", "Folder sync" },
             { "Копируются файлы из всех вложенных папок. Удаления не переносятся. При конфликте обе версии сохраняются на своих устройствах.", "Files in subfolders are included. Deletions do not sync. Conflicting versions stay on their original devices." },
             { "Папка телефона…", "Phone folder…" },

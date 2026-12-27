@@ -32,7 +32,17 @@ namespace Karina
         readonly Dictionary<string, DateTime> retryAfter = new Dictionary<string, DateTime>();
         readonly HashSet<string> missingInbox = new HashSet<string>();
         readonly Dictionary<string, long> versions = new Dictionary<string, long>();
-        readonly HashSet<string> saved = new HashSet<string>();
+        bool draining;
+        readonly HashSet<string> pendingConfirmations = new HashSet<string>();
+
+        internal async Task<bool> Drain()
+        {
+            draining = true;
+            if (poll != null) await poll;
+            return pendingConfirmations.Count == 0;
+        }
+
+        internal void Resume() { draining = false; }
         Task poll;
         internal bool IsReceiving { get; private set; }
 
@@ -50,7 +60,7 @@ namespace Karina
 
         internal Task Poll()
         {
-            if (lifetime.IsCancellationRequested) return Task.FromResult(0);
+            if (draining || lifetime.IsCancellationRequested) return Task.FromResult(0);
             if (poll == null || poll.IsCompleted) poll = CheckDevices(lifetime.Token);
             return poll;
         }
@@ -84,6 +94,7 @@ namespace Karina
                 foreach (string serial in versions.Keys.Except(serials).ToArray()) versions.Remove(serial);
                 foreach (var device in ready)
                 {
+                    if (draining) break;
                     DateTime retry;
                     if (retryAfter.TryGetValue(device.Serial, out retry) && DateTime.UtcNow < retry) continue;
                     try
@@ -121,34 +132,60 @@ namespace Karina
             string user = userId.ToString(CultureInfo.InvariantCulture);
             if (bundledVersion > 0 && setupRequired != null && !versions.ContainsKey(serial))
                 versions[serial] = await AndroidMonitorClient.InstalledVersion(adb, serial, user);
+            var transfer = new FileTransfer(adb, device, history);
             // Process a full Android share before polling again, with a bound if more shares arrive continuously.
             for (int count = 0; count < 100; count++)
             {
+                if (draining && !IsReceiving) break;
                 var next = await InboxCall(serial, user, "next", token);
                 if (next.Combined.Contains(MissingInbox)) missingInbox.Add(serial);
                 if (next.ExitCode != 0) return false;
                 string response = next.Output.Trim();
-                if (response == Empty) { missingInbox.Remove(serial); return true; }
+                if (response == Empty)
+                {
+                    missingInbox.Remove(serial);
+                    // An ack may have reached Android even if its response was lost.
+                    if (pendingConfirmations.Count != 0)
+                        pendingConfirmations.Remove(await transfer.FolderKey(token) + "\n" + user);
+                    return true;
+                }
                 var entry = Entry.Match(response);
                 if (!entry.Success) return false;
                 IsReceiving = true;
                 missingInbox.Remove(serial);
                 string id = entry.Groups[1].Value;
-                if (!saved.Contains(id))
+                long bytes;
+                if (!long.TryParse(entry.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out bytes))
+                    throw new IOException(Localization.Text("Некорректный размер файла в очереди."));
+                string name = StrictUtf8.GetString(Convert.FromBase64String(entry.Groups[3].Value));
+                byte[] digest = Convert.FromBase64String(entry.Groups[4].Value);
+                string expected = BitConverter.ToString(digest).Replace("-", "").ToLowerInvariant();
+                string identity = await transfer.FolderKey(token);
+                string sender = identity + "\n" + user;
+                pendingConfirmations.Add(sender);
+                string key = sender + "\n" + id + "\n" + expected;
+                string state = history == null ? Path.Combine(receiveFolder(), ".karina-receipts") : history.PendingShares;
+                Directory.CreateDirectory(state);
+                string receipt;
+                using (var hash = SHA256.Create())
+                    receipt = Path.Combine(state, BitConverter.ToString(hash.ComputeHash(StrictUtf8.GetBytes(key))).Replace("-", "") + ".txt");
+                string path = null;
+                if (File.Exists(receipt))
                 {
-                    long bytes;
-                    if (!long.TryParse(entry.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out bytes))
-                        throw new IOException(Localization.Text("Некорректный размер файла в очереди."));
-                    string name = StrictUtf8.GetString(Convert.FromBase64String(entry.Groups[3].Value));
-                    string path = await Copy(serial, user, id, name, bytes, Convert.FromBase64String(entry.Groups[4].Value), token);
-                    saved.Add(id);
+                    var lines = File.ReadAllLines(receipt);
+                    if (lines.Length == 5 && string.Join("\n", lines.Take(4)) == key) path = lines[4];
+                }
+                if (!File.Exists(path) || new FileInfo(path).Length != bytes || await FileTransfer.LocalDigest(path, token) != expected)
+                {
+                    path = await Copy(serial, user, id, name, bytes, digest, token, receipt, key);
                     files.Add(path);
                     if (history != null) history.Add(new TransferHistoryEntry { DeviceId = serial, DeviceName = device.Model,
                         LocalPath = path, State = "completed" });
                 }
                 var ack = await InboxCall(serial, user, "ack", token, id);
                 if (ack.ExitCode != 0 || ack.Output.Trim() != Acknowledged) throw new IOException(Localization.Text("Телефон не подтвердил получение файла. Повторяем подтверждение при следующем подключении."));
-                saved.Remove(id);
+                pendingConfirmations.Remove(sender);
+                File.Delete(receipt);
             }
             return true;
         }
@@ -160,7 +197,7 @@ namespace Karina
             return Commands.RunCancellable(adb, 8000, token, args.ToArray());
         }
 
-        async Task<string> Copy(string serial, string user, string id, string name, long length, byte[] digest, CancellationToken token)
+        async Task<string> Copy(string serial, string user, string id, string name, long length, byte[] digest, CancellationToken token, string receipt, string key)
         {
             string folder = receiveFolder();
             Directory.CreateDirectory(folder);
@@ -171,6 +208,17 @@ namespace Karina
                 for (;;)
                 {
                     string destination = FileTransfer.NewLocalPath(folder, name);
+                    // Journal the intended path before publication. A crash on either side of
+                    // the rename is resolved by checking that path against the phone's digest.
+                    string temp = receipt + "." + Guid.NewGuid().ToString("N");
+                    try
+                    {
+                        File.WriteAllText(temp, key + "\n" + destination, StrictUtf8);
+                        if (File.Exists(receipt)) File.Replace(temp, receipt, null);
+                        else File.Move(temp, receipt);
+                    }
+                    finally { File.Delete(temp); }
+                    token.ThrowIfCancellationRequested();
                     try { File.Move(partial, destination); return destination; }
                     catch (IOException)
                     {

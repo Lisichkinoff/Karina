@@ -60,8 +60,7 @@ public final class ShareInbox extends ContentProvider {
         } catch (IllegalArgumentException error) {
             Log.d("Karina", "Share source has no file name", error);
         }
-        if (name.length() > 512) name = name.substring(0, 512);
-        if (name.isEmpty()) name = "file";
+        name = QrFileWire.safeName(name);
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         try (InputStream source = context.getContentResolver().openInputStream(uri);
              FileOutputStream target = new FileOutputStream(new File(staging, item + ".data"))) {

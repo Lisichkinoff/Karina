@@ -47,6 +47,7 @@ namespace Karina
         internal TransferPage(Window owner, FileTransfer transfer, string model, string receiveFolder = null, Func<IDataObject> readClipboard = null, FolderSync sync = null)
         {
             this.owner = owner;
+            transfer.KeepBoth = path => TransferFolderDialog.ConfirmKeepBoth(owner, path);
             this.transfer = transfer; this.receiveFolder = receiveFolder ?? FileTransfer.ReceiveFolder();
             this.readClipboard = readClipboard ?? (() => Clipboard.GetDataObject());
             Content = LocalizedXaml.Load<UserControl>("TransferPage.xaml");

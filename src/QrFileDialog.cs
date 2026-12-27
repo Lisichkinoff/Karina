@@ -59,6 +59,13 @@ namespace Karina
                     if (receiver != null) receiver.SetDestination(folder);
                 }
             };
+            Get<Button>("CancelBatch").Click += (sender, args) =>
+            {
+                if (selecting != null) selecting.Cancel();
+                if (receiver != null) receiver.CancelOutgoing();
+                Status(Localization.Text("Передача отменена."));
+                UpdateControls();
+            };
             Get<Button>("SendFiles").Click += async (sender, args) =>
             {
                 var picker = new Microsoft.Win32.OpenFileDialog { Multiselect = true };
@@ -119,6 +126,7 @@ namespace Karina
                     if (skipped > 0) throw new IOException(Localization.Text("Некоторые выбранные файлы или папки недоступны."));
                     return entries;
                 });
+                selection.Token.ThrowIfCancellationRequested();
                 if (closed || receiver != session) return;
                 if (items.Count > QrFileProtocol.MaxEntries) Status(Localization.Text("Выберите до 1000 файлов и папок за раз."));
                 else if (session.Queue(items)) Status(Localization.Text("Файлы готовы к отправке. Оставьте Karina открытой на телефоне."));
@@ -250,6 +258,7 @@ namespace Karina
         void UpdateControls()
         {
             Get<Button>("SendFiles").IsEnabled = Get<Button>("SendFolder").IsEnabled = CanQueue;
+            Get<Button>("CancelBatch").Visibility = CanQueue ? Visibility.Collapsed : Visibility.Visible;
             bool paired = receiver != null && receiver.IsPaired;
             if (paired) Get<Image>("Code").Source = null;
             Get<FrameworkElement>("PairingInstructions").Visibility = paired ? Visibility.Collapsed : Visibility.Visible;

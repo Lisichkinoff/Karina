@@ -21,7 +21,7 @@ namespace Karina
         internal long? Bytes { get; private set; }
         internal string TargetDevice, TargetFolder, TargetPath;
         internal bool CommitAttempted;
-        internal string SyncTarget;
+        internal string SyncTarget, SourceDigest;
 
         internal LocalTransferItem(string path, string relativeFolder, bool isDirectory = false, string operationId = null)
         {
@@ -40,19 +40,19 @@ namespace Karina
             catch (UnauthorizedAccessException) { return null; }
         }
 
-        internal static List<LocalTransferItem> Expand(IEnumerable<string> paths, CancellationToken token, out int skipped, bool preserveFolderNames = false)
+        internal static List<LocalTransferItem> Expand(IEnumerable<string> paths, CancellationToken token, out int skipped, bool preserveFolderNames = false, Action<string> skippedLink = null)
         {
             var items = new List<LocalTransferItem>();
             var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var rootNames = preserveFolderNames ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : null;
             skipped = 0;
             foreach (string path in paths.OrderBy(path => path.Length))
-                AddPath(path, "", items, visited, token, ref skipped, rootNames);
+                AddPath(path, "", items, visited, token, ref skipped, rootNames, skippedLink);
             return items;
         }
 
         static void AddPath(string path, string parent, List<LocalTransferItem> items, HashSet<string> visited,
-            CancellationToken token, ref int skipped, HashSet<string> rootNames)
+            CancellationToken token, ref int skipped, HashSet<string> rootNames, Action<string> skippedLink)
         {
             token.ThrowIfCancellationRequested();
             string full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
@@ -61,7 +61,12 @@ namespace Karina
             try
             {
                 var attributes = File.GetAttributes(full);
-                if ((attributes & FileAttributes.ReparsePoint) != 0) { skipped++; return; }
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    if (skippedLink != null) skippedLink(full);
+                    skipped++;
+                    return;
+                }
                 if ((attributes & FileAttributes.Directory) == 0)
                 {
                     items.Add(new LocalTransferItem(full, parent));
@@ -74,7 +79,7 @@ namespace Karina
                 string folder = parent.Length == 0 ? name : parent + "/" + name;
                 items.Add(new LocalTransferItem(full, folder, true));
                 foreach (string child in Directory.EnumerateFileSystemEntries(full))
-                    AddPath(child, folder, items, visited, token, ref skipped, rootNames);
+                    AddPath(child, folder, items, visited, token, ref skipped, rootNames, skippedLink);
             }
             catch (IOException) { skipped++; }
             catch (UnauthorizedAccessException) { skipped++; }

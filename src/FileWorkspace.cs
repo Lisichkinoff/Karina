@@ -139,7 +139,10 @@ namespace Karina
 
         void SaveRate()
         {
-            sync.Bandwidth.Megabytes = int.Parse((string)((ComboBoxItem)Get<ComboBox>("Rate").SelectedItem).Tag);
+            var selected = Get<ComboBox>("Rate").SelectedItem as ComboBoxItem;
+            int rate;
+            if (selected == null || !int.TryParse(selected.Tag as string, out rate) || !FolderSync.SupportedRate(rate)) return;
+            sync.Bandwidth.Megabytes = rate;
             sync.Bandwidth.Adaptive = Get<CheckBox>("AdaptiveRate").IsChecked == true;
             try { sync.SaveRate(); }
             catch (Exception error) { Status(error.Message); }

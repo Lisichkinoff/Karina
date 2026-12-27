@@ -177,7 +177,7 @@ class DesktopTests
     }
 
     [STAThread]
-    static int Main()
+    static int Main(string[] options)
     {
         var application = new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         application.Startup += async (s, e) =>
@@ -192,6 +192,16 @@ class DesktopTests
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(shareSetup));
+                if (options.Contains("--switch-cycles"))
+                {
+                    for (int cycle = 1; cycle <= 20; cycle++)
+                    {
+                        Console.WriteLine("Connection cycle " + cycle);
+                        await CheckDeviceManager(runtime, true);
+                    }
+                    result = 0;
+                    return;
+                }
                 File.WriteAllText(shareSetup, "test only");
                 File.WriteAllText(shareApk, "test only");
                 File.WriteAllText(shareVersion, "25");
@@ -480,6 +490,10 @@ class DesktopTests
                 await Until(() => Field<TransferPage>(controller, "transferPage") != null);
                 var fileDialog = Field<TransferPage>(controller, "transferPage");
                 var fileView = fileDialog.Content;
+                var rateSelector = (ComboBox)fileView.FindName("Rate");
+                rateSelector.SelectedIndex = -1;
+                ((CheckBox)fileView.FindName("AdaptiveRate")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(rateSelector.SelectedItem == null, "Adaptive limit tolerates an empty rate selection");
                 Set(fileDialog, "readClipboard", (Func<System.Windows.IDataObject>)(() => clipboardPng));
                 await Until(() => fileView.IsLoaded && !Field<bool>(fileDialog, "busy"));
                 Check(Window.GetWindow(fileView) == window && application.Windows.Count == windowsBeforeFiles &&
@@ -799,8 +813,12 @@ class DesktopTests
                 int toolbarStyle = GetWindowLong(toolbarHandle, -20);
                 Check((toolbarStyle & 0x08000000) != 0 && (toolbarStyle & 0x00080020) == 0,
                     "The toolbar is an opaque input window that does not activate");
-                Check(SendMessageW(toolbarHandle, 0x0021, IntPtr.Zero, IntPtr.Zero).ToInt64() == 3
-                    && SendMessageW(toolbarHandle, 0x024B, IntPtr.Zero, IntPtr.Zero).ToInt64() == 3,
+                // WM_POINTERACTIVATE requires a live pointer ID. Sending ID zero can
+                // be discarded by Windows before it reaches the registered hook.
+                bool handled = false;
+                Check(SendMessageW(toolbarHandle, 0x0021, mirror.MainWindowHandle, new IntPtr(0x02010001)).ToInt64() == 3
+                    && MirrorToolbar.KeepMirrorFocused(toolbarHandle, 0x024B, new IntPtr(0x10001),
+                        mirror.MainWindowHandle, ref handled).ToInt64() == 3 && handled && !toolbarWindow.IsActive,
                     "Mouse and pointer activation leave focus with the stream and keep the input");
                 var screenshotButton = (System.Windows.Controls.Button)toolbarWindow.FindName("MirrorScreenshot");
                 Check(screenshotButton.ClickMode == ClickMode.Press && !screenshotButton.Focusable,
@@ -1287,7 +1305,7 @@ class DesktopTests
         return null;
     }
 
-    static async Task CheckDeviceManager(string runtime)
+    static async Task CheckDeviceManager(string runtime, bool switchOnly = false)
     {
         string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, Guid.NewGuid().ToString("N") + ".json");
         string storage = Path.Combine(runtime, "Storage");
@@ -1305,6 +1323,7 @@ class DesktopTests
             window.Show();
             click("DevicesNav");
             await Until(() => cards.Items.Count == 1 && ((PhoneCard)cards.Items[0]).Details.Contains("84%"));
+            if (switchOnly) Field<System.Windows.Threading.DispatcherTimer>(app, "timer").Interval = TimeSpan.FromSeconds(1);
             Snapshot(window, "main-devices.png");
             CardAction(cards, "edit").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             ((TextBox)window.FindName("PhoneName")).Text = "Fixture phone";
@@ -1329,8 +1348,19 @@ class DesktopTests
             File.Delete(unplug);
             await Until(() => CurrentMirror(app) != null && !CurrentMirror(app).Device.Wireless && CurrentMirror(app).Started);
             Check(CurrentMirror(app).FpsLimit == 30 && Mirrors(app).Count == 1, "Returning USB restores one mirror and the correct USB profile");
+            // LaunchMirror sets Started when the HWND appears. ReconnectMirror still
+            // has to switch the selected transport before the Stop command is ready.
+            var stop = (Button)window.FindName("StopButton");
+            await Until(() => !Field<bool>(app, "starting") && stop.IsEnabled &&
+                ((Device)((ComboBox)window.FindName("Devices")).SelectedItem).Serial == CurrentMirror(app).Device.Serial);
+            var stopping = CurrentMirror(app);
+            var watch = Stopwatch.StartNew();
+            Console.WriteLine("Stop {0}, pid={1}", stopping.Device.Serial, stopping.Process.Id);
             click("StopButton");
+            Check(stopping.StopRequested, "Stop targets the returned USB process");
             await Until(() => CurrentMirror(app) == null);
+            Console.WriteLine("Exit delivered in {0} ms", watch.ElapsedMilliseconds);
+            if (switchOnly) return;
             var restart = new Karina.App("Local\\Karina.Tests." + Guid.NewGuid().ToString("N"), false, path);
             Invoke(restart, "Initialize");
             var saved = Field<Dictionary<string, SavedPhone>>(restart, "phones")["TEST-PHONE"];

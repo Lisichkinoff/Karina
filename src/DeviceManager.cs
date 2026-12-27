@@ -160,6 +160,27 @@ namespace Karina
             if (MessageBox.Show(window, editing.IPhone ? Localization.Text("Удалить карточку и настройки USB этого iPhone?") :
                 Localization.Text("Удалить карточку, профили USB и Wi-Fi и положение окна? Сопряжение Android и файлы сохранятся."),
                 editing.Title, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            var rules = folders.For(id).Where(pair => pair.Automatic).ToArray();
+            bool autoPhotos = photos != null && photos.Enabled(id);
+            if (!editing.IPhone && (rules.Length > 0 || autoPhotos))
+            {
+                string details = string.Join("\n", rules.Select(pair => pair.ToString()));
+                if (autoPhotos) details += "\n" + Localization.Text("Импорт фото") + " → " + photos.Folder(id);
+                var choice = MessageBox.Show(window, details + "\n\n" +
+                    Localization.Text("Отключить эти правила? «Нет» оставит их активными. «Отмена» сохранит карточку. Файлы останутся на месте."),
+                    editing.Title, MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Yes);
+                if (choice == MessageBoxResult.Cancel) return;
+                if (choice == MessageBoxResult.Yes)
+                {
+                    try
+                    {
+                        folders.DisableAutomatic(id);
+                        if (autoPhotos) photos.Disable(id);
+                        PhotoStatus(id, null);
+                    }
+                    catch (Exception error) { Notice(error.Message); return; }
+                }
+            }
             foreach (var item in interruptedMirrors.Where(m => m.Identity == id).ToArray())
             {
                 if (item.Reconnect != null) item.Reconnect.Cancel();

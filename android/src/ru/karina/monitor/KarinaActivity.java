@@ -196,7 +196,7 @@ public final class KarinaActivity extends Activity {
         stopWatching();
         File root = inboxRoot();
         if (directory == null || !directory.isDirectory()) directory = root;
-        File[] entries = directory == null ? null : directory.listFiles(file -> !file.isHidden());
+        File[] entries = directory == null ? null : directory.listFiles(file -> file.isDirectory() || !QrFileWire.isPartial(file.getName()));
         backToInbox.setVisibility(directory == null || directory.equals(root) ? View.GONE : View.VISIBLE);
         if (entries == null) {
             inboxList.setAdapter(null);
@@ -216,7 +216,7 @@ public final class KarinaActivity extends Activity {
         inboxStatus.setText(entries.length == 0 ? getString(R.string.inbox_empty) : getString(R.string.inbox_instructions));
         watcher = new FileObserver(directory.getPath(), FileObserver.MOVED_TO | FileObserver.MOVED_FROM | FileObserver.CREATE | FileObserver.DELETE) {
             @Override public void onEvent(int event, String path) {
-                if (path != null && !path.startsWith(".")) runOnUiThread(() -> { if (watcher == this) showInbox(); });
+                if (path != null && !QrFileWire.isPartial(path)) runOnUiThread(() -> { if (watcher == this) showInbox(); });
             }
         };
         watcher.startWatching();

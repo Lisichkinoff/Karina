@@ -98,6 +98,7 @@ namespace Karina
             handle = interop.EnsureHandle();
             SetWindowLongW(handle, ExtendedStyle, GetWindowLongW(handle, ExtendedStyle) | NoActivate);
             HwndSource.FromHwnd(handle).AddHook(KeepMirrorFocused);
+            HwndSource.FromHwnd(handle).AddHook(HandlePointerPress);
             Button("MirrorToggleToolbar").Click += (sender, args) => SetCollapsed(!collapsed);
             SetCollapsed(false);
             Button("MirrorPin").Click += (sender, args) => pin(!pinned);
@@ -234,7 +235,7 @@ namespace Karina
                     label = Localization.Text("Подготовка записи…");
                     break;
                 case MirrorRecording.State.Recording:
-                    label = "● " + recording.Elapsed.ToString(@"hh\:mm\:ss");
+                    label = "● " + StreamStats.FormatDuration(recording.Elapsed);
                     break;
                 case MirrorRecording.State.Finishing:
                     label = Localization.Text("Сохраняем…");
@@ -357,11 +358,40 @@ namespace Karina
             SetWindowPos(handle, IntPtr.Zero, x, y, 0, 0, KeepSizeOrderAndFocus);
         }
 
-        static IntPtr KeepMirrorFocused(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+        internal static IntPtr KeepMirrorFocused(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
             if (message != MouseActivate && message != PointerActivate) return IntPtr.Zero;
             handled = true;
             return new IntPtr(DoNotActivate);
+        }
+
+        [DllImport("user32.dll")]
+        static extern IntPtr GetMessageExtraInfo();
+
+        IntPtr HandlePointerPress(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            // Windows promotes both pen and touch to mouse messages. WPF sometimes
+            // drops those presses on a nonactivating window. Consume only the
+            // promoted press, leaving ordinary mouse and accessibility input alone.
+            if (disposed || (message != 0x0201 && message != 0x0203) ||
+                (unchecked((uint)GetMessageExtraInfo().ToInt64()) & 0xffffff00u) != 0xff515700u)
+                return IntPtr.Zero;
+            int position = unchecked((int)lParam.ToInt64());
+            var pixels = new Point((short)position, (short)(position >> 16));
+            var point = HwndSource.FromHwnd(hwnd).CompositionTarget.TransformFromDevice.Transform(pixels);
+            var hit = window.InputHitTest(point) as DependencyObject;
+            while (hit is System.Windows.Media.Visual && !(hit is Button))
+                hit = System.Windows.Media.VisualTreeHelper.GetParent(hit);
+            var button = hit as Button;
+            if (button == null || !button.IsEnabled || button.ClickMode != ClickMode.Press) return IntPtr.Zero;
+            handled = true;
+            if (button.IsPressed) return IntPtr.Zero;
+            window.Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+            {
+                if (!disposed && button.IsVisible && button.IsEnabled)
+                    button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            }));
+            return IntPtr.Zero;
         }
 
         public void Dispose()

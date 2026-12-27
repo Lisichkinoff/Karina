@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Net;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -28,6 +29,18 @@ namespace Karina
         internal static void Write(Stream stream, byte[] bytes) { stream.Write(bytes, 0, bytes.Length); }
         internal static string ReadAscii(Stream stream, int count) { return Encoding.ASCII.GetString(Read(stream, count)); }
         internal static void WriteAscii(Stream stream, string value) { Write(stream, Encoding.ASCII.GetBytes(value)); }
+
+        internal const int Rejected = 2;
+
+        internal static string[] ValidatePath(string path)
+        {
+            string[] parts = path.Split('/');
+            if (parts.Length > 32 || Utf8.GetByteCount(path) > 4096 ||
+                parts.Any(part => part.Length == 0 || part == "." || part == ".." ||
+                    part.Contains("\\") || part.Any(char.IsControl)))
+                throw new InvalidDataException(Localization.Text("Недопустимый путь QR (до 32 компонентов и 4096 байт): ") + path);
+            return parts;
+        }
 
         internal static string ReadText(Stream stream)
         {

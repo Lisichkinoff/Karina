@@ -35,6 +35,7 @@ final class QrFileSession implements AutoCloseable {
     private final Object wake = new Object();
     private volatile Socket connection;
     private volatile Batch outgoing;
+    private Socket uploading;
     private volatile boolean closed, paired;
     private QrReceivedBatch incoming;
 
@@ -53,6 +54,18 @@ final class QrFileSession implements AutoCloseable {
 
     void start() { new Thread(this::run, "Karina QR transfer").start(); }
     boolean canQueue() { return paired && outgoing == null && !closed; }
+
+    boolean hasBatch() { return outgoing != null; }
+
+    void cancelBatch() {
+        synchronized (wake) {
+            if (outgoing == null) return;
+            outgoing = null;
+            if (uploading != null) try { uploading.close(); } catch (IOException ignored) { }
+            listener.changed(context.getString(R.string.qr_cancelled));
+            wake.notifyAll();
+        }
+    }
 
     boolean queue(List<QrFileDocuments.Item> items) {
         synchronized (wake) {
@@ -73,10 +86,29 @@ final class QrFileSession implements AutoCloseable {
                         paired = true;
                         listener.changed(context.getString(R.string.qr_connected));
                     }
-                    if (outgoing != null) request(QrFileWire.UPLOAD);
+                    Batch batch = outgoing;
+                    if (batch != null) {
+                        try { request(QrFileWire.UPLOAD, batch); }
+                        catch (Exception error) {
+                            synchronized (wake) {
+                                if (batch != outgoing) continue;
+                                if (!(error instanceof QrFileWire.Rejected || error instanceof java.io.FileNotFoundException ||
+                                        error instanceof SecurityException)) throw error;
+                                outgoing = null;
+                            }
+                            listener.changed(context.getString(R.string.qr_rejected, error.getMessage()));
+                            disconnected = false;
+                            continue;
+                        }
+                    }
                     boolean received = request(QrFileWire.DOWNLOAD);
                     if (disconnected && !received) listener.changed(context.getString(R.string.qr_connected));
                     disconnected = false;
+                    pause(2500, true);
+                } catch (QrFileWire.Rejected error) {
+                    if (incoming != null) { incoming.close(); incoming = null; }
+                    disconnected = false;
+                    listener.changed(context.getString(R.string.qr_rejected, error.getMessage()));
                     pause(2500, true);
                 } catch (PairingRejected error) {
                     paired = false;
@@ -107,7 +139,15 @@ final class QrFileSession implements AutoCloseable {
     }
 
     private boolean request(int operation) throws Exception {
+        return request(operation, null);
+    }
+
+    private boolean request(int operation, Batch batch) throws Exception {
         try (Socket tcp = new Socket()) {
+            if (batch != null) synchronized (wake) {
+                if (batch != outgoing) return false;
+                uploading = tcp;
+            }
             connection = tcp;
             if (closed) return false;
             try (SSLSocket secure = code.connect(tcp);
@@ -118,14 +158,21 @@ final class QrFileSession implements AutoCloseable {
                 if (operation == QrFileWire.PAIR) output.write(secret.getBytes(StandardCharsets.US_ASCII));
                 output.flush();
                 if (input.readUnsignedByte() != 1) throw new PairingRejected();
-                if (operation == QrFileWire.UPLOAD) upload(input, output);
-                return operation == QrFileWire.DOWNLOAD && receive(input, output);
+                if (operation == QrFileWire.UPLOAD) upload(input, output, batch);
+                if (operation != QrFileWire.DOWNLOAD) return false;
+                try { return receive(input, output); }
+                catch (QrFileWire.Rejected error) {
+                    try { output.writeByte(QrFileWire.REJECTED); output.flush(); } catch (IOException ignored) { }
+                    throw error;
+                }
             }
-        } finally { connection = null; }
+        } finally {
+            synchronized (wake) { uploading = null; }
+            connection = null;
+        }
     }
 
-    private void upload(DataInputStream input, DataOutputStream output) throws IOException {
-        Batch batch = outgoing;
+    private void upload(DataInputStream input, DataOutputStream output, Batch batch) throws IOException {
         output.write(batch.id.getBytes(StandardCharsets.US_ASCII));
         output.writeInt(batch.items.size());
         byte[] buffer = new byte[QrFileWire.CHUNK_SIZE];
@@ -134,12 +181,15 @@ final class QrFileSession implements AutoCloseable {
             QrFileWire.writePath(output, item.path);
             output.writeLong(item.size);
             output.flush();
-            int response = input.readUnsignedByte();
+            int response = QrFileWire.response(input, item.path);
             if (response == 0 && item.size != QrFileWire.DIRECTORY) sendFile(input, output, item, buffer, index + 1, batch.items.size());
             else if (response != 1) throw new IOException("Invalid QR file response");
         }
-        outgoing = null;
-        listener.changed(context.getString(R.string.qr_sent, batch.items.size()));
+        synchronized (wake) {
+            if (batch != outgoing) return;
+            outgoing = null;
+            listener.changed(context.getString(R.string.qr_sent, batch.items.size()));
+        }
     }
 
     private void sendFile(DataInputStream input, DataOutputStream output, QrFileDocuments.Item item, byte[] buffer, int index, int count) throws IOException {
@@ -170,6 +220,7 @@ final class QrFileSession implements AutoCloseable {
                     lastReport = now;
                 }
             }
+            if (item.size >= 0 && total != item.size) throw new QrFileWire.Rejected(item.path);
             output.writeInt(0);
             output.flush();
             QrFileWire.acknowledge(input);
@@ -178,7 +229,7 @@ final class QrFileSession implements AutoCloseable {
 
     private InputStream open(QrFileDocuments.Item item) throws IOException {
         InputStream source = context.getContentResolver().openInputStream(item.uri);
-        if (source == null) throw new IOException("QR source file is unavailable");
+        if (source == null) throw new QrFileWire.Rejected(item.path);
         return source;
     }
 

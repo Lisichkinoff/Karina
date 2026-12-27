@@ -23,6 +23,13 @@ namespace Karina
         internal static string Automatic { get { return Localization.Text("Фото и загрузки Karina"); } }
         internal static string Inbox { get { return Localization.Text("Входящие Karina"); } }
 
+        internal static bool ConfirmKeepBoth(Window owner, string path)
+        {
+            return MessageBox.Show(owner, Path.GetFileName(path) + "\n" +
+                Localization.Text("Исходный файл или копия на телефоне изменились. Сохранить обе версии? Новый файл будет отправлен без замены."),
+                "Karina", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes) == MessageBoxResult.Yes;
+        }
+
         internal static string Describe(string folder)
         {
             if (string.IsNullOrEmpty(folder)) return Automatic;

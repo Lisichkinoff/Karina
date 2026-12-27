@@ -2,7 +2,7 @@
 
 Karina mirrors your Android or iPhone screen on Windows, turns an Android device into a second monitor, and transfers files between Android and your PC over USB or Wi-Fi.
 
-[Windows installer](https://github.com/Lisichkinoff/Karina/releases/download/v0.14.0/Karina-0.14.0-Setup-win64.exe) · [Portable version](https://github.com/Lisichkinoff/Karina/releases/download/v0.14.0/Karina-0.14.0-win64.zip) · [Android APK 0.12.0](https://github.com/Lisichkinoff/Karina/releases/download/v0.14.0/Karina-0.12.0.apk) · [All releases](https://github.com/Lisichkinoff/Karina/releases) · [SHA-256](https://github.com/Lisichkinoff/Karina/releases/download/v0.14.0/SHA256SUMS.txt)
+[Windows installer](https://github.com/Lisichkinoff/Karina/releases/download/v0.14.1/Karina-0.14.1-Setup-win64.exe) · [Portable version](https://github.com/Lisichkinoff/Karina/releases/download/v0.14.1/Karina-0.14.1-win64.zip) · [Android APK 0.12.1](https://github.com/Lisichkinoff/Karina/releases/download/v0.14.1/Karina-0.12.1.apk) · [All releases](https://github.com/Lisichkinoff/Karina/releases) · [SHA-256](https://github.com/Lisichkinoff/Karina/releases/download/v0.14.1/SHA256SUMS.txt)
 
 ![Karina home screen in English with a connected Android device](docs/images/overview.png)
 
@@ -90,12 +90,12 @@ Double-click a photo or press Enter to view the original. Left and Right follow 
 - **Search.** Type a name or extension such as *.pdf. The filter button adds subfolders, type, size and date ranges. Recent additions use the Android media index for the last seven days.
 - **From PC to Android.** Drop files or folders onto the file list to copy them into the open folder. **Send** opens additional tools and a separate destination picker. To receive files in the Android app, select **Karina inbox** on your PC and open **Inbox from PC** on your phone.
 - **Drag to Windows.** Karina first downloads the selection to **Downloads → Karina**. Keep the mouse button down or use **Drag to PC** once the files are ready.
-- **Folder sync.** In **Sync**, select a phone folder and a Windows folder, choose the direction and mode, then add the pair. **Sync now** starts a pass. **On connection** runs once when Karina next detects the phone, including at startup. The first pass copies missing files, including files in subfolders. New-only leaves existing names alone. New-and-changed tracks size and modification time on both sides. If the two existing versions disagree on the first pass or both change, Karina leaves them in place and reports the conflict. Deleting a file never removes its counterpart. A missing copy may be restored on the next pass.
-- **Transfers.** Pause, resume or cancel a batch, choose the next waiting item, or retry unfinished items. The main window can stay minimized to the tray. The optional automatic limit caps wireless transfers at 4 MB/s during Wi-Fi mirroring. The lower of the manual and automatic limits applies. Karina verifies ADB copies of 64 MiB or more with SHA-256 before replacing the destination.
+- **Folder sync.** In **Sync**, select a phone folder and a Windows folder, choose the direction and mode, then add the pair. **Sync now** starts a pass. **On connection** runs once when Karina next detects the phone, including at startup. The first pass copies missing files, including files in subfolders. New-only leaves existing names alone. New-and-changed compares both files against the SHA-256 digest from the last successful sync. Older pairs establish this baseline only when both copies agree. If the two existing versions disagree on the first pass or both change, Karina leaves them in place and reports the conflict. Deleting a file never removes its counterpart. A missing copy may be restored on the next pass.
+- **Transfers.** Pause, resume or cancel a batch, choose the next waiting item, or retry unfinished items. The main window can stay minimized to the tray. The optional automatic limit caps wireless transfers at 4 MB/s during Wi-Fi mirroring. The lower of the manual and automatic limits applies. Each File Explorer send window applies the same settings independently. Karina verifies ADB file transfers with SHA-256, including when a phone disconnects before confirming an upload. If the contents have changed, choose whether to send a separate copy.
 - **From Android to PC.** On your phone, tap **Share → Karina** or choose **Send files to PC** in the app. Once connected, Karina saves the files to **Downloads → Karina**. You can also use the gallery on your PC to save selected files or copy them to the clipboard.
 - **Auto-sync photos.** Enable it once per Android phone. Karina checks DCIM/Camera while running, including in the tray. It copies new pictures to a device folder in **Pictures → Karina**. Use **Open folder** to find them. Existing images and videos are skipped. Disabling sync leaves both copies intact. Re-enabling starts from that point.
 - **Clipboard.** With the gallery focused, press **Ctrl+C** to copy selected Android files or **Ctrl+V** to send Windows files, folders, an image or text to Android. Text is sent as a UTF-8 TXT file. A copied TXT file up to 1 MiB can also be pasted as text. **Text snippets → Add from clipboard** keeps up to ten manually selected entries in memory until you clear them, switch phones, disconnect or exit.
-- **Transfer in both directions via QR code.** Connect both devices to the same local network. Open **Photos and files → Transfer via QR code** on Windows and **Transfer via QR code** on Android, then scan the code once. Send files or folders from either device, or drop them into the QR window on Windows. The phone receives them under **Received from PC**. Windows saves them in **Downloads → Karina** by default. Change the Windows destination in the QR window before sending. Keep both windows open to resume interrupted transfers in the same session. This works with USB and wireless debugging disabled.
+- **Transfer in both directions via QR code.** Connect both devices to the same local network. Open **Photos and files → Transfer via QR code** on Windows and **Transfer via QR code** on Android, then scan the code once. Send files or folders from either device, or drop them into the QR window on Windows. The phone receives them under **Received from PC**. Windows saves them in **Downloads → Karina** by default. Change the Windows destination in the QR window before sending. Keep both windows open to resume interrupted transfers in the same session. You can cancel an outgoing batch without rescanning. Each path supports up to 32 components and 4096 UTF-8 bytes. This works with USB and wireless debugging disabled.
 - The installer adds a **Karina to phone** shortcut to the **Send to** menu in Windows File Explorer. If a transfer is interrupted, select **Retry remaining files** in Karina.
 
 <details>
@@ -131,10 +131,17 @@ Run these commands from the repository root in PowerShell.
 ./scripts/get-native-monitor-dependencies.ps1 -BuildTools
 ./scripts/build-android-monitor.ps1
 ./scripts/get-iphone-dependencies.ps1
-./build.ps1 -Test
 ./scripts/get-installer-tools.ps1
-./scripts/build-installer.ps1 -SkipBuild -Test
+./build.ps1 -Test
+# Run selected suites or repeat the USB / Wi-Fi switch test after building Desktop
+./build.ps1 -TestSuite Pairing,Transfer
+./test-output/Karina.DesktopTests.exe --switch-cycles
+# Build and sign a separate test APK and run the Java QR tests
+./scripts/build-android-monitor.ps1 -Test
+./build.ps1 -AndroidApk test-output/android-monitor/Karina.apk -OutputDirectory test-output/preview
 ```
+
+The full test run opens windows and tests the toolbar with simulated mouse, pen and touch input. Use an idle interactive desktop. Run `./build.ps1 -TestSuite ToolbarInput` to repeat just that check. The installer tests use temporary directories.
 
 The Windows build is written to `dist/Karina-<version>` and uses the .NET Framework 4.8 compiler. The Android app builds with pinned versions of the JDK and Android SDK. Keep your local APK signing key outside Git so you can sign future updates with the same key.
 

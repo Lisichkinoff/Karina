@@ -96,7 +96,7 @@ namespace Karina
                 var info = new FileInfo(path);
                 TimeSpan? duration = Mp4Duration.Read(path);
                 string details = info.LastWriteTime.ToString("g") + " · " + TransferQueue.FormatBytes(info.Length);
-                if (duration.HasValue) details += " · " + duration.Value.ToString(@"hh\:mm\:ss");
+                if (duration.HasValue) details += " · " + StreamStats.FormatDuration(duration.Value);
                 return new Clip { Path = path, Details = details, Modified = info.LastWriteTimeUtc };
             }
             catch (IOException) { return null; }

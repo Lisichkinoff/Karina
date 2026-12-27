@@ -1,4 +1,6 @@
-param([switch]$Test, [string]$OutputDirectory)
+param([switch]$Test, [string]$OutputDirectory, [string]$AndroidApk,
+    [ValidateSet('IPhone','IPhoneProcess','Core','Devices','Tray','Desktop','ToolbarInput','Pairing','Transfer','SecondScreen','Installer')]
+    [string[]]$TestSuite)
 $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -63,20 +65,20 @@ $iphoneSources += $iphoneShared + $localization + $localizedWindows
 $iphoneTheme = '/resource:' + (Join-Path $projectRoot 'src\MainWindow.xaml') + ',MainWindow.xaml'
 & $compiler /nologo /target:winexe /platform:x64 /main:Karina.IPhoneApp /optimize+ /utf8output ("/out:" + (Join-Path $iphoneRuntime 'Karina.iPhone.exe')) ("/win32icon:" + $icon) $iphoneTheme $iphoneWindows $iconResource ("/win32manifest:" + (Join-Path $projectRoot 'src\app.manifest')) $references $iphoneSources
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции компонента iPhone.' }
-$nativeApk = Join-Path $nativeTools 'Karina.apk'
+$nativeApk = if ($AndroidApk) { (Resolve-Path -LiteralPath $AndroidApk).Path } else { Join-Path $nativeTools 'Karina.apk' }
 $nativeEncoder = Get-ChildItem -LiteralPath (Join-Path $nativeTools 'ffmpeg') -Filter ffmpeg.exe -Recurse -File | Select-Object -First 1 -ExpandProperty FullName
 if (!(Test-Path -LiteralPath $nativeApk) -or !$nativeEncoder) { throw 'Выполните scripts\get-native-monitor-dependencies.ps1 -BuildTools и scripts\build-android-monitor.ps1.' }
 $aapt = Get-ChildItem -LiteralPath (Join-Path $nativeTools 'android-tools') -Filter aapt2.exe -Recurse -File | Select-Object -First 1 -ExpandProperty FullName
 if (!$aapt) { throw 'Для чтения версии APK нужны Android Build Tools. Выполните scripts\get-native-monitor-dependencies.ps1 -BuildTools.' }
-Push-Location -LiteralPath $nativeTools
+Push-Location -LiteralPath (Split-Path $nativeApk)
 try {
-    $apkInfo = & $aapt dump badging 'Karina.apk'
+    $apkInfo = & $aapt dump badging (Split-Path $nativeApk -Leaf)
     if ($LASTEXITCODE -ne 0 -or $apkInfo[0] -notmatch "^package: name='ru\.morror\.monitor' versionCode='([1-9][0-9]*)'") {
         throw 'Не удалось прочитать версию Karina.apk.'
     }
     $apkVersion = $Matches[1]
 } finally { Pop-Location }
-Copy-Item -LiteralPath $nativeApk -Destination $runtime -Force
+Copy-Item -LiteralPath $nativeApk -Destination (Join-Path $runtime 'Karina.apk') -Force
 [IO.File]::WriteAllText((Join-Path $runtime 'Karina.version'), $apkVersion)
 Copy-Item -LiteralPath $nativeEncoder -Destination (Join-Path $runtime 'ffmpeg.exe') -Force
 Copy-Item -LiteralPath (Join-Path (Split-Path $nativeEncoder) 'ffplay.exe') -Destination (Join-Path $runtime 'ffplay.exe') -Force
@@ -115,7 +117,10 @@ try {
 }
 Copy-Item -LiteralPath (Join-Path $projectRoot 'README.md'),(Join-Path $projectRoot 'THIRD-PARTY-NOTICES.md') -Destination $output -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot 'docs\second-screen.md') -Destination (Join-Path $output 'SECOND-SCREEN.md') -Force
-Copy-Item -LiteralPath (Join-Path $projectRoot 'docs') -Destination $output -Recurse -Force
+$publicDocs = New-Item -ItemType Directory -Force -Path (Join-Path $output 'docs')
+foreach ($item in 'images','releases','second-screen.md') {
+    Copy-Item -LiteralPath (Join-Path $projectRoot "docs\$item") -Destination $publicDocs.FullName -Recurse -Force
+}
 $licenses = Join-Path $output 'licenses'
 New-Item -ItemType Directory -Force -Path $licenses | Out-Null
 Copy-Item -LiteralPath (Join-Path $projectRoot 'licenses\scrcpy-LICENSE.txt') -Destination $licenses -Force
@@ -130,60 +135,112 @@ Copy-Item -LiteralPath (Join-Path $projectRoot 'licenses\ZXing-LICENSE.txt'),(Jo
 Copy-Item -LiteralPath $qrLibrary -Destination $output -Force
 Copy-Item -LiteralPath $icon -Destination $output -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot 'tools\qrcoder-1.8.1\LICENSE.txt') -Destination (Join-Path $output 'LICENSE-QRCoder.txt') -Force
-if ($Test) {
+if ($Test -or $TestSuite) {
     $testOutput = Join-Path $projectRoot 'test-output'
     New-Item -ItemType Directory -Force -Path $testOutput | Out-Null
-    $iphoneTestExe = Join-Path $testOutput 'Karina.IPhoneTests.exe'
-    & $compiler /nologo /target:exe /platform:x64 /main:IPhoneTests /utf8output ("/out:" + $iphoneTestExe) $iphoneTheme $iphoneWindows $iconResource $references $iphoneSources (Join-Path $projectRoot 'tests\IPhoneTests.cs')
-    if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок iPhone.' }
-    & $iphoneTestExe
-    if ($LASTEXITCODE -ne 0) { throw 'Проверки iPhone завершились с ошибкой.' }
-    $iphoneProcessTestExe = Join-Path $testOutput 'Karina.IPhoneProcessTests.exe'
-    & $compiler /nologo /target:exe /platform:x64 /utf8output ("/out:" + $iphoneProcessTestExe) (Join-Path $projectRoot 'tests\IPhoneProcessTests.cs')
-    if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок процесса iPhone.' }
-    & $iphoneProcessTestExe (Join-Path $iphoneRuntime 'Karina.iPhone.exe')
-    if ($LASTEXITCODE -ne 0) { throw 'Проверки процесса iPhone завершились с ошибкой.' }
-    $testExe = Join-Path $testOutput 'Karina.Tests.exe'
-    & $compiler /nologo /target:exe /platform:x64 /utf8output ("/out:" + $testExe) /reference:System.dll /reference:System.Core.dll $localization (Join-Path $projectRoot 'src\Core.cs') (Join-Path $projectRoot 'tests\CoreTests.cs')
-    if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок.' }
-    & $testExe
-    if ($LASTEXITCODE -ne 0) { throw 'Проверки завершились с ошибкой.' }
-    $deviceTestExe = Join-Path $testOutput 'Karina.DeviceTests.exe'
-    & $compiler /nologo /target:exe /platform:x64 /utf8output ("/out:" + $deviceTestExe) /reference:System.dll /reference:System.Core.dll $localization (Join-Path $projectRoot 'src\Core.cs') (Join-Path $projectRoot 'src\DeviceCapabilities.cs') (Join-Path $projectRoot 'tests\DeviceTests.cs')
-    if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок устройств.' }
-    & $deviceTestExe
-    if ($LASTEXITCODE -ne 0) { throw 'Проверки устройств завершились с ошибкой.' }
-    $trayTestExe = Join-Path $testOutput 'Karina.TrayTests.exe'
-    & $compiler /nologo /target:exe /platform:x64 /utf8output ("/out:" + $trayTestExe) $iconResource /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll $localization (Join-Path $projectRoot 'src\TrayController.cs') (Join-Path $projectRoot 'tests\TrayTests.cs')
-    if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок трея.' }
-    & $trayTestExe
-    if ($LASTEXITCODE -ne 0) { throw 'Проверки трея завершились с ошибкой.' }
-    $fakeRuntime = Join-Path $testOutput 'FakeRuntime'
-    New-Item -ItemType Directory -Force -Path $fakeRuntime | Out-Null
-    $fakeAdb = Join-Path $fakeRuntime 'adb.exe'
-    & $compiler /nologo /target:exe /platform:x64 /utf8output ("/out:" + $fakeAdb) $references (Join-Path $projectRoot 'tests\FakeDevice.cs')
-    if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции тестового устройства.' }
-    Copy-Item -LiteralPath $fakeAdb -Destination (Join-Path $fakeRuntime 'scrcpy.exe') -Force
-    Copy-Item -LiteralPath $fakeAdb -Destination (Join-Path $fakeRuntime 'ffplay.exe') -Force
-    Set-Content -LiteralPath (Join-Path $fakeRuntime 'scrcpy-server') -Value 'Test fixture only'
-    $desktopTestExe = Join-Path $testOutput 'Karina.DesktopTests.exe'
-    Copy-Item -LiteralPath $qrLibrary -Destination $testOutput -Force
+    $failures = [Collections.Generic.List[string]]::new()
+    function Invoke-KarinaTestSuite([string]$Name, [scriptblock]$Run) {
+        if ($TestSuite -and $Name -notin $TestSuite) { return }
+        Write-Host "=== $Name ==="
+        try {
+            & $Run
+            Write-Host "PASS $Name"
+        } catch {
+            $failures.Add($Name)
+            Write-Warning "FAIL $Name - $_"
+        }
+    }
+
+    function Initialize-KarinaFixture([switch]$WithDecoder) {
+        $fakeRuntime = Join-Path $testOutput 'FakeRuntime'
+        New-Item -ItemType Directory -Force -Path $fakeRuntime | Out-Null
+        $fakeAdb = Join-Path $fakeRuntime 'adb.exe'
+        & $compiler /nologo /target:exe /platform:x64 /utf8output ("/out:" + $fakeAdb) $references (Join-Path $projectRoot 'tests\FakeDevice.cs')
+        if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции тестового устройства.' }
+        Copy-Item -LiteralPath $fakeAdb -Destination (Join-Path $fakeRuntime 'scrcpy.exe') -Force
+        Copy-Item -LiteralPath $fakeAdb -Destination (Join-Path $fakeRuntime 'ffplay.exe') -Force
+        Set-Content -LiteralPath (Join-Path $fakeRuntime 'scrcpy-server') -Value 'Test fixture only'
+        Copy-Item -LiteralPath $qrLibrary -Destination $testOutput -Force
+        if (!$WithDecoder) { return }
+        if (!(Test-Path -LiteralPath $decoderLibrary)) { throw 'Для проверок QR выполните scripts\get-qr-dependencies.ps1 -IncludeTests.' }
+        Copy-Item -LiteralPath $decoderLibrary -Destination $testOutput -Force
+    }
     $decoderLibrary = Join-Path $projectRoot 'tools\zxing-0.16.11\lib\net40\zxing.dll'
-    if (!(Test-Path -LiteralPath $decoderLibrary)) { throw 'Для проверок QR выполните scripts\get-qr-dependencies.ps1 -IncludeTests.' }
-    Copy-Item -LiteralPath $decoderLibrary -Destination $testOutput -Force
-    & $compiler /nologo /target:exe /platform:x64 /main:DesktopTests /utf8output ("/out:" + $desktopTestExe) $resources $references ("/reference:" + $decoderLibrary) $sources (Join-Path $projectRoot 'tests\DesktopTests.cs')
-    if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок окна.' }
-    & $desktopTestExe
-    if ($LASTEXITCODE -ne 0) { throw 'Проверки окна завершились с ошибкой.' }
-    $pairingTestExe = Join-Path $testOutput 'Karina.PairingTests.exe'
-    & $compiler /nologo /target:exe /platform:x64 /main:PairingTests /utf8output ("/out:" + $pairingTestExe) $resources $references ("/reference:" + $decoderLibrary) $sources (Join-Path $projectRoot 'tests\PairingTests.cs')
-    if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок QR.' }
-    & $pairingTestExe
-    if ($LASTEXITCODE -ne 0) { throw 'Проверки QR завершились с ошибкой.' }
-    $transferTestExe = Join-Path $testOutput 'Karina.TransferTests.exe'
-    & $compiler /nologo /target:exe /platform:x64 /main:TransferTests /utf8output ("/out:" + $transferTestExe) $resources $references $sources (Join-Path $projectRoot 'tests\TransferTests.cs')
-    if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок передачи файлов.' }
-    & $transferTestExe
-    if ($LASTEXITCODE -ne 0) { throw 'Проверки передачи файлов завершились с ошибкой.' }
+    Invoke-KarinaTestSuite 'IPhone' {
+        $iphoneTestExe = Join-Path $testOutput 'Karina.IPhoneTests.exe'
+        & $compiler /nologo /target:exe /platform:x64 /main:IPhoneTests /utf8output ("/out:" + $iphoneTestExe) $iphoneTheme $iphoneWindows $iconResource $references $iphoneSources (Join-Path $projectRoot 'tests\IPhoneTests.cs')
+        if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок iPhone.' }
+        & $iphoneTestExe
+        if ($LASTEXITCODE -ne 0) { throw 'Проверки iPhone завершились с ошибкой.' }
+    }
+    Invoke-KarinaTestSuite 'IPhoneProcess' {
+        $iphoneProcessTestExe = Join-Path $testOutput 'Karina.IPhoneProcessTests.exe'
+        & $compiler /nologo /target:exe /platform:x64 /utf8output ("/out:" + $iphoneProcessTestExe) (Join-Path $projectRoot 'tests\IPhoneProcessTests.cs')
+        if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок процесса iPhone.' }
+        & $iphoneProcessTestExe (Join-Path $iphoneRuntime 'Karina.iPhone.exe')
+        if ($LASTEXITCODE -ne 0) { throw 'Проверки процесса iPhone завершились с ошибкой.' }
+    }
+    Invoke-KarinaTestSuite 'Core' {
+        $testExe = Join-Path $testOutput 'Karina.Tests.exe'
+        & $compiler /nologo /target:exe /platform:x64 /utf8output ("/out:" + $testExe) /reference:System.dll /reference:System.Core.dll $localization (Join-Path $projectRoot 'src\Core.cs') (Join-Path $projectRoot 'tests\CoreTests.cs')
+        if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок.' }
+        & $testExe
+        if ($LASTEXITCODE -ne 0) { throw 'Проверки завершились с ошибкой.' }
+    }
+    Invoke-KarinaTestSuite 'Devices' {
+        $deviceTestExe = Join-Path $testOutput 'Karina.DeviceTests.exe'
+        & $compiler /nologo /target:exe /platform:x64 /utf8output ("/out:" + $deviceTestExe) /reference:System.dll /reference:System.Core.dll $localization (Join-Path $projectRoot 'src\Core.cs') (Join-Path $projectRoot 'src\DeviceCapabilities.cs') (Join-Path $projectRoot 'tests\DeviceTests.cs')
+        if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок устройств.' }
+        & $deviceTestExe
+        if ($LASTEXITCODE -ne 0) { throw 'Проверки устройств завершились с ошибкой.' }
+    }
+    Invoke-KarinaTestSuite 'Tray' {
+        $trayTestExe = Join-Path $testOutput 'Karina.TrayTests.exe'
+        & $compiler /nologo /target:exe /platform:x64 /utf8output ("/out:" + $trayTestExe) $iconResource /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll $localization (Join-Path $projectRoot 'src\TrayController.cs') (Join-Path $projectRoot 'tests\TrayTests.cs')
+        if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок трея.' }
+        & $trayTestExe
+        if ($LASTEXITCODE -ne 0) { throw 'Проверки трея завершились с ошибкой.' }
+    }
+    Invoke-KarinaTestSuite 'ToolbarInput' {
+        $inputTestExe = Join-Path $testOutput 'Karina.ToolbarInputTests.exe'
+        & $compiler /nologo /target:exe /platform:x64 /main:ToolbarInputTests /utf8output ("/out:" + $inputTestExe) $resources $references $sources (Join-Path $projectRoot 'tests\ToolbarInputTests.cs')
+        if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок ввода.' }
+        & $inputTestExe
+        if ($LASTEXITCODE -ne 0) { throw 'Не прошла проверка ввода на панели.' }
+    }
+    Invoke-KarinaTestSuite 'Desktop' {
+        Initialize-KarinaFixture -WithDecoder
+        $desktopTestExe = Join-Path $testOutput 'Karina.DesktopTests.exe'
+        & $compiler /nologo /target:exe /platform:x64 /main:DesktopTests /utf8output ("/out:" + $desktopTestExe) $resources $references ("/reference:" + $decoderLibrary) $sources (Join-Path $projectRoot 'tests\DesktopTests.cs')
+        if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок окна.' }
+        & $desktopTestExe
+        if ($LASTEXITCODE -ne 0) { throw 'Проверки окна завершились с ошибкой.' }
+    }
+    Invoke-KarinaTestSuite 'Pairing' {
+        $testOutput = Join-Path $testOutput 'Pairing'
+        New-Item -ItemType Directory -Force -Path $testOutput | Out-Null
+        Copy-Item -LiteralPath $qrLibrary,$decoderLibrary -Destination $testOutput -Force
+        $pairingTestExe = Join-Path $testOutput 'Karina.PairingTests.exe'
+        & $compiler /nologo /target:exe /platform:x64 /main:PairingTests /utf8output ("/out:" + $pairingTestExe) $resources $references ("/reference:" + $decoderLibrary) $sources (Join-Path $projectRoot 'tests\PairingTests.cs')
+        if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок QR.' }
+        & $pairingTestExe
+        if ($LASTEXITCODE -ne 0) { throw 'Проверки QR завершились с ошибкой.' }
+    }
+    Invoke-KarinaTestSuite 'Transfer' {
+        $testOutput = Join-Path $testOutput 'Transfer'
+        Initialize-KarinaFixture
+        $transferTestExe = Join-Path $testOutput 'Karina.TransferTests.exe'
+        & $compiler /nologo /target:exe /platform:x64 /main:TransferTests /utf8output ("/out:" + $transferTestExe) $resources $references $sources (Join-Path $projectRoot 'tests\TransferTests.cs')
+        if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок передачи файлов.' }
+        & $transferTestExe
+        if ($LASTEXITCODE -ne 0) { throw 'Проверки передачи файлов завершились с ошибкой.' }
+    }
+    Invoke-KarinaTestSuite 'SecondScreen' {
+        & (Join-Path $projectRoot 'scripts\test-second-screen.ps1')
+    }
+    Invoke-KarinaTestSuite 'Installer' {
+        & (Join-Path $projectRoot 'scripts\build-installer.ps1') -SkipBuild -Test -PayloadDirectory $output -OutputDirectory (Join-Path $testOutput 'setup')
+    }
+    if ($failures.Count) { throw ("Не прошли проверки: " + ($failures -join ', ')) }
 }
 Write-Host "Готово: $output\Karina.exe"

@@ -234,6 +234,9 @@ namespace Karina
                     var devices = await Commands.ListDevices(adb, cancellation.Token);
                     if (!devices.Any(device => device.Ready && device.SameConnection(recipient.Device)))
                         throw new IOException(Localization.Text("Получатель недоступен. Переподключите его и нажмите «Обновить»."));
+                    string state = Path.Combine(Path.GetDirectoryName(StreamSettings.UserPath), "FolderSync");
+                    recipient.Transfer.Flow = queue.Flow = new TransferFlow(FolderSync.ExplorerBandwidth(state));
+                    recipient.Transfer.KeepBoth = path => TransferFolderDialog.ConfirmKeepBoth(window, path);
                     await queue.Run(cancellation.Token, progress, Status);
                     Status(Localization.Text("Отправлено ") + queue.Summary + Localization.Text(" на ") + recipient.Device.Model + ". " +
                         TransferFolderDialog.Describe(recipient.Folder));

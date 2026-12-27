@@ -31,6 +31,7 @@ namespace Karina
         QrIncomingBatch incoming;
         List<LocalTransferItem> outgoing;
         string outgoingId;
+        TcpClient sending;
         int disposed;
 
         internal string Code { get; private set; }
@@ -66,13 +67,28 @@ namespace Karina
         internal bool Queue(List<LocalTransferItem> items)
         {
             if (items.Count < 1 || items.Count > QrFileProtocol.MaxEntries) return false;
+            foreach (var item in items)
+                QrFileProtocol.ValidatePath(item.IsDirectory ? item.RelativeFolder : item.Name);
             lock (gate)
             {
                 if (outgoing != null || disposed != 0) return false;
-                outgoing = items;
+                outgoing = new List<LocalTransferItem>(items);
                 outgoingId = Guid.NewGuid().ToString("N");
                 return true;
             }
+        }
+
+        internal void CancelOutgoing()
+        {
+            TcpClient client;
+            lock (gate)
+            {
+                outgoing = null;
+                outgoingId = null;
+                client = sending;
+                sending = null;
+            }
+            if (client != null) client.Close();
         }
 
         static X509Certificate2 CreateCertificate()
@@ -142,8 +158,17 @@ namespace Karina
                                 lifetime.CancelAfter(Timeout.Infinite);
                                 if (pairedNow) Report(Localization.Text("Телефон подключён. Можно отправлять и получать файлы."));
                                 QrFileProtocol.Ack(stream, true);
-                                if (operation == QrFileProtocol.Upload) Receive(stream);
-                                if (operation == QrFileProtocol.Download) Send(stream);
+                                if (operation == QrFileProtocol.Upload)
+                                {
+                                    try { Receive(stream); }
+                                    catch (InvalidDataException error)
+                                    {
+                                        Report(error.Message);
+                                        stream.WriteByte(QrFileProtocol.Rejected);
+                                        stream.Flush();
+                                    }
+                                }
+                                if (operation == QrFileProtocol.Download) Send(stream, client);
                             }
                         }
                         catch (Exception error)
@@ -205,11 +230,34 @@ namespace Karina
             receivedFiles.Clear();
         }
 
-        void Send(Stream stream)
+        void Send(Stream stream, TcpClient client)
+        {
+            string batch;
+            lock (gate)
+            {
+                batch = outgoingId;
+                sending = client;
+            }
+            try { SendBatch(stream, batch); }
+            catch (Exception error)
+            {
+                lock (gate)
+                {
+                    if (batch != outgoingId) return; // User canceled this batch.
+                    if (!(error is InvalidDataException || error is FileNotFoundException ||
+                        error is DirectoryNotFoundException || error is UnauthorizedAccessException)) throw;
+                    outgoing = null;
+                    outgoingId = null;
+                }
+                Report(error.Message);
+            }
+            finally { lock (gate) sending = null; }
+        }
+
+        void SendBatch(Stream stream, string id)
         {
             List<LocalTransferItem> files;
-            string id;
-            lock (gate) { files = outgoing; id = outgoingId; }
+            lock (gate) files = id == outgoingId ? outgoing : null;
             QrFileProtocol.Ack(stream, files != null);
             if (files == null) return;
             QrFileProtocol.WriteAscii(stream, id);
@@ -223,12 +271,19 @@ namespace Karina
                 QrFileProtocol.WriteLong(stream, file.IsDirectory ? QrFileProtocol.DirectoryEntry : file.Bytes ?? -1);
                 stream.Flush();
                 int response = QrFileProtocol.ReadByte(stream);
+                if (response == QrFileProtocol.Rejected)
+                    throw new InvalidDataException(Localization.Text("Телефон отклонил файл: ") + file.Name);
                 if (response == 0 && !file.IsDirectory) SendFile(stream, file, buffer);
                 else if (response != 1) throw new IOException("Invalid QR file response");
                 if (index + 1 < files.Count)
                     Report(string.Format(Localization.Text("Отправлено {0} из {1}."), index + 1, files.Count));
             }
-            lock (gate) { outgoing = null; outgoingId = null; }
+            lock (gate)
+            {
+                if (id != outgoingId) return;
+                outgoing = null;
+                outgoingId = null;
+            }
             Report(string.Format(Localization.Text("Отправлено {0} из {1}."), files.Count, files.Count));
         }
 
@@ -239,7 +294,7 @@ namespace Karina
             byte[] fingerprint = offset == 0 ? null : QrFileProtocol.Read(stream, 32);
             using (var input = File.OpenRead(file.FullName))
             {
-                if (file.Bytes.HasValue && input.Length != file.Bytes.Value) throw new IOException("QR source file has changed");
+                if (file.Bytes.HasValue && input.Length != file.Bytes.Value) throw new InvalidDataException(Localization.Text("Конфликт версий. Файл изменился: ") + file.Name);
                 bool resume = offset > 0 && offset <= input.Length && QrFileProtocol.PrefixHash(input, offset, buffer).SequenceEqual(fingerprint);
                 if (!resume) input.Position = 0;
                 stream.WriteByte(resume ? (byte)1 : (byte)0);

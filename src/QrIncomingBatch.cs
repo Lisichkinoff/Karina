@@ -35,9 +35,7 @@ namespace Karina
             string path = QrFileProtocol.ReadText(stream);
             long size = QrFileProtocol.ReadLong(stream);
             if (size < QrFileProtocol.DirectoryEntry) throw new IOException("Invalid QR file size");
-            var parts = path.Split('/');
-            if (parts.Length > 32 || parts.Any(part => part.Length == 0 || part == "." || part == ".." ||
-                part.Contains("\\") || part.Any(char.IsControl))) throw new IOException("Invalid QR file path");
+            var parts = QrFileProtocol.ValidatePath(path);
             var entry = index < entries.Count ? entries[index] : null;
             if (entry != null && (entry.RemotePath != path || entry.Size != size)) throw new IOException("QR transfer has changed");
             if (entry != null && entry.Finished) { QrFileProtocol.Ack(stream, true); return; }

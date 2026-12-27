@@ -1,0 +1,12 @@
+{
+  "ru": [
+    "При синхронизации Karina сверяет содержимое файлов. Если обе копии изменились, приложение сообщает о конфликте.",
+    "После обрыва связи Karina проверяет, завершилась ли отправка. После перезапуска приложение на ПК может повторно подтвердить приём файла с Android.",
+    "Для всех исправлений обновите Karina на Android до 0.12.1. Теперь можно отменить отправку и выбрать файлы заново без повторного сканирования QR-кода."
+  ],
+  "en": [
+    "Folder sync checks file contents and reports a conflict if both copies have changed.",
+    "After a disconnect, Karina checks whether the upload finished. After a restart, the Windows app can retry confirming receipt of a file shared from Android.",
+    "Update Karina on Android to 0.12.1 for all fixes. You can cancel a batch and select files again without rescanning the QR code."
+  ]
+}
