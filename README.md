@@ -2,7 +2,7 @@
 
 Karina mirrors your Android or iPhone screen on Windows, turns an Android device into a second monitor, and transfers files between Android and your PC over USB or Wi-Fi.
 
-[Windows installer](https://github.com/Lisichkinoff/Karina/releases/download/v0.14.1/Karina-0.14.1-Setup-win64.exe) · [Portable version](https://github.com/Lisichkinoff/Karina/releases/download/v0.14.1/Karina-0.14.1-win64.zip) · [Android APK 0.12.1](https://github.com/Lisichkinoff/Karina/releases/download/v0.14.1/Karina-0.12.1.apk) · [All releases](https://github.com/Lisichkinoff/Karina/releases) · [SHA-256](https://github.com/Lisichkinoff/Karina/releases/download/v0.14.1/SHA256SUMS.txt)
+[Windows installer](https://github.com/Lisichkinoff/Karina/releases/download/v0.15.0/Karina-0.15.0-Setup-win64.exe) · [Portable version](https://github.com/Lisichkinoff/Karina/releases/download/v0.15.0/Karina-0.15.0-win64.zip) · [Android APK 0.12.1](https://github.com/Lisichkinoff/Karina/releases/download/v0.15.0/Karina-0.12.1.apk) · [All releases](https://github.com/Lisichkinoff/Karina/releases) · [SHA-256](https://github.com/Lisichkinoff/Karina/releases/download/v0.15.0/SHA256SUMS.txt)
 
 ![Karina home screen in English with a connected Android device](docs/images/overview.png)
 
@@ -29,7 +29,8 @@ To switch between English and Russian, open **Settings → Application → Inter
 
 ### Android
 
-- **Devices in 0.14.0.** Open **Devices** to start a mirror, open files or edit the current profile. Use the gear to name the phone, choose its icon and pin it as a favorite. The card shows the model, Android version, display, battery and available storage when reported. Battery and free space refresh only while the page is open, at most every 30 seconds or every 90 seconds during mirroring.
+- **Devices.** Open **Devices** to start a mirror, open files or edit the current profile. Use the gear to name the phone, choose its icon and pin it as a favorite. The card shows the model, Android version, display, battery and available storage when reported. Battery and free space refresh only while the page is open, at most every 30 seconds or every 90 seconds during mirroring.
+- **Starting and recovering in 0.15.0.** Karina waits for both the player window and the first video frame. Device cards show the active profile and remaining search time. You can cancel even while the player is starting after a connection change.
 - **Saved connections.** After the first Wi-Fi setup, choose **Connect** on a saved card or enable automatic Wi-Fi connection. Karina checks existing ADB connections and the matching wireless debugging service, then tries the saved address. It verifies the phone's serial number. If discovery is blocked or Android revokes authorization, check the current port or pair again. Automatic connection leaves video off. **Forget device** removes the card, USB and Wi-Fi profiles and Android mirror placement. To revoke trust, also forget the PC on the phone.
 - **USB.** Connect your phone with a USB data cable, enable **USB debugging** in Developer options, and authorize the connection on your phone. In Karina, select **Show Android on PC** and start mirroring.
 - **Wi-Fi.** Connect both devices to the same network. In Karina, select **Connect with a QR code**. On your phone, open **Developer options → Wireless debugging → Pair device with QR code** and scan the code. You can also enter a pairing code manually.
@@ -71,6 +72,8 @@ These features use an authorized Android debugging connection over USB or Wi-Fi.
 Open **Second screen**, install the bundled virtual display driver, and select your connected Android device. Click **Enable monitor**. Windows may ask for administrator permissions to install the driver or add a new resolution. See the [second-screen guide](docs/second-screen.md) for details and test results.
 
 ## Stream statistics
+
+The log reports startup times in milliseconds from the launch request or the start of recovery. Android reports the first presentation call and iPhone reports the first received frame. AirPlay selection time is shown separately and is included in the total. These measurements describe startup, not the delay between input and display. The Android session summary counts long frame intervals, which can also occur during pauses or when the screen is static.
 
 Open **Log** during a session and select a stream. The chart covers the last 60 seconds. Android mirroring shows encoded frames sent by the phone and frames rendered on the PC per second, skipped frames, measured video bitrate, current bitrate target and adaptive audio buffer size. Compare sustained rates during motion since the two counters sample independently. iPhone shows incoming FPS. Second screen reports frames submitted for display, skipped frames, measured video bitrate and frame feedback time. Feedback includes the return trip to the PC and excludes capture and encoding.
 
@@ -136,6 +139,8 @@ Run these commands from the repository root in PowerShell.
 # Run selected suites or repeat the USB / Wi-Fi switch test after building Desktop
 ./build.ps1 -TestSuite Pairing,Transfer
 ./test-output/Karina.DesktopTests.exe --switch-cycles
+# Measure 30 repeat launches using the simulated Android player
+./build.ps1 -TestSuite Desktop -DesktopScenario Startup
 # Build and sign a separate test APK and run the Java QR tests
 ./scripts/build-android-monitor.ps1 -Test
 ./build.ps1 -AndroidApk test-output/android-monitor/Karina.apk -OutputDirectory test-output/preview

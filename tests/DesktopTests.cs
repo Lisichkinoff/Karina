@@ -192,6 +192,12 @@ class DesktopTests
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(shareSetup));
+                if (options.Contains("--startup"))
+                {
+                    await CheckDeviceManager(runtime, false, true);
+                    result = 0;
+                    return;
+                }
                 if (options.Contains("--switch-cycles"))
                 {
                     for (int cycle = 1; cycle <= 20; cycle++)
@@ -336,6 +342,10 @@ class DesktopTests
                 Check(chart.ReadMirrorTelemetry("INFO: KARINA_DECODE CPU h264 1250") &&
                     chart.ReadMirrorTelemetry("INFO: KARINA_PRESENT 500") && chart.DecodeMs == 1.25 && chart.PresentMs == 0.5,
                     "Native decode and frame presentation use separate timings");
+                Check(chart.ReadMirrorTelemetry("INFO: KARINA_FRAME_GAP 327") &&
+                    !chart.ReadMirrorTelemetry("KARINA_FRAME_GAP -1") && chart.LongIntervals == 1 &&
+                    chart.LongIntervalMs == 327 && chart.Drops == 0 && chart.Summary().Contains("327"),
+                    "Long frame intervals are aggregated separately from skipped frames");
                 Check(Karina.App.MeasureTrial(null, "KARINA_RATE 8000000 45000 1\n1 fps\nKARINA_RATE 8000000 45000 1\n1 fps") == null,
                     "Static screens do not produce performance recommendations");
                 Check(chart.ReadMirrorTelemetry("KARINA_RATE 8000000 4500000") && !chart.SentFps.HasValue &&
@@ -1305,7 +1315,7 @@ class DesktopTests
         return null;
     }
 
-    static async Task CheckDeviceManager(string runtime, bool switchOnly = false)
+    static async Task CheckDeviceManager(string runtime, bool switchOnly = false, bool benchmark = false)
     {
         string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, Guid.NewGuid().ToString("N") + ".json");
         string storage = Path.Combine(runtime, "Storage");
@@ -1337,6 +1347,32 @@ class DesktopTests
             CardAction(cards, "primary").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => CurrentMirror(app) != null && CurrentMirror(app).Started && !Field<bool>(app, "starting"));
             Check(CurrentMirror(app).FpsLimit == 30, "One click on the device card starts the USB profile");
+            Check(CurrentMirror(app).FirstFrameMs >= 0 && CurrentMirror(app).WindowMs >= 0,
+                "The mirror is ready only after both the player frame and the window");
+            if (benchmark)
+            {
+                var frames = new List<long>();
+                var windows = new List<long>();
+                for (int i = 0; i <= 30; i++)
+                {
+                    if (i > 0) await (Task)Invoke(app, "Start");
+                    var session = CurrentMirror(app);
+                    await Until(() => session.FirstFrameMs >= 0);
+                    if (i > 0)
+                    {
+                        frames.Add(session.FirstFrameMs);
+                        windows.Add(session.WindowMs);
+                        Console.WriteLine("Run {0} frame={1} window={2}", i, session.FirstFrameMs, session.WindowMs);
+                    }
+                    click("StopButton");
+                    await Until(() => Mirrors(app).Count == 0);
+                }
+                frames.Sort();
+                windows.Sort();
+                Console.WriteLine("USB fixture n=30 frame median={0} p95={1} window median={2} p95={3} ms",
+                    (frames[14]+frames[15])/2.0, frames[28], (windows[14]+windows[15])/2.0, windows[28]);
+                return;
+            }
             File.WriteAllText(unplug, "");
             File.WriteAllText(advertise, "");
             File.WriteAllText(drop, "");
@@ -1345,10 +1381,35 @@ class DesktopTests
             await Until(() => CurrentMirror(app) != null && CurrentMirror(app).Started && !Field<bool>(app, "starting"));
             Check(CurrentMirror(app).Device.Serial == "192.168.1.20:40001" && CurrentMirror(app).FpsLimit == 90 && !CurrentMirror(app).AudioEnabled,
                 "Unplugging USB discovers the changed Wi-Fi port through mDNS, verifies identity and applies Wi-Fi FPS and audio");
+            if (!switchOnly)
+            {
+                var previous = CurrentMirror(app);
+                string hold = Path.Combine(storage, "hold-first-frame");
+                try
+                {
+                    File.WriteAllText(hold, "");
+                    File.Delete(unplug);
+                    await Until(() => CurrentMirror(app) != null && !CurrentMirror(app).Device.Wireless && CurrentMirror(app).WindowMs >= 0);
+                    var pending = CurrentMirror(app);
+                    Check(!pending.Started && previous.Reconnect != null && ((Button)window.FindName("StopButton")).IsEnabled,
+                        "A returning USB window awaiting the first frame remains cancellable");
+                    click("StopButton");
+                    await Until(() => Mirrors(app).Count == 0 && previous.Reconnect == null && !Field<bool>(app, "starting"));
+                    await Task.Delay(1300);
+                    Check(Mirrors(app).Count == 0 && pending.StopRequested && !pending.Started,
+                        "Stop during handoff terminates the pending player without a second automatic launch");
+                }
+                finally { File.Delete(hold); }
+                var resuming = (Task)Invoke(app, "Resume");
+                click("ResumeButton");
+                await resuming;
+                Check(Mirrors(app).Count == 0 && !Field<bool>(app, "starting"), "Cancel interrupts manual recovery before launch");
+                await (Task)Invoke(app, "Resume");
+            }
             File.Delete(unplug);
             await Until(() => CurrentMirror(app) != null && !CurrentMirror(app).Device.Wireless && CurrentMirror(app).Started);
             Check(CurrentMirror(app).FpsLimit == 30 && Mirrors(app).Count == 1, "Returning USB restores one mirror and the correct USB profile");
-            // LaunchMirror sets Started when the HWND appears. ReconnectMirror still
+            // LaunchMirror sets Started after the HWND and first frame. ReconnectMirror still
             // has to switch the selected transport before the Stop command is ready.
             var stop = (Button)window.FindName("StopButton");
             await Until(() => !Field<bool>(app, "starting") && stop.IsEnabled &&

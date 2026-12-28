@@ -73,6 +73,8 @@ class IPhoneTests
                     Marshal.SizeOf(typeof(IPhoneMirrorEngine.CaptureStatus)) == 464, "Native API 18 layouts match the x64 header");
                 var engine = new FakeEngine();
                 var dialog = new IPhoneMirrorDialog(engine);
+                var timing = new System.Collections.Generic.List<string>();
+                dialog.StartupLog = timing.Add;
                 dialog.LayoutPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "iphone-" + Guid.NewGuid().ToString("N") + ".json");
                 string streamName = null;
                 int? journalFps = null;
@@ -164,6 +166,10 @@ class IPhoneTests
                 engine.Disconnected = true;
                 await Until(() => !mirror.IsVisible && !engine.HasSession);
                 Check(engine.Listening && !IsWindow(preview), "Disconnect closes the video window and keeps AirPlay ready for reconnect");
+                Check(timing.Any(t => t.Contains("Ожидание выбора")) && timing.Any(t => t.Contains("Первый кадр получен")),
+                    "AirPlay logs the wait and received frame separately: " + string.Join(" / ", timing));
+                await Until(() => dialog.ConnectionStatus.Contains("снова выберите"));
+                Check(engine.Listening, "AirPlay explains how to select the receiver again");
                 Check(streamName == null && !journalFps.HasValue, "Disconnect clears the iPhone journal source");
                 engine.Disconnected = false;
                 engine.WirelessDevice = true;
@@ -195,17 +201,44 @@ class IPhoneTests
                 previous.Height = 306;
                 previous.UpdateLayout();
                 engine.UsbId = "other";
+                DateTime now = DateTime.UtcNow;
+                dialog.UtcNow = () => now;
                 engine.Disconnected = true;
-                await Until(() => !engine.HasSession && !previous.IsVisible);
+                await Until(() => !engine.HasSession && !previous.IsVisible && dialog.CurrentUsbId == "test");
                 engine.Disconnected = false;
                 int previousChecks = engine.UsbCalls;
+                now = now.AddSeconds(3);
                 await Until(() => engine.UsbCalls > previousChecks);
                 Check(!engine.HasSession && Get<Button>(window, "Stop").IsEnabled, "USB recovery ignores a different iPhone and can be stopped");
+                Check(dialog.ConnectionStatus.Contains("42 с"), "Recovery shows the remaining USB search time");
                 engine.UsbId = "test";
+                now = now.AddSeconds(37);
                 await Until(() => engine.HasSession && window.OwnedWindows.Count == 1 && Get<TextBlock>(window, "Status").Text.Contains("iPhone подключён"));
                 var restored = window.OwnedWindows.Cast<Window>().Single();
                 Check(engine.LastUsbCompatibility && Math.Abs(restored.Width - 544) <= 1 && Math.Abs(restored.Height - 306) <= 1,
                     "USB resumes only the previous phone with its compatibility mode and saved window bounds");
+                engine.Disconnected = true;
+                await Until(() => !engine.HasSession && !restored.IsVisible && dialog.CurrentUsbId == "test");
+                engine.Disconnected = false;
+                now = now.AddSeconds(50);
+                await Until(() => dialog.ConnectionStatus.Contains("не вернулся"));
+                Check(!engine.HasSession && dialog.CurrentUsbId == null, "After 50 seconds a USB iPhone requires a manual restart");
+                await dialog.ConnectSavedUsb("test", true);
+                await Until(() => window.OwnedWindows.Count == 1 && dialog.ConnectionStatus.Contains("iPhone подключён"));
+                engine.Disconnected = true;
+                await Until(() => !engine.HasSession && window.OwnedWindows.Count == 0 && dialog.CurrentUsbId == "test");
+                engine.Disconnected = false;
+                engine.ProbeGate.Reset();
+                previousChecks = engine.UsbCalls;
+                now = now.AddSeconds(2);
+                await Until(() => engine.UsbCalls > previousChecks);
+                Click(window, "Stop");
+                engine.ProbeGate.Set();
+                await Until(() => !dialog.Active);
+                Check(!engine.HasSession && window.OwnedWindows.Count == 0 && dialog.CurrentUsbId == null,
+                    "Stop during a USB probe discards the returning iPhone");
+                await dialog.ConnectSavedUsb("test", true);
+                await Until(() => window.OwnedWindows.Count == 1 && dialog.ConnectionStatus.Contains("iPhone подключён"));
                 bool closed = false;
                 window.Closed += (s, e) => closed = true;
                 Click(window, "CloseButton");
@@ -245,6 +278,7 @@ class IPhoneTests
         public bool PreviewAliveOnStop;
         public bool AttachOnUiThread, MetadataRefresh, LastStartWireless, LastUsbCompatibility, SlowInitialize;
         public readonly ManualResetEventSlim AttachGate = new ManualResetEventSlim();
+        public readonly ManualResetEventSlim ProbeGate = new ManualResetEventSlim(true);
         public readonly ManualResetEventSlim InitializeGate = new ManualResetEventSlim();
         public bool HasSession { get; private set; }
         public string UsbId = "test";
@@ -256,7 +290,12 @@ class IPhoneTests
         }
         public IPhoneMirrorEngine.Device[] Devices(bool wifi, bool refresh)
         {
-            if (!wifi) { UsbCalls++; MetadataRefresh = refresh; }
+            if (!wifi)
+            {
+                Interlocked.Increment(ref UsbCalls);
+                if (!ProbeGate.Wait(8000)) throw new TimeoutException();
+                MetadataRefresh = refresh;
+            }
             return wifi && !WirelessDevice ? new IPhoneMirrorEngine.Device[0] :
                 new[] { new IPhoneMirrorEngine.Device { Id = wifi ? "test" : UsbId, Name = "Test iPhone", UsbConnected = wifi ? 0 : 1 } };
         }

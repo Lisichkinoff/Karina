@@ -232,7 +232,8 @@ namespace Karina
                     cards.Add(new PhoneCard {
                         Phone = p, Icon = PhoneIcons[p.Icon], Title = (p.Favorite ? "★  " : "") + p.Title,
                         Tone = streaming ? "#8BE2C1" : "#B7B1C9",
-                        Status = streaming ? Localization.Text("●  Подключён · ") + "USB" : "iPhone · USB",
+                        Status = streaming ? Localization.Text("●  Подключён · ") + "USB" :
+                            iPhone != null && "iphone/" + iPhone.CurrentUsbId == p.Id ? iPhone.ConnectionStatus : "iPhone · USB",
                         Details = streaming ? p.Model : PhoneDetails(p, null),
                         Action = streaming ? Localization.Text("Показать окно") : Localization.Text("Трансляция"),
                         UsbOnly = Visibility.Collapsed
@@ -241,16 +242,20 @@ namespace Karina
                 }
                 var live = connected.Where(pair => pair.Value == p.Id).Select(pair => pair.Key).ToList();
                 var mirror = mirrors.Values.FirstOrDefault(m => m.Identity == p.Id);
+                var search = interruptedMirrors.FirstOrDefault(m => m.Identity == p.Id && m.Reconnect != null);
                 var device = live.FirstOrDefault(d => mirror != null && d.SameConnection(mirror.Device))
                     ?? live.FirstOrDefault(d => d.SameConnection(streamProfileDevice)) ?? live.OrderBy(d => d.Wireless).FirstOrDefault();
                 bool usb = live.Any(d => !d.Wireless), wireless = live.Any(d => d.Wireless);
                 cards.Add(new PhoneCard {
                     Phone = p, Device = device, Icon = PhoneIcons[p.Icon], Title = (p.Favorite ? "★  " : "") + p.Title,
                     Tone = device == null ? "#B7B1C9" : "#8BE2C1",
-                    Status = device == null ? Localization.Text("○  Не подключён") :
+                    Status = mirror != null && !mirror.StopRequested ? (mirror.Started ? ProfileSummary(mirror) :
+                        (mirror.Device.Wireless ? "Wi-Fi" : "USB") + Localization.Text(" · Ждём первый кадр…")) :
+                        search != null ? SearchStatus(search) :
+                        device == null ? Localization.Text("○  Не подключён") :
                         Localization.Text("●  Подключён · ") + (usb && wireless ? "USB + Wi-Fi" : usb ? "USB" : "Wi-Fi"),
                     Details = PhoneDetails(p, live.OrderBy(d => d.Wireless).FirstOrDefault()),
-                    Action = mirror != null ? Localization.Text("Показать окно") : device != null ? Localization.Text("Трансляция") : Localization.Text("Подключить"),
+                    Action = search != null ? Localization.Text("Отменить") : mirror != null ? Localization.Text("Показать окно") : device != null ? Localization.Text("Трансляция") : Localization.Text("Подключить"),
                     UsbOnly = usb && !wireless ? Visibility.Visible : Visibility.Collapsed
                 });
             }
@@ -269,6 +274,9 @@ namespace Karina
             var card = button == null ? null : button.DataContext as PhoneCard;
             if (card == null || closing || !phones.ContainsKey(card.Phone.Id)) return;
             string action = button.Tag as string;
+            var search = interruptedMirrors.FirstOrDefault(m => m.Identity == card.Phone.Id && m.Reconnect != null);
+            if (action == "primary" && search != null) { search.Reconnect.Cancel(); return; }
+            if (starting || networkBusy || testCancellation != null) return;
             if (action == "edit") { EditPhone(card.Phone); return; }
             if (card.Phone.IPhone)
             {
@@ -278,13 +286,13 @@ namespace Karina
             }
             var active = mirrors.Values.FirstOrDefault(m => m.Identity == card.Phone.Id);
             if (action == "primary" && active != null) { MirrorWindow.Activate(active.Process); return; }
-            if (starting || networkBusy || testCancellation != null) return;
             if (transferPage != null && transferPage.IsTransferring)
             {
                 Notice(Localization.Text("Дождитесь завершения передачи файлов."));
                 return;
             }
             var phone = card.Phone;
+            var startup = System.Diagnostics.Stopwatch.StartNew();
             networkBusy = true;
             UpdateButtons();
             Notice(phone.Title + Localization.Text(" · Проверяем подключение…"));
@@ -323,7 +331,7 @@ namespace Karina
                     if (card.Device != null && action == "primary")
                     {
                         networkBusy = false;
-                        await Start();
+                        await StartMirror(false, startup);
                     }
                 }
             }
@@ -362,6 +370,9 @@ namespace Karina
                 {
                     if (!device.Ready)
                     {
+                        if (device.State == "unauthorized")
+                            foreach (var denied in phones.Values.Where(p => !p.IPhone && (p.Id == device.Serial || p.Address == device.Serial)))
+                                denied.Problem = SavedPhone.Diagnose(device.State);
                         issue = device.State == "unauthorized" ? SavedPhone.Diagnose(device.State) : device.Wireless
                             ? SavedPhone.Diagnose(null) : Localization.Text("Устройство недоступно. Переподключите его и проверьте разрешение отладки.");
                         continue;

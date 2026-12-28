@@ -1,0 +1,12 @@
+{
+  "ru": [
+    "В карточке телефона видны этап запуска и оставшееся время поиска.",
+    "При смене подключения Karina показывает профиль и сообщает об остановке записи.",
+    "В журнале появились замеры запуска Android, USB для iPhone и AirPlay."
+  ],
+  "en": [
+    "Device cards show startup progress and the time left to reconnect.",
+    "After switching connections, Karina shows the profile and reports a stopped recording.",
+    "The log now includes startup timings for Android, iPhone USB and AirPlay."
+  ]
+}

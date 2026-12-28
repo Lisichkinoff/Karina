@@ -1,6 +1,6 @@
 param([switch]$Test, [string]$OutputDirectory, [string]$AndroidApk,
     [ValidateSet('IPhone','IPhoneProcess','Core','Devices','Tray','Desktop','ToolbarInput','Pairing','Transfer','SecondScreen','Installer')]
-    [string[]]$TestSuite)
+    [string[]]$TestSuite, [ValidateSet('Full','Startup','SwitchCycles')][string]$DesktopScenario = 'Full')
 $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -213,7 +213,9 @@ if ($Test -or $TestSuite) {
         $desktopTestExe = Join-Path $testOutput 'Karina.DesktopTests.exe'
         & $compiler /nologo /target:exe /platform:x64 /main:DesktopTests /utf8output ("/out:" + $desktopTestExe) $resources $references ("/reference:" + $decoderLibrary) $sources (Join-Path $projectRoot 'tests\DesktopTests.cs')
         if ($LASTEXITCODE -ne 0) { throw 'Ошибка компиляции проверок окна.' }
-        & $desktopTestExe
+        if ($DesktopScenario -eq 'Startup') { & $desktopTestExe --startup }
+        elseif ($DesktopScenario -eq 'SwitchCycles') { & $desktopTestExe --switch-cycles }
+        else { & $desktopTestExe }
         if ($LASTEXITCODE -ne 0) { throw 'Проверки окна завершились с ошибкой.' }
     }
     Invoke-KarinaTestSuite 'Pairing' {

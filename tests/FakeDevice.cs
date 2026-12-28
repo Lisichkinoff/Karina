@@ -323,7 +323,7 @@ class FakeDevice
                 string usbState = File.Exists(Path.Combine(Storage, "usb-unauthorized")) ? "unauthorized" : "device";
                 Console.WriteLine("List of devices attached" + (File.Exists(Path.Combine(Storage, "usb-absent")) ? "" : "\nTEST-PHONE " + usbState + " usb:1-1 model:Galaxy_S24 device:generic")
                     + (File.Exists(Path.Combine(Storage, "wifi-enabled")) ? "\n192.168.1.20:5555 device model:Galaxy_S24" : "")
-                    + (File.Exists(Path.Combine(Storage, "wifi-return")) ? "\n192.168.1.20:5555 device model:Other\n192.168.1.20:40001 device model:Galaxy_S24" : "")
+                    + (File.Exists(Path.Combine(Storage, "wifi-return")) ? "\n192.168.1.20:5555 device model:Galaxy_S24\n192.168.1.20:40001 device model:Galaxy_S24" : "")
                     + (File.Exists(Path.Combine(Storage, "send-second-phone")) ? "\nSECOND-PHONE device usb:1-2 model:Second_phone" : ""));
             }
             else if (Array.IndexOf(args, "getprop") >= 0)
@@ -389,6 +389,10 @@ class FakeDevice
         Console.WriteLine("INFO: 43 fps (+2 frames skipped)");
         var application = new Application();
         var window = new Window { Title = "Karina test fixture", Width = 180, Height = 90, Left = -5000, Top = -5000, WindowStartupLocation = WindowStartupLocation.Manual };
+        window.Loaded += (s, e) =>
+        {
+            if (!File.Exists(Path.Combine(Storage, "hold-first-frame"))) Console.WriteLine("INFO: KARINA_FIRST_FRAME");
+        };
         window.SourceInitialized += (s, e) =>
         {
             uint privacy = RegisterWindowMessageW("Karina.Scrcpy.SetPrivacy");

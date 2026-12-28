@@ -29,6 +29,7 @@ namespace Karina
         bool closingFeatures, featuresClosed;
         enum SetupTask { None, Android, IPhone, SecondScreen }
         readonly List<MirrorSession> interruptedMirrors = new List<MirrorSession>();
+        CancellationTokenSource manualResume;
         string preferredUsbSerial;
         Device usbMigrationDevice;
         static readonly Regex ScrcpyFps = new Regex(@"^(?:INFO:\s*)?([0-9]+) fps(?: \(\+([0-9]+) frames? skipped\))?$", RegexOptions.CultureInvariant);
@@ -353,10 +354,17 @@ namespace Karina
             Get<Button>("ResumeButton").Click += async (s, e) =>
             {
                 var previous = InterruptedMirror;
-                if (previous != null && previous.Reconnect != null) previous.Reconnect.Cancel();
+                if (manualResume != null) manualResume.Cancel();
+                else if (previous != null && previous.Reconnect != null) previous.Reconnect.Cancel();
                 else await Resume();
             };
-            Get<Button>("StopButton").Click += (s, e) => StopMirror(SelectedMirror);
+            Get<Button>("StopButton").Click += (s, e) =>
+            {
+                var active = SelectedMirror;
+                if (manualResume != null) manualResume.Cancel();
+                else if (active != null) StopMirror(active);
+                else if (InterruptedMirror != null && InterruptedMirror.Reconnect != null) InterruptedMirror.Reconnect.Cancel();
+            };
             Get<Button>("ShowRecordings").Click += (s, e) => ShowRecordings();
             Get<Button>("ShowActiveMirror").Click += (s, e) =>
             {
@@ -918,6 +926,8 @@ namespace Karina
                     iPhone.UsbConnected = RememberIPhone;
                     iPhone.CanRecoverUsb = id => !phones.ContainsKey("iphone/" + id) || phones["iphone/" + id].AutoConnect;
                     iPhone.Statistics = diagnostics.IPhoneSample;
+                    iPhone.StartupLog = AddLog;
+                    iPhone.StatusChanged = RenderPhones;
                     EmbedSetup(iPhone.Content, "IPhone");
                 }
                 SelectSetup(SetupTask.IPhone);
@@ -1334,6 +1344,11 @@ namespace Karina
             Get<Grid>("ProfileActualRow").Visibility = session != null ? Visibility.Visible : Visibility.Collapsed;
             string measured = session != null && session.ActualFps.HasValue ? session.ActualFps.Value + " FPS" : "—";
             Get<TextBlock>("ProfileActualFps").Text = measured;
+            if (session != null && !session.Started)
+            {
+                Get<TextBlock>("SessionHint").Text = session.Device.Model + Localization.Text(" · Ждём первый кадр…");
+                return;
+            }
             if (session == null)
             {
                 if (Running) Get<TextBlock>("SessionHint").Text = Localization.Text("Выберите другой телефон, чтобы запустить ещё одну трансляцию.");
@@ -1595,21 +1610,26 @@ namespace Karina
             }
         }
 
-        async Task StartMirror(bool resume)
+        async Task StartMirror(bool resume, Stopwatch startup = null)
         {
             if (closing || starting || networkBusy || testCancellation != null) return;
             var interrupted = resume ? InterruptedMirror : null;
             var device = resume ? (interrupted == null ? null : interrupted.Device) : Get<ComboBox>("Devices").SelectedItem as Device;
             if (device == null || !device.Ready || mirrors.ContainsKey(device.Serial) || !resume && device.Wireless != wifi) return;
+            startup = startup ?? Stopwatch.StartNew();
+            AddLog(device.Model + Localization.Text(" · Запрошена трансляция"));
             SelectSetup(SetupTask.Android);
+            if (resume) manualResume = CancellationTokenSource.CreateLinkedTokenSource(profileLifetime.Token);
+            var token = resume ? manualResume.Token : profileLifetime.Token;
             starting = true; UpdateButtons(); Badge(Localization.Text("●  Запуск…"));
             try
             {
                 if (resume)
                 {
-                    var devices = await Commands.ListDevices(Adb, profileLifetime.Token);
+                    var devices = await Commands.ListDevices(Adb, token);
                     if (closing) return;
-                    var available = await FindReturningPhone(interrupted, devices, profileLifetime.Token);
+                    var available = await FindReturningPhone(interrupted, devices, token);
+                    token.ThrowIfCancellationRequested();
                     if (available == null)
                     {
                         Badge(Localization.Text("●  Ожидание"));
@@ -1623,6 +1643,7 @@ namespace Karina
                 }
                 var lookup = streamProfileLookup;
                 string identity = lookup == null ? null : await lookup;
+                token.ThrowIfCancellationRequested();
                 if (closing || identity == null || !device.SameConnection(streamProfileDevice)) return;
                 if (mirrors.Values.Any(current => current.Identity == identity))
                 {
@@ -1647,9 +1668,8 @@ namespace Karina
                 bool audio = Get<CheckBox>("Audio").IsChecked == true;
                 if (audio)
                 {
-                    var sdk = await Commands.Run(Adb, 8000, "-s", device.Serial, "shell", "getprop", "ro.build.version.sdk");
-                    int level;
-                    if (sdk.ExitCode != 0 || !int.TryParse(sdk.Output.Trim(), out level)) throw new Exception(Localization.Text("Не удалось определить версию Android. Проверьте разрешение отладки и повторите подключение."));
+                    int level = await AudioApiLevel(device, identity, 8000, token);
+                    if (level <= 0) throw new Exception(Localization.Text("Не удалось определить версию Android. Проверьте разрешение отладки и повторите подключение."));
                     if (level < 30) { audio = false; Notice(Localization.Text("На этом телефоне Android ниже 11: будет передаваться экран без звука.")); }
                     else if (level == 30) Notice(Localization.Text("Android 11: оставьте телефон разблокированным при запуске, чтобы включилась передача звука."));
                 }
@@ -1659,16 +1679,21 @@ namespace Karina
                 Get<CheckBox>("BypassPicture").IsChecked = false;
                 Get<TextBlock>("PictureHint").Text = "";
                 var encoder = VideoEncoder.FromSettings(settings);
-                if (await LaunchMirror(device, identity, settings, fps, audio, encoder) && !closing)
+                if (await LaunchMirror(device, identity, settings, fps, audio, encoder, startup, 0, token) && !closing)
                 {
                     string message = Localization.Text("Не удалось запустить выбранный видеорежим. Повторяем с H.264 и автоматическим декодированием.");
                     AddLog(message);
                     Notice(message);
                     Get<TextBlock>("VideoEncoderHint").Text = message;
-                    await LaunchMirror(device, identity, FallbackVideo(settings), fps, audio, null);
+                    await LaunchMirror(device, identity, FallbackVideo(settings), fps, audio, null, startup, 0, token);
                 }
+                if (resume && !closing && mirrors.ContainsKey(device.Serial) && mirrors[device.Serial].Started)
+                    ReportRecovery(interrupted, mirrors[device.Serial]);
             }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException)
+            {
+                if (!closing && resume) { Notice(Localization.Text("Подключение отменено.")); UpdateStreamBadge(); }
+            }
             catch (Exception e)
             {
                 AddLog(e.Message); Notice(e.Message);
@@ -1676,25 +1701,41 @@ namespace Karina
             }
             finally
             {
+                if (resume) { manualResume.Dispose(); manualResume = null; }
                 starting = false;
                 if (Running) UpdateStreamBadge();
                 UpdateButtons();
             }
         }
 
+        async Task<int> AudioApiLevel(Device device, string identity, int timeout, CancellationToken token)
+        {
+            DeviceCapabilities cached;
+            if (capabilities.TryGetValue(device.Serial, out cached) && cached.ApiLevel > 0 &&
+                connected.Any(pair => pair.Value == identity && pair.Key.SameConnection(device))) return cached.ApiLevel;
+            var sdk = await Commands.RunCancellable(Adb, timeout, token, "-s", device.Serial, "shell", "getprop", "ro.build.version.sdk");
+            int level;
+            return sdk.ExitCode == 0 && int.TryParse(sdk.Output.Trim(), out level) ? level : 0;
+        }
+
         async Task<bool> LaunchMirror(Device device, string identity, Dictionary<string, object> settings, int fps, bool audio, VideoEncoder encoder,
-            int retries = 0, CancellationToken reconnectToken = default(CancellationToken))
+            Stopwatch startup, int retries, CancellationToken reconnectToken)
         {
             MirrorSession session = null;
             bool launched = false;
             try
             {
+                reconnectToken.ThrowIfCancellationRequested();
+                if (closing || exitRequested || closingFeatures || mirrors.ContainsKey(device.Serial) ||
+                    mirrors.Values.Any(m => m.Identity == identity)) return false;
                 var args = VideoArguments(device, settings, fps, audio, encoder, false);
                 for (int i = 0; i < args.Length; i++)
                     if (args[i].StartsWith("--window-title=", StringComparison.Ordinal))
                         args[i] = "--window-title=Karina — " + device.Model + " · " + device.Serial;
                 var process = new Process { StartInfo = Commands.StartInfo(Path.Combine(runtime, "scrcpy.exe"), args), EnableRaisingEvents = true };
                 session = new MirrorSession(device, identity, process, settings, fps, encoder != null);
+                session.Startup = startup;
+                AddLog(device.Model + (device.Wireless ? " · Wi-Fi" : " · USB") + Localization.Text(" · Подключение готово, мс: ") + startup.ElapsedMilliseconds);
                 session.Picture = ConfigureVideo(process.StartInfo, settings);
                 session.AudioEnabled = audio;
                 session.ShortRetries = retries;
@@ -1738,19 +1779,30 @@ namespace Karina
                 UpdateActiveMirrors(session);
                 process.BeginOutputReadLine(); process.BeginErrorReadLine();
                 UpdateButtons();
-                for (int i = 0; i < 60; i++)
+                Get<TextBlock>("SessionHint").Text = device.Model + Localization.Text(" · Ждём первый кадр…");
+                while (session.Stats.Age.Elapsed.TotalSeconds < 15)
                 {
                     reconnectToken.ThrowIfCancellationRequested();
-                    if (closing || !Owns(session)) return session.EncoderStartupFailed;
+                    if (closing || !Owns(session) || session.StopRequested) return session.EncoderStartupFailed;
                     if (process.HasExited)
                     {
                         Ended(session);
                         return session.EncoderStartupFailed;
                     }
-                    process.Refresh();
-                    IntPtr handle = process.MainWindowHandle;
-                    if (handle != IntPtr.Zero)
+                    if (session.Handle == IntPtr.Zero)
                     {
+                        process.Refresh();
+                        IntPtr handle = process.MainWindowHandle;
+                        if (handle != IntPtr.Zero)
+                        {
+                            session.WindowMs = startup.ElapsedMilliseconds;
+                            AddLog(device.Model + Localization.Text(" · Окно обнаружено, мс: ") + session.WindowMs);
+                            session.Handle = handle;
+                        }
+                    }
+                    if (session.Handle != IntPtr.Zero && session.FirstFrameMs >= 0)
+                    {
+                        IntPtr handle = session.Handle;
                         AttachLiveWindow(session, handle);
                         AttachMirrorToolbar(handle, session);
                         session.Started = true;
@@ -1760,13 +1812,16 @@ namespace Karina
                         if (Get<CheckBox>("AutoTray").IsChecked == true) HideToTray();
                         return false;
                     }
-                    await Task.Delay(250);
+                    if (session.FirstFrameMs >= 0) await Task.Delay(40, reconnectToken);
+                    else await Task.WhenAny(session.FirstFrame.Task, Task.Delay(150, reconnectToken));
                 }
+                if (session.FirstFrameMs < 0)
+                    throw new TimeoutException(Localization.Text("Нет первого кадра. Разблокируйте телефон и повторите запуск с H.264."));
                 throw new TimeoutException(Localization.Text("Окно трансляции не появилось. Проверьте телефон и журнал подключения."));
             }
             catch
             {
-                if (session != null && Owns(session)) StopMirror(session);
+                if (session != null && Owns(session) && !session.StopRequested) StopMirror(session, false, false);
                 else if (session != null && !launched) session.Dispose();
                 throw;
             }
@@ -1781,9 +1836,20 @@ namespace Karina
         void OnOutput(MirrorSession session, DataReceivedEventArgs e)
         {
             if (string.IsNullOrEmpty(e.Data) || closing) return;
+            long receivedMs = session.Startup.ElapsedMilliseconds;
             window.Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (closing || !Owns(session)) return;
+                if (e.Data.EndsWith("KARINA_FIRST_FRAME", StringComparison.Ordinal))
+                {
+                    if (session.FirstFrameMs < 0)
+                    {
+                        session.FirstFrameMs = receivedMs;
+                        AddLog(session.Device.Model + Localization.Text(" · Первый вывод кадра, мс: ") + receivedMs);
+                        session.FirstFrame.TrySetResult(true);
+                    }
+                    return;
+                }
                 if (e.Data.EndsWith("KARINA_LAYOUT_OK", StringComparison.Ordinal) ||
                     e.Data.EndsWith("KARINA_LAYOUT_UNAVAILABLE", StringComparison.Ordinal))
                 {
@@ -1904,12 +1970,48 @@ namespace Karina
             Get<FrameworkElement>("ActiveMirrorsRow").Visibility = Running ? Visibility.Visible : Visibility.Collapsed;
         }
 
+        static string ProfileSummary(MirrorSession session)
+        {
+            int edge = Protocol.MaxEdge((int)session.Settings["Quality"]);
+            return (session.Device.Wireless ? "Wi-Fi" : "USB") +
+                (edge == 0 ? Localization.Text(" · Родное разрешение") : Localization.Text(" · До ") + edge + " px") +
+                (session.FpsLimit == 0 ? "" : " · " + session.FpsLimit + " FPS") +
+                (session.AudioEnabled ? Localization.Text(" · Со звуком") : Localization.Text(" · Без звука"));
+        }
+
+        static string SearchStatus(MirrorSession previous)
+        {
+            int left = Math.Max(0, 60 - (int)previous.SearchTime.Elapsed.TotalSeconds);
+            return string.Format(Localization.Text(previous.ReturningToUsb ?
+                "Возвращаемся на USB · ещё {0} с" : "Ищем телефон ещё {0} с"), left);
+        }
+
+        void ReportRecovery(MirrorSession previous, MirrorSession current)
+        {
+            string message = current.Device.Model + Localization.Text(" · Трансляция восстановлена.") + " " + ProfileSummary(current);
+            if (previous.RecordingInterrupted) message += Localization.Text(" Запись остановлена. Запустите её снова вручную.");
+            else if (previous.Device.Wireless != current.Device.Wireless) message += Localization.Text(" · Запись MP4 выключена");
+            AddLog(message);
+            Notice(message);
+        }
+
         async void ReconnectMirror(MirrorSession previous)
         {
+            var startup = Stopwatch.StartNew();
             using (var deadline = new CancellationTokenSource(60000))
             using (var retry = CancellationTokenSource.CreateLinkedTokenSource(profileLifetime.Token, deadline.Token))
             {
                 previous.Reconnect = retry;
+                previous.SearchTime = startup;
+                var countdown = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+                countdown.Tick += (s, e) =>
+                {
+                    if (closing || retry.IsCancellationRequested) return;
+                    RenderPhones();
+                    if (InterruptedMirror == previous && SelectedMirror == null && !starting)
+                        Get<TextBlock>("SessionHint").Text = previous.Device.Model + " · " + SearchStatus(previous);
+                };
+                countdown.Start();
                 string waiting = previous.Device.Model + (previous.ReturningToUsb ? Localization.Text(" · Возвращаемся на USB…")
                     : Localization.Text(" · Связь прервана. Ищем телефон для переподключения…"));
                 Notice(waiting); AddLog(waiting); UpdateButtons();
@@ -1952,19 +2054,19 @@ namespace Karina
                                 audio = (bool)settings["Audio"];
                                 if (audio)
                                 {
-                                    int sdk;
-                                    var result = await Commands.RunCancellable(Adb, 3500, retry.Token, "-s", device.Serial, "shell", "getprop", "ro.build.version.sdk");
-                                    audio = result.ExitCode == 0 && int.TryParse(result.Output.Trim(), out sdk) && sdk >= 30;
+                                    audio = await AudioApiLevel(device, previous.Identity, 3500, retry.Token) >= 30;
                                 }
                             }
-                            bool fallback = await LaunchMirror(device, previous.Identity, settings, fps, audio, encoder, chain, retry.Token);
+                            bool fallback = await LaunchMirror(device, previous.Identity, settings, fps, audio, encoder, startup, chain, retry.Token);
                             retry.Token.ThrowIfCancellationRequested();
                             if (fallback && !closing && !exitRequested)
-                                await LaunchMirror(device, previous.Identity, FallbackVideo(settings), fps, audio, null, chain, retry.Token);
-                            if (!interruptedMirrors.Contains(previous))
+                                await LaunchMirror(device, previous.Identity, FallbackVideo(settings), fps, audio, null, startup, chain, retry.Token);
+                            retry.Token.ThrowIfCancellationRequested();
+                            MirrorSession restored;
+                            if (!interruptedMirrors.Contains(previous) && mirrors.TryGetValue(device.Serial, out restored) &&
+                                restored.Identity == previous.Identity && restored.Started && !restored.StopRequested)
                             {
-                                string message = device.Model + Localization.Text(" · Трансляция восстановлена.");
-                                AddLog(message); Notice(message);
+                                ReportRecovery(previous, restored);
                                 var selected = Get<ComboBox>("Devices").SelectedItem as Device;
                                 if (selected == null || previous.Device.SameConnection(selected) || streamProfileIdentity == previous.Identity)
                                 {
@@ -1991,7 +2093,9 @@ namespace Karina
                 catch (Exception error) { if (!closing) AddLog(error.Message); }
                 finally
                 {
+                    countdown.Stop();
                     previous.Reconnect = null;
+                    if (!closing && SelectedMirror == null && !starting) Get<TextBlock>("SessionHint").Text = "";
                     if (!closing) UpdateButtons();
                 }
                 if (!closing && interruptedMirrors.Contains(previous))
@@ -2011,9 +2115,10 @@ namespace Karina
             int exitCode = session.Process.ExitCode;
             session.EncoderStartupFailed = (session.ExplicitEncoder || (int)session.Settings["DecoderMode"] == 1) && !session.Started && !session.StopRequested && exitCode != 0;
             var capture = session.Recording;
+            session.RecordingInterrupted = capture != null && capture.IsBusy;
             // scrcpy returns 2 specifically for a disconnected device. Never
             // restart after normal close, manual stop, crash or a privacy pause.
-            bool handoff = session.ReturningToUsb && !closing && !exitRequested && !closingFeatures;
+            bool handoff = session.ReturningToUsb && !closing && !exitRequested && !closingFeatures && (capture == null || !capture.PrivacyActive);
             bool retry = handoff || exitCode == 2 && session.Started && !session.StopRequested && !closing && !exitRequested &&
                 (capture == null || !capture.PrivacyActive) && (bool)session.Settings["AutoReconnect"] &&
                 (!session.Device.Wireless || session.Identity != session.Device.Serial) &&
@@ -2041,7 +2146,7 @@ namespace Karina
                 }
                 if (!handoff && !session.EncoderStartupFailed)
                     Notice(!session.Started
-                        ? Localization.Text("Не удалось запустить трансляцию. Причина указана в журнале.")
+                        ? Localization.Text("Не удалось начать показ. Проверьте доступ на телефоне и повторите запуск с H.264.")
                         : Localization.Text("Трансляция прервана. Подключите телефон снова и нажмите «Возобновить»."));
             }
             else if (unfinished) Notice(Localization.Text("Трансляция завершилась до сохранения записи MP4."));
@@ -2051,12 +2156,15 @@ namespace Karina
             if (retry) ReconnectMirror(session);
         }
 
-        void StopMirror(MirrorSession session, bool returnToUsb = false)
+        void StopMirror(MirrorSession session, bool returnToUsb = false, bool cancelSearch = true)
         {
             if (session == null) return;
             session.ReturningToUsb = returnToUsb;
-            if (!closing) InspectWindow(session);
             session.StopRequested = true;
+            if (!returnToUsb && cancelSearch)
+                foreach (var old in interruptedMirrors.Where(m => m.Identity == session.Identity && m.Reconnect != null).ToArray())
+                    old.Reconnect.Cancel();
+            if (!closing) InspectWindow(session);
             var process = session.Process;
             try { if (!process.HasExited && !process.CloseMainWindow()) process.Kill(); }
             catch (InvalidOperationException) { }
@@ -2065,6 +2173,7 @@ namespace Karina
 
         void StopAllMirrors()
         {
+            if (manualResume != null) manualResume.Cancel();
             StopCamera();
             foreach (var previous in interruptedMirrors.ToArray())
                 if (previous.Reconnect != null) previous.Reconnect.Cancel();
@@ -2095,7 +2204,8 @@ namespace Karina
         void UpdateButtons()
         {
             if (closing) return;
-            Get<ItemsControl>("PhoneCards").IsEnabled = !starting && !networkBusy && testCancellation == null;
+            Get<ItemsControl>("PhoneCards").IsEnabled = (!starting || interruptedMirrors.Any(m => m.Reconnect != null))
+                && !networkBusy && testCancellation == null;
             RenderPhones();
             var device = Get<ComboBox>("Devices").SelectedItem as Device;
             bool idle = SelectedMirror == null && !starting;
@@ -2107,10 +2217,10 @@ namespace Karina
             Get<Button>("StartButton").IsEnabled = idle && !networkBusy && testCancellation == null && device != null && device.Ready && device.Wireless == wifi;
             var resume = Get<Button>("ResumeButton");
             resume.Visibility = InterruptedMirror != null ? Visibility.Visible : Visibility.Collapsed;
-            bool retrying = InterruptedMirror != null && InterruptedMirror.Reconnect != null;
+            bool retrying = manualResume != null || InterruptedMirror != null && InterruptedMirror.Reconnect != null;
             resume.Content = retrying ? Localization.Text("Отменить") : Localization.Text("Возобновить");
             resume.IsEnabled = retrying || idle && !networkBusy && testCancellation == null;
-            Get<Button>("StopButton").IsEnabled = SelectedMirror != null;
+            Get<Button>("StopButton").IsEnabled = SelectedMirror != null || retrying;
             foreach (string name in new[] { "PairButton", "ConnectButton", "QrButton", "Devices", "UsbButton", "WifiButton" }) Get<Control>(name).IsEnabled = !starting && !networkBusy;
             Get<Button>("UsbWifiButton").IsEnabled = !Running && !starting && !networkBusy;
             foreach (string name in SelectionSettings.Concat(new[] { "StreamPreset", "Audio", "Control" })) Get<Control>(name).IsEnabled = canEditProfile;

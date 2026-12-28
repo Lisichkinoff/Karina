@@ -23,6 +23,7 @@ namespace Karina
         internal readonly Stopwatch Age = Stopwatch.StartNew();
         internal string Details;
         internal long Drops;
+        internal long LongIntervals, LongIntervalMs;
         internal double? Fps, Bitrate, Feedback;
         internal double? TargetMbps;
         internal int? AudioBufferMs, SentFps;
@@ -44,6 +45,14 @@ namespace Karina
             if (pos < 0) return false;
             string[] fields = line.Substring(pos).Trim().Split(' ');
             int target, measured, sent = 0;
+            if (fields[0] == "KARINA_FRAME_GAP" && fields.Length == 2 &&
+                int.TryParse(fields[1], out measured) && measured >= 250)
+            {
+                // Static content and deliberate pauses can produce these intervals too.
+                LongIntervals++;
+                LongIntervalMs += measured;
+                return true;
+            }
             if (fields[0] == "KARINA_DECODE" && fields.Length == 4 && int.TryParse(fields[3], out measured) && measured >= 0)
             {
                 Decoder = fields[1] + " · " + fields[2];
@@ -216,7 +225,8 @@ namespace Karina
         {
             string avg = samples == 0 ? "—" : (totalFps / samples).ToString("0.#");
             return Name + " · " + Duration + Localization.Text(" · Средний FPS ") + avg +
-                (TracksDrops ? Localization.Text(" · Пропуски ") + Drops : "");
+                (TracksDrops ? Localization.Text(" · Пропуски ") + Drops : "") +
+                (LongIntervals == 0 ? "" : string.Format(Localization.Text(" · Интервалы между кадрами от 250 мс, включая статичный экран и паузы: {0} ({1} мс)"), LongIntervals, LongIntervalMs));
         }
     }
 

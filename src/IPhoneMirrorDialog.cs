@@ -28,12 +28,30 @@ namespace Karina
         internal Func<string, bool> CanRecoverUsb;
         internal string ActiveUsbId { get { return streamWindow == null ? null : usbId; } }
         internal string CurrentUsbId { get { return engine.HasSession || Recovering ? usbId : null; } }
+        internal string ConnectionStatus { get { return Get<TextBlock>("Status").Text; } }
+        internal Action StatusChanged { get; set; }
+        internal Func<DateTime> UtcNow = () => DateTime.UtcNow;
+        bool airPlayInterrupted, usbNeedsTrust;
         DateTime usbDeadline, nextProbe;
         int receiverRestarts, usbRetries;
         bool Recovering { get { return usbDeadline != DateTime.MinValue; } }
         internal Func<bool> RememberWindow = () => true;
         internal string LayoutPath;
         readonly Stopwatch operationTime = new Stopwatch();
+        readonly Stopwatch startup = new Stopwatch();
+        readonly Stopwatch airPlayWait = new Stopwatch();
+        internal Action<string> StartupLog { get; set; }
+        void Mark(string stage)
+        {
+            if (StartupLog != null) StartupLog((WiFi ? "AirPlay" : "iPhone USB") + stage + startup.ElapsedMilliseconds);
+        }
+
+        void BeginStartup()
+        {
+            startup.Restart();
+            airPlayWait.Reset();
+            Mark(Localization.Text(" · Запрос запуска, мс: "));
+        }
         readonly Stopwatch frameSampleTime = new Stopwatch();
         ulong sampledFrames;
         int? sourceFps;
@@ -46,6 +64,7 @@ namespace Karina
             if (status.Text == message) return;
             status.Text = message;
             status.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
+            if (StatusChanged != null) StatusChanged();
         }
 
         void UpdateNetworkStatus()
@@ -225,6 +244,7 @@ namespace Karina
             try { Get<ComboBox>("Transport").SelectedIndex = 0; }
             finally { selectingSaved = false; }
             Get<CheckBox>("UsbCompatibility").IsChecked = compatibility;
+            BeginStartup();
             await RefreshUsb(id);
         }
 
@@ -261,6 +281,7 @@ namespace Karina
                 await IPhoneNetwork.Configure(Path.GetDirectoryName(engine.DriverTool));
                 if (closeRequested) return;
                 if (listening) await StopSession();
+                BeginStartup();
                 await StartAirPlay();
             });
         }
@@ -282,6 +303,7 @@ namespace Karina
         {
             return Run(async () =>
             {
+                BeginStartup();
                 if (WiFi) await StartAirPlay();
                 else
                 {
@@ -294,6 +316,7 @@ namespace Karina
         async Task StartAirPlay()
         {
             receiverRestarts = 0;
+            airPlayInterrupted = false;
             Status(Localization.Text("Запускаем приёмник AirPlay…"));
             Get<TextBlock>("NetworkStatus").Text = await Task.Run(() => IPhoneNetwork.Describe());
             UpdateNetworkStatus();
@@ -305,12 +328,20 @@ namespace Karina
 
         async Task StartSession(IPhoneMirrorEngine.Device device, bool wifi)
         {
+            if (wifi && airPlayWait.IsRunning)
+            {
+                airPlayWait.Stop();
+                if (StartupLog != null) StartupLog("AirPlay" + Localization.Text(" · Ожидание выбора на iPhone, мс: ") + airPlayWait.ElapsedMilliseconds);
+            }
             Status(Localization.Text("Подключаем экран iPhone…"));
             bool compatibilityMode = !wifi && Get<CheckBox>("UsbCompatibility").IsChecked == true;
             await Task.Run(() => engine.Start(device, wifi, compatibilityMode));
+            Mark(Localization.Text(" · Подключение готово, мс: "));
             usbId = wifi ? null : device.Id;
             deviceName = device.Label;
             operationTime.Restart();
+            timer.Interval = TimeSpan.FromMilliseconds(60);
+            Status((wifi ? "AirPlay" : "USB") + Localization.Text(" · Ждём первый кадр…"));
         }
 
         async Task Poll()
@@ -349,17 +380,28 @@ namespace Karina
         {
             if (Recovering)
             {
-                if (DateTime.UtcNow >= usbDeadline)
+                if (CanRecoverUsb != null && !CanRecoverUsb(usbId))
+                {
+                    usbDeadline = DateTime.MinValue;
+                    Status(Localization.Text("Автопереподключение отменено."));
+                    return;
+                }
+                if (UtcNow() >= usbDeadline)
                 {
                     usbDeadline = DateTime.MinValue;
                     Get<ComboBox>("Devices").ItemsSource = null;
                     Status(Localization.Text("iPhone не вернулся. Проверьте кабель, разблокируйте телефон и нажмите «Обновить»."));
                     return;
                 }
-                if (DateTime.UtcNow < nextProbe) return;
-                nextProbe = DateTime.UtcNow.AddSeconds(2);
+                int remaining = (int)Math.Ceiling((usbDeadline - UtcNow()).TotalSeconds);
+                Status(string.Format(Localization.Text(usbNeedsTrust
+                    ? "Подтвердите доверие к ПК на iPhone · ещё {0} с"
+                    : "Ищем тот же iPhone по USB · ещё {0} с. Разблокируйте его или нажмите «Стоп»."), Math.Max(0, remaining)));
+                if (UtcNow() < nextProbe) return;
+                nextProbe = UtcNow().AddSeconds(2);
                 var attached = await Task.Run(() => engine.Devices(false, false));
-                if (busy || closeRequested) return;
+                if (busy || closeRequested || UtcNow() >= usbDeadline || CanRecoverUsb != null && !CanRecoverUsb(usbId))
+                    return;
                 int index = Array.FindIndex(attached, d => d.UsbConnected != 0 && d.Id == usbId);
                 if (index < 0) return;
                 try
@@ -371,6 +413,7 @@ namespace Karina
                 catch (IOException)
                 {
                     if (usbRetries >= 3 || engine.HasSession) throw;
+                    usbNeedsTrust = true;
                     Status(Localization.Text("Разблокируйте iPhone и подтвердите доверие к ПК. Повторяем подключение…"));
                 }
                 return;
@@ -390,8 +433,10 @@ namespace Karina
                     if (retryUsb && !busy && !closeRequested)
                     {
                         usbRetries = 0;
-                        usbDeadline = DateTime.UtcNow.AddSeconds(45);
-                        nextProbe = DateTime.UtcNow.AddSeconds(1);
+                        usbNeedsTrust = false;
+                        BeginStartup();
+                        usbDeadline = UtcNow().AddSeconds(45);
+                        nextProbe = UtcNow().AddSeconds(1);
                         Status(Localization.Text("USB отключён. Подключите тот же iPhone в течение 45 секунд или нажмите «Стоп»."));
                         return;
                     }
@@ -400,7 +445,9 @@ namespace Karina
                         Status(Localization.Text("Драйвер захвата не готов. Разблокируйте iPhone и нажмите «Настроить USB в Windows»."));
                         return;
                     }
-                    Status(disconnected ? Localization.Text("iPhone отключился.") :
+                    airPlayInterrupted = WiFi && listening;
+                    Status(airPlayInterrupted ? Localization.Text("На iPhone снова выберите «Повтор экрана» → Karina.") :
+                        disconnected ? Localization.Text("iPhone отключился.") :
                         Localization.Text("Трансляция завершилась (код ") + state.ErrorCode + Localization.Text(", этап ") + state.FailureStage + "). " + state.Message +
                         (WiFi ? "" : Localization.Text(" Проверьте «Настроить USB в Windows» и переподключите кабель.")));
                     return;
@@ -413,12 +460,17 @@ namespace Karina
                     if (!ready)
                     {
                         if (operationTime.Elapsed.TotalSeconds > 25)
-                            throw new IOException(Localization.Text("iPhone не передал изображение. Разблокируйте телефон и попробуйте снова."));
+                            throw new IOException(!WiFi && Get<CheckBox>("UsbCompatibility").IsChecked != true
+                                ? Localization.Text("Нет изображения. Включите «Снизить нагрузку по USB» и повторите запуск.")
+                                : Localization.Text("iPhone не передал изображение. Разблокируйте телефон и попробуйте снова."));
                         return;
                     }
+                    Mark(Localization.Text(" · Первый кадр получен, мс: "));
+                    timer.Interval = TimeSpan.FromMilliseconds(250);
                     streamWindow = new IPhoneStreamWindow(window, state, () => Stop(), () => Capture(false), () => Capture(true), standalone,
                         LayoutPath, RememberWindow);
                     var handle = streamWindow.Show();
+                    Mark(Localization.Text(" · Окно обнаружено, мс: "));
                     await Task.Run(() => engine.Attach(handle));
                     if (closeRequested || busy) return;
                     if (!WiFi && UsbConnected != null) UsbConnected(usbId, deviceName, Get<CheckBox>("UsbCompatibility").IsChecked == true);
@@ -441,9 +493,16 @@ namespace Karina
                     throw new IOException(Localization.Text("AirPlay не запустился. Проверьте доступ к частной сети в брандмауэре Windows."));
                 return;
             }
+            if (!airPlayWait.IsRunning)
+            {
+                Mark(Localization.Text(" · Приёмник готов, мс: "));
+                airPlayWait.Restart();
+            }
             var devices = await Task.Run(() => engine.Devices(true, false));
             if (closeRequested || busy) return;
             if (devices.Length != 0) await StartSession(devices[0], true);
+            else if (airPlayInterrupted && operationTime.Elapsed.TotalSeconds <= 15)
+                Status(Localization.Text("На iPhone снова выберите «Повтор экрана» → Karina."));
             else Status(operationTime.Elapsed.TotalSeconds > 15
                 ? Localization.Text("Если Karina не видно в «Повторе экрана», нажмите «Настроить сеть AirPlay». Проверьте, что оба устройства подключены к одному роутеру, и отключите VPN для проверки.")
                 : Localization.Text("Приёмник AirPlay запущен, ожидаем iPhone. Откройте Пункт управления → «Повтор экрана» → Karina."));
@@ -520,7 +579,9 @@ namespace Karina
             finally
             {
                 usbDeadline = DateTime.MinValue;
+                timer.Interval = TimeSpan.FromMilliseconds(250);
                 if (stopReceiver) listening = false;
+                else if (listening) BeginStartup();
                 operationTime.Restart();
                 CloseStream();
             }

@@ -34,6 +34,15 @@ karina_decoded(Uint64 started, bool hardware, const char *decoder) {
 void
 karina_presented(Uint64 started) {
     static struct timing display;
+    static Uint64 previous;
+    Uint64 now = SDL_GetTicksNS();
+    if (!previous) {
+        LOGI("KARINA_FIRST_FRAME");
+    } else if (now - previous > 250000000ULL) {
+        // A static screen can also produce a long interval between frames.
+        LOGI("KARINA_FRAME_GAP %u", (unsigned) ((now - previous) / 1000000));
+    }
+    previous = now;
     unsigned us = average_us(&display, started);
     if (us) LOGI("KARINA_PRESENT %u", us);
 }

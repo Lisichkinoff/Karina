@@ -147,12 +147,17 @@ try {
         $start.EnvironmentVariables['SCRCPY_ICON_DIR'] = $runtime
         $process = [Diagnostics.Process]::Start($start)
         try {
+            $liveOutput = $process.StandardOutput.ReadToEndAsync()
             if (!$process.WaitForExit(15000)) {
                 $process.Kill()
                 throw 'Проверка окна трансляции не завершилась.'
             }
-            Write-Host $process.StandardOutput.ReadToEnd()
+            $liveLog = $liveOutput.GetAwaiter().GetResult()
+            Write-Host $liveLog
             if ($process.ExitCode -ne 0) { throw 'Проверка окна трансляции не прошла.' }
+            if ([regex]::Matches($liveLog, '(?m)^INFO: KARINA_FIRST_FRAME\r?$').Count -ne 1) {
+                throw 'Проигрыватель должен сообщить о первом кадре ровно один раз.'
+            }
         } finally { $process.Dispose() }
 
         $recordingTest = Join-Path $stage 'scrcpy-recording-test.exe'

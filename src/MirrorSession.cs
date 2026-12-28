@@ -26,6 +26,11 @@ namespace Karina
         internal bool Started, StopRequested, Pinned, EncoderStartupFailed;
         internal bool AudioEnabled;
         internal bool ReturningToUsb;
+        internal Stopwatch Startup;
+        internal long WindowMs = -1, FirstFrameMs = -1;
+        internal readonly System.Threading.Tasks.TaskCompletionSource<bool> FirstFrame = new System.Threading.Tasks.TaskCompletionSource<bool>();
+        internal Stopwatch SearchTime;
+        internal bool RecordingInterrupted;
         internal int ShortRetries;
         internal System.Threading.CancellationTokenSource Reconnect;
 

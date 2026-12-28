@@ -10,6 +10,7 @@
 #include "karina-audio.h"
 #include "karina-camera.h"
 #include "karina-video.h"
+#include "util/log.h"
 #include "sdl_hints.h"
 #include "scrcpy-recording.h"
 #include "trait/packet_sink.h"
@@ -465,6 +466,8 @@ exercise_d3d11va_textures(SDL_Renderer *renderer, UINT width, UINT height) {
 int
 main(void) {
     SDL_SetMainReady();
+    sc_log_configure();
+    sc_set_log_level(SC_LOG_LEVEL_INFO);
     if (!exercise_mouse_backlog()) return 1;
     struct karina_camera cam = {0}, other = {0};
     wchar_t test_camera[80];
