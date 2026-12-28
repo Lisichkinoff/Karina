@@ -29,8 +29,14 @@ class TransferTests
         using (var stream = File.Create(path)) png.Save(stream);
     }
     [STAThread]
-    static int Main()
+    static int Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--wifi-budget")
+        {
+            var client = FolderSync.ExplorerBandwidth(args[1]);
+            client.Charge(1048576, true, CancellationToken.None).GetAwaiter().GetResult();
+            return client.Limit(true) == 1 && client.Limit(false) == 16 ? 0 : 1;
+        }
         try { Run().GetAwaiter().GetResult(); Console.WriteLine(count + " transfer checks passed."); return 0; }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
     }
@@ -438,8 +444,56 @@ class TransferTests
         {
             explorer.RefreshLimits();
             Check(explorer.Limit(true) == 4 && explorer.Limit(false) == 16, "Explorer follows the live wireless mirror cap");
+            sync.Bandwidth.SetWifiCap(1);
+            clock.Restart();
+            var mainCharge = sync.Bandwidth.Charge(1048576, true, token);
+            var childInfo = new System.Diagnostics.ProcessStartInfo(
+                System.Reflection.Assembly.GetExecutingAssembly().Location, "--wifi-budget \"" + state + "\"")
+                { UseShellExecute = false, CreateNoWindow = true };
+            using (var child = System.Diagnostics.Process.Start(childInfo))
+            {
+                await mainCharge;
+                bool done = await Task.Run(() => child.WaitForExit(6000));
+                Check(done && child.ExitCode == 0 && clock.ElapsedMilliseconds >= 1900,
+                    "Two processes share one Wi-Fi transfer budget while USB retains its manual limit");
+            }
+            sync.Bandwidth.Adaptive = false;
+            Check(sync.Bandwidth.Limit(true) == 16, "Turning off stream priority restores the selected transfer rate");
+            sync.Bandwidth.Adaptive = true;
+            sync.Bandwidth.Megabytes = 1;
+            sync.Bandwidth.SetWifiCap(4);
+            Check(sync.Bandwidth.Limit(true) == 1, "A lower user limit always wins");
         }
         finally { sync.Bandwidth.SetStreaming(false); }
+        explorer.RefreshLimits();
+        Check(explorer.Limit(true) == 16, "Stopping the last wireless stream restores Explorer's saved limit");
+        long second = System.Diagnostics.Stopwatch.Frequency;
+        var intermittent = new WifiPriority();
+        intermittent.Sample("down", second);
+        intermittent.Sample("steady", 2 * second);
+        intermittent.Sample("pressure", 3 * second);
+        Check(intermittent.Limit(3 * second) == 4, "An isolated transmission delay after recovery leaves file traffic unchanged");
+        for (int run = 0; run < 3; run++)
+        {
+            var controller = new WifiPriority();
+            int minimum = 4;
+            for (int time = 0; time < 600; time++)
+            {
+                int phase = time % 60;
+                long now = time * second;
+                string reason = phase < 8 ? (phase % 2 == 0 ? "pressure" : "down") :
+                    phase < 10 ? "blocked" : phase == 14 ? "up" : "clear";
+                int prior = controller.Limit(now);
+                controller.Sample(reason, now);
+                int cap = controller.Limit(now);
+                minimum = Math.Min(minimum, cap);
+                if (cap < 1 || cap > 4 || cap - prior > 1 || ((reason == "up" || reason == "down") && prior != cap))
+                    throw new Exception("Invalid transition during Wi-Fi recovery");
+            }
+            Check(minimum == 1 && controller.Limit(600 * second) == 4, "Simulated 600-second pressure trace recovers without starving transfers");
+            controller.Sample("blocked", 601 * second);
+            Check(controller.Limit(615 * second) == 4, "An idle phone does not leave a stale reduced limit");
+        }
         var bandwidth = new TransferBandwidth { Streaming = true };
         Check(bandwidth.Limit(true) == 4 && bandwidth.Limit(false) == 0, "Stream cap applies only to wireless copies");
         bandwidth.Megabytes = 1;

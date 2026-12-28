@@ -150,7 +150,7 @@ index 91b271c..693c467 100644
  
          boolean eos;
          do {
-@@ -299,19 +301,32 @@ public class SurfaceEncoder implements AsyncProcessor {
+@@ -299,19 +301,33 @@ public class SurfaceEncoder implements AsyncProcessor {
                      codec.releaseOutputBuffer(outputBufferId, false);
                  }
              }
@@ -163,6 +163,7 @@ index 91b271c..693c467 100644
 +                nextRate = request.ceiling;
 +            }
              if (nextRate > 0) {
++                int previousRate = currentRate;
 -                if (adaptive && nextRate != currentRate) {
 +                if (supported && (adaptive || changed) && nextRate != currentRate) {
                      android.os.Bundle params = new android.os.Bundle();
@@ -180,7 +181,7 @@ index 91b271c..693c467 100644
 +                if (changed) {
 +                    if (supported) Ln.i("KARINA_RATE_APPLIED " + currentRate);
 +                } else {
-+                    Ln.i("KARINA_RATE " + currentRate + " " + rate.measured() + " " + rate.sentFps());
++                    Ln.i("KARINA_RATE " + currentRate + " " + rate.measured() + " " + rate.sentFps() + " " + rate.reason(currentRate != previousRate));
 +                }
              }
          } while (!eos);

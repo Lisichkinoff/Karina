@@ -352,6 +352,26 @@ class DesktopTests
                     chart.ReadMirrorTelemetry("KARINA_RATE 8000000 4500000 57") && chart.SentFps == 57 &&
                     !chart.ReadMirrorTelemetry("KARINA_RATE 8000000 4500000 -1") && chart.SentFps == 57,
                     "Phone FPS telemetry supports older servers and ignores invalid frame counts");
+                var wifiStats = new StreamStats("Wi-Fi", "", 60, true) { LowLatency = true };
+                wifiStats.ReadMirrorTelemetry("KARINA_RATE 8000000 5000000 60", true);
+                wifiStats.ReadMirrorTelemetry("KARINA_RATE 6000000 4000000 60", true);
+                Check(!wifiStats.PerformanceDetails().Contains("отправк") && wifiStats.RateReason == null,
+                    "A 25 percent change alone does not imply congestion");
+                wifiStats.ReadMirrorTelemetry("KARINA_RATE 4500000 4000000 58 down", true);
+                Check(wifiStats.RateReason == "down" && wifiStats.Priority.Limit(Stopwatch.GetTimestamp()) == 4,
+                    "A reported encoder drop delays file throttling");
+                wifiStats.ReadMirrorTelemetry("KARINA_RATE 4500000 4000000 59 pressure", true);
+                Check(wifiStats.Priority.Limit(Stopwatch.GetTimestamp()) == 2, "Continued pressure reduces the transfer limit");
+                wifiStats.ManualRateApplied();
+                Check(wifiStats.RateReason == "manual" && !wifiStats.PerformanceDetails().Contains("отправк"),
+                    "A manual change clears the network recommendation");
+                wifiStats.ReadMirrorTelemetry("KARINA_AUDIO 50 1");
+                wifiStats.ReadMirrorTelemetry("KARINA_UNDERRUN 2 480 48000");
+                wifiStats.ReadMirrorTelemetry("KARINA_UNDERRUN 1 960 48000");
+                Check(wifiStats.AudioGaps == 3 && wifiStats.SilenceMs == 30 && wifiStats.SuggestStableAudio &&
+                    !wifiStats.ReadMirrorTelemetry("KARINA_UNDERRUN 1 5 0"), "Repeated gaps and inserted silence trigger the low latency hint");
+                wifiStats.ReadMirrorTelemetry("KARINA_AUDIO 120 3");
+                Check(!wifiStats.SuggestStableAudio && wifiStats.AudioGaps == 3, "Stable audio clears the hint and keeps session totals");
                 for (int i=0; i<140; i++) chart.Report(60, 1);
                 Check(chart.History.Count == 120 && chart.Drops == 140, "Chart history stays bounded without losing totals");
                 chart.Trim(chart.Age.Elapsed.TotalSeconds + 61);
@@ -894,11 +914,26 @@ class DesktopTests
                 var volume = (Slider)window.FindName("QuickPlaybackVolume");
                 Check(zoom.IsEnabled && volume.IsEnabled && ((CheckBox)window.FindName("ManualRate")).IsEnabled,
                     "Zoom, gain and supported bitrate controls stay available during playback");
+                var stableAudio = (CheckBox)window.FindName("QuickStableAudio");
+                var automaticAudio = (CheckBox)window.FindName("QuickAdaptiveAudio");
+                Check(stableAudio.IsEnabled && automaticAudio.IsEnabled, "Live playback buffer controls are enabled");
+                stableAudio.IsChecked = true;
+                await Until(() => CurrentMirror(controller).Stats.AudioMode == 3 && CurrentMirror(controller).RequestedAudioMode == null);
+                automaticAudio.IsChecked = false;
+                await Until(() => CurrentMirror(controller).Stats.AudioMode == 2);
+                Check(CurrentProcess(controller) == mirror && CurrentMirror(controller).Stats.AudioBufferMs == 80,
+                    "The running player confirms stable audio without restarting");
+                stableAudio.IsChecked = false;
+                automaticAudio.IsChecked = true;
+                await Until(() => CurrentMirror(controller).Stats.AudioMode == 1);
+                ((ComboBox)window.FindName("QuickScreenFit")).SelectedIndex = 1;
+                Check((int)CurrentMirror(controller).Settings["ScreenFit"] == 1, "Quick fullscreen fit changes the active profile");
+                ((ComboBox)window.FindName("QuickScreenFit")).SelectedIndex = 0;
                 zoom.Value = 135;
                 volume.Value = 41;
                 await Until(() => journal.FilteredText().Contains("mirror-view 135 41"));
-                ((CheckBox)window.FindName("ManualRate")).IsChecked = true;
-                ((Slider)window.FindName("ManualMbps")).Value = 26;
+                ((CheckBox)window.FindName("QuickManualRate")).IsChecked = true;
+                ((Slider)window.FindName("QuickManualMbps")).Value = 26;
                 await Until(() => (int)CurrentMirror(controller).Settings["ManualMbps"] == 26 &&
                     ((TextBlock)window.FindName("RateStatus")).Text == "Битрейт обновлён");
                 Check(CurrentProcess(controller) == mirror && !mirror.HasExited, "Live settings reach the existing mirror and receive bitrate confirmation");

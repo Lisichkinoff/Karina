@@ -35,6 +35,7 @@ public final class AdaptiveBitrate {
     private int frames;
     private int sentFps;
     private int target;
+    private String reason = "steady";
 
     AdaptiveBitrate(int ceiling, long nowMs, float maxFps) {
         this(ceiling, nowMs, maxFps, 0);
@@ -52,6 +53,12 @@ public final class AdaptiveBitrate {
 
     int measured() { return measured; }
     int sentFps() { return sentFps; }
+    // Report transport pressure even for fixed-rate encoders.
+    String reason(boolean changed) {
+        if (!changed && "down".equals(reason)) return "blocked";
+        if (!changed && "up".equals(reason)) return "clear";
+        return reason;
+    }
 
     // Zero means the sampling interval is still open.
     int sample(long nowMs, long writeMs, int size) {
@@ -66,12 +73,15 @@ public final class AdaptiveBitrate {
         frames = 0;
         boolean overloaded = blocked * 100 >= elapsed * 35 || slowWrites >= 3;
         boolean clear = blocked * 10 < elapsed && slowWrites == 0;
+        reason = overloaded ? "pressure" : clear ? "clear" : "steady";
         congestion = overloaded ? congestion + 1 : 0;
         stable = clear ? stable + 1 : 0;
         if (congestion >= 2) {
+            reason = "down";
             target = Math.max(floor, target - target / 4);
             congestion = 0;
         } else if (stable >= 5) {
+            reason = "up";
             target = Math.min(ceiling, target + ceiling / 8);
             stable = 0;
         }

@@ -6,41 +6,76 @@ diff --git a/app/src/audio_regulator.h b/app/src/audio_regulator.h
  #include "util/average.h"
 +#include "karina-audio.h"
  #include "util/thread.h"
- 
-@@ -21,4 +22,5 @@
+
+@@ -21,4 +22,9 @@
      // Target buffering between the producer and the consumer (in samples)
      uint32_t target_buffering;
 +    struct karina_audio karina;
- 
++    atomic_uint karina_gaps;
++    bool karina_in_gap;
++    bool karina_wifi, karina_low;
++    unsigned karina_initial, karina_mode;
+
      // Audio buffer to communicate between the receiver and the player
 diff --git a/app/src/audio_regulator.c b/app/src/audio_regulator.c
 --- a/app/src/audio_regulator.c
 +++ b/app/src/audio_regulator.c
-@@ -322,4 +322,14 @@
+@@ -11,3 +11,5 @@
+ #include "util/log.h"
+
++atomic_int karina_audio_request = -1;
++
+ //#define SC_AUDIO_REGULATOR_DEBUG // uncomment to debug
+@@ -95,3 +97,4 @@
+     sc_mutex_unlock(&ar->mutex);
+
++    if (read) ar->karina_in_gap = false;
+     if (read < out_samples) {
+@@ -112,3 +115,7 @@
+         if (received) {
++            if (!ar->karina_in_gap) {
++                atomic_fetch_add_explicit(&ar->karina_gaps, 1, memory_order_relaxed);
++                ar->karina_in_gap = true;
++            }
+             // Inserting additional samples immediately increases buffering
+             atomic_fetch_add_explicit(&ar->underflow, silence,
+@@ -322,4 +329,24 @@
      if (ar->samples_since_resync >= ar->sample_rate) {
          // Recompute compensation every second
-+        if (ar->karina.target_ms) {
-+            unsigned before = ar->karina.target_ms;
-+            unsigned ms = karina_audio_update(&ar->karina, ar->sample_rate, ar->underflow_report);
-+            if (ms != before) {
-+                sc_mutex_lock(&ar->mutex);
-+                ar->target_buffering = ar->sample_rate * ms / 1000;
-+                sc_mutex_unlock(&ar->mutex);
-+                LOGI("KARINA_AUDIO %u", ms);
-+            }
++        unsigned gaps = atomic_exchange_explicit(&ar->karina_gaps, 0, memory_order_relaxed);
++        if (gaps || ar->underflow_report) {
++            LOGI("KARINA_UNDERRUN %u %u %u", gaps, ar->underflow_report, ar->sample_rate);
++        }
++        int request = atomic_exchange(&karina_audio_request, -1);
++        unsigned before = ar->karina.target_ms;
++        if (request >= 0) {
++            ar->karina_mode = (unsigned) request;
++            karina_audio_mode(&ar->karina, ar->karina_mode, ar->karina_initial,
++                              ar->karina_wifi, ar->karina_low);
++        } else if (ar->karina_mode & 1) {
++            karina_audio_update(&ar->karina, ar->sample_rate, ar->underflow_report);
++        }
++        unsigned ms = ar->karina.target_ms;
++        if (request >= 0 || ms != before) {
++            sc_mutex_lock(&ar->mutex);
++            ar->target_buffering = ar->sample_rate * ms / 1000;
++            sc_mutex_unlock(&ar->mutex);
++            LOGI("KARINA_AUDIO %u %u", ms, ar->karina_mode);
 +        }
          ar->samples_since_resync = 0;
- 
-@@ -396,3 +406,12 @@
+
+@@ -396,3 +423,14 @@
      ar->target_buffering = target_buffering;
      ar->sample_size = sample_size;
 +    const char *profile = getenv("KARINA_ADAPTIVE_AUDIO");
-+    ar->karina = (struct karina_audio) {0};
-+    if (profile && (!strcmp(profile, "wifi") || !strcmp(profile, "usb"))) {
-+        bool wifi = !strcmp(profile, "wifi");
-+        ar->karina.min_ms = getenv("KARINA_LOW_LATENCY") ? (wifi ? 50 : 25) : (wifi ? 70 : 40);
-+        ar->karina.max_ms = wifi ? 200 : 100;
-+        ar->karina.target_ms = target_buffering * 1000 / ctx->sample_rate;
-+        LOGI("KARINA_AUDIO %u", ar->karina.target_ms);
-+    }
++    ar->karina_wifi = getenv("KARINA_WIFI_AUDIO") != NULL;
++    ar->karina_low = getenv("KARINA_LOW_LATENCY") != NULL;
++    ar->karina_initial = target_buffering * 1000 / ctx->sample_rate;
++    ar->karina_mode = (profile ? 1u : 0u) | (getenv("KARINA_STABLE_AUDIO") ? 2u : 0u);
++    atomic_init(&ar->karina_gaps, 0);
++    ar->karina_in_gap = false;
++    karina_audio_mode(&ar->karina, ar->karina_mode, ar->karina_initial,
++                      ar->karina_wifi, ar->karina_low);
++    if (ar->karina_mode & 2) ar->target_buffering = ctx->sample_rate * ar->karina.target_ms / 1000;
++    LOGI("KARINA_AUDIO %u %u", ar->karina.target_ms, ar->karina_mode);
      ar->sample_rate = ctx->sample_rate;

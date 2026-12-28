@@ -242,7 +242,11 @@ namespace Karina
             Get<CheckBox>("AutoReconnect").IsEnabled = editable || live;
             foreach (string key in new[] { "ScreenFit", "ScreenBars", "ViewZoom", "ResetZoom" })
                 Get<Control>(key).IsEnabled = editable || live;
-            Get<Slider>("PlaybackVolume").IsEnabled = live ? m.AudioEnabled : editable && Get<CheckBox>("Audio").IsChecked == true;
+            bool sound = live ? m.AudioEnabled : editable && Get<CheckBox>("Audio").IsChecked == true;
+            Get<Slider>("PlaybackVolume").IsEnabled = sound;
+            Get<CheckBox>("AdaptiveAudio").IsEnabled = sound;
+            Get<CheckBox>("StableAudio").IsEnabled = sound;
+            RenderAudioStatus(m);
             Get<TextBlock>("LiveHint").Visibility = m == null ? Visibility.Collapsed : Visibility.Visible;
             RenderRateStatus(m);
             Get<Button>("TestPerformance").IsEnabled = CanFindVideoEncoders || testCancellation != null;

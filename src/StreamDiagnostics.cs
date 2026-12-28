@@ -27,6 +27,22 @@ namespace Karina
         internal double? Fps, Bitrate, Feedback;
         internal double? TargetMbps;
         internal int? AudioBufferMs, SentFps;
+        internal int? AudioMode;
+        internal long AudioGaps;
+        internal double SilenceMs;
+        internal bool LowLatency;
+        internal readonly WifiPriority Priority = new WifiPriority();
+        internal int? FileLimit;
+        internal string RateReason;
+        readonly Queue<double> recentGaps = new Queue<double>();
+        internal bool SuggestStableAudio
+        {
+            get
+            {
+                return LowLatency && (AudioMode.GetValueOrDefault() & 2) == 0 &&
+                    recentGaps.Count >= 3 && Age.Elapsed.TotalSeconds - recentGaps.Peek() <= 15;
+            }
+        }
         internal bool FixedRateOnly;
         internal int PlayerId, RateChanges;
         internal string Decoder;
@@ -39,7 +55,14 @@ namespace Karina
         double rateTime;
         double congestionUntil;
 
-        internal bool ReadMirrorTelemetry(string line, bool adaptiveWifi = false)
+        internal void ManualRateApplied()
+        {
+            Priority.Sample("steady", Stopwatch.GetTimestamp());
+            RateReason = "manual";
+            congestionUntil = 0;
+        }
+
+        internal bool ReadMirrorTelemetry(string line, bool wireless = false)
         {
             int pos = line.IndexOf("KARINA_", StringComparison.Ordinal);
             if (pos < 0) return false;
@@ -68,23 +91,48 @@ namespace Karina
             }
             if (fields[0] == "KARINA_FILTER_UNAVAILABLE") { FilterUnavailable = true; return true; }
             if (fields[0] == "KARINA_RATE" && (fields.Length == 3 ||
-                fields.Length == 4 && int.TryParse(fields[3], out sent) && sent >= 0) && int.TryParse(fields[1], out target)
+                (fields.Length == 4 || fields.Length == 5) && int.TryParse(fields[3], out sent) && sent >= 0) && int.TryParse(fields[1], out target)
                 && int.TryParse(fields[2], out measured) && target > 0 && measured >= 0)
             {
-                SentFps = fields.Length == 4 ? (int?)sent : null;
+                string reason = fields.Length == 5 ? fields[4] : null;
+                if (reason != null && reason != "pressure" && reason != "blocked" && reason != "down" &&
+                    reason != "up" && reason != "clear" && reason != "steady") return false;
+                SentFps = fields.Length >= 4 ? (int?)sent : null;
                 double next = target / 1000000.0;
-                // The adaptive encoder cuts its target by 25% after two congested intervals.
-                if (adaptiveWifi && TargetMbps.HasValue && Math.Abs(next - TargetMbps.Value * 0.75) < 0.000002)
+                if (wireless && reason != null) Priority.Sample(reason, Stopwatch.GetTimestamp());
+                if (reason == "down" || reason == "blocked")
                     congestionUntil = Age.Elapsed.TotalSeconds + 10;
+                if (reason == "up") congestionUntil = 0;
+                if (reason == "down" || reason == "up") RateReason = reason;
                 if (TargetMbps.HasValue && TargetMbps.Value != next) { previousTarget = TargetMbps; RateChanges++; }
                 TargetMbps = next;
                 Bitrate = measured / 1000000.0;
                 rateTime = Age.Elapsed.TotalSeconds;
                 return true;
             }
-            if (fields[0] == "KARINA_AUDIO" && fields.Length == 2 && int.TryParse(fields[1], out target))
+            if (fields[0] == "KARINA_AUDIO" && (fields.Length == 2 || fields.Length == 3 &&
+                int.TryParse(fields[2], out sent) && sent >= 0 && sent <= 3) && int.TryParse(fields[1], out target) && target > 0)
             {
                 AudioBufferMs = target;
+                if (fields.Length == 3)
+                {
+                    if (AudioMode != sent) recentGaps.Clear();
+                    AudioMode = sent;
+                }
+                return true;
+            }
+            if (fields[0] == "KARINA_UNDERRUN" && fields.Length == 4 &&
+                int.TryParse(fields[1], out target) && target >= 0 &&
+                int.TryParse(fields[2], out measured) && measured >= 0 &&
+                int.TryParse(fields[3], out sent) && sent > 0)
+            {
+                AudioGaps += target;
+                SilenceMs += 1000.0 * measured / sent;
+                for (int i = 0; i < Math.Min(3, target); i++)
+                {
+                    if (recentGaps.Count == 3) recentGaps.Dequeue();
+                    recentGaps.Enqueue(Age.Elapsed.TotalSeconds);
+                }
                 return true;
             }
             if (fields[0] == "KARINA_RATE_UNSUPPORTED") FixedRateOnly = true;
@@ -150,6 +198,11 @@ namespace Karina
                 line += Localization.Text(" · Высокая задержка изображения. Уменьшите битрейт или разрешение.");
             if (Age.Elapsed.TotalSeconds < congestionUntil)
                 line += Environment.NewLine + Localization.Text("Задержки при отправке видео. Уменьшите битрейт или используйте USB.");
+            if (RateReason == "down") line += Environment.NewLine + Localization.Text("Битрейт снижен из-за задержек отправки.");
+            if (RateReason == "up") line += Environment.NewLine + Localization.Text("Канал стабилен. Битрейт повышен.");
+            if (RateReason == "manual") line += Environment.NewLine + Localization.Text("Битрейт задан вручную.");
+            if (FileLimit.HasValue) line += Environment.NewLine + Localization.Text("Общий лимит файлов по Wi-Fi, МБ/с: ") + FileLimit;
+            if (SuggestStableAudio) line += Environment.NewLine + Localization.Text("Звук прерывается. Включите «Устойчивый звук» в быстрых настройках.");
             if (previousTarget.HasValue) line += Localization.Text(" · Смен битрейта ") + RateChanges + " (" + previousTarget.Value.ToString("0.##") + " → " + TargetMbps.Value.ToString("0.##") + ")";
             if (rendered+lost > 0) line += Localization.Text(" · Пропуски за минуту ") + (lost*100/(lost+rendered)).ToString("0.0") + "%";
             var recent = History.Where(h => h.Values[0].HasValue && h.Time >= Age.Elapsed.TotalSeconds-10).ToArray();
@@ -225,8 +278,14 @@ namespace Karina
         {
             string avg = samples == 0 ? "—" : (totalFps / samples).ToString("0.#");
             return Name + " · " + Duration + Localization.Text(" · Средний FPS ") + avg +
-                (TracksDrops ? Localization.Text(" · Пропуски ") + Drops : "") +
+                (TracksDrops ? Localization.Text(" · Пропуски ") + Drops : "") + AudioSummary() +
                 (LongIntervals == 0 ? "" : string.Format(Localization.Text(" · Интервалы между кадрами от 250 мс, включая статичный экран и паузы: {0} ({1} мс)"), LongIntervals, LongIntervalMs));
+        }
+
+        internal string AudioSummary()
+        {
+            return !AudioBufferMs.HasValue && AudioGaps == 0 ? "" :
+                string.Format(Localization.Text(" · Перебои звука: {0} ({1:0.#} мс)"), AudioGaps, SilenceMs);
         }
     }
 
@@ -347,6 +406,7 @@ namespace Karina
             string details = current.Details;
             if (current.TargetMbps.HasValue) details += T(" · Цель ") + current.TargetMbps.Value.ToString("0.##") + T(" Мбит/с");
             if (current.AudioBufferMs.HasValue) details += T(" · Буфер звука ") + current.AudioBufferMs + T(" мс");
+            details += current.AudioSummary();
             if (current.FixedRateOnly) details += T(" · Кодировщик отклонил смену битрейта");
             if (current.Limit > 0) details += T(" · Лимит ") + current.Limit + " FPS";
             if (current.SentFps.HasValue) details += T(" · С телефона ") + current.SentFps + " FPS";

@@ -383,9 +383,9 @@ class FakeDevice
         Console.WriteLine("INFO: KARINA_REC ready");
         Console.WriteLine("INFO: KARINA_DECODE D3D11VA h264 1500");
         Console.WriteLine("INFO: KARINA_PRESENT 250");
-        Console.WriteLine("[server] INFO: KARINA_RATE 6000000 4500000 58");
+        Console.WriteLine("[server] INFO: KARINA_RATE 6000000 4500000 58 steady");
         if (Environment.GetEnvironmentVariable("KARINA_ADAPTIVE_AUDIO") != null)
-            Console.WriteLine("INFO: KARINA_AUDIO 70");
+            Console.WriteLine("INFO: KARINA_AUDIO 70 1");
         Console.WriteLine("INFO: 43 fps (+2 frames skipped)");
         var application = new Application();
         var window = new Window { Title = "Karina test fixture", Width = 180, Height = 90, Left = -5000, Top = -5000, WindowStartupLocation = WindowStartupLocation.Manual };
@@ -399,6 +399,7 @@ class FakeDevice
             uint screenOff = RegisterWindowMessageW("Karina.Scrcpy.TurnScreenOff");
             uint view = RegisterWindowMessageW("Karina.Scrcpy.View");
             uint rate = RegisterWindowMessageW("Karina.Scrcpy.Rate");
+            uint audioMode = RegisterWindowMessageW("Karina.Scrcpy.AudioMode");
             uint keyboard = RegisterWindowMessageW("Karina.Scrcpy.SyncKeyboard");
             var source = (System.Windows.Interop.HwndSource)System.Windows.PresentationSource.FromVisual(window);
             source.AddHook(delegate(IntPtr handle, int message, IntPtr value, IntPtr data, ref bool handled)
@@ -411,6 +412,11 @@ class FakeDevice
                 if (message == view)
                 {
                     Console.WriteLine("INFO: mirror-view " + (value.ToInt32() & 65535) + " " + (value.ToInt32() >> 16));
+                    handled = true;
+                }
+                if (message == audioMode)
+                {
+                    Console.WriteLine("INFO: KARINA_AUDIO " + ((value.ToInt32() & 2) != 0 ? 80 : 70) + " " + value.ToInt32());
                     handled = true;
                 }
                 if (message == rate)

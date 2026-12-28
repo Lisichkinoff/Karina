@@ -98,6 +98,12 @@ namespace Karina
             LinkQuick("QuickControl", "Control");
             LinkQuick("QuickClipboard", "ClipboardSync");
             LinkQuick("QuickAdaptive", "AdaptiveBitrate");
+            LinkQuick("QuickManualRate", "ManualRate");
+            LinkQuick("QuickManualMbps", "ManualMbps");
+            LinkQuick("QuickAdaptiveAudio", "AdaptiveAudio");
+            LinkQuick("QuickStableAudio", "StableAudio");
+            LinkQuick("QuickScreenFit", "ScreenFit");
+            LinkQuick("QuickScreenBars", "ScreenBars");
             LinkQuick("QuickReconnect", "AutoReconnect");
             LinkQuick("QuickPin", "AlwaysOnTop");
             LinkQuick("QuickViewZoom", "ViewZoom");

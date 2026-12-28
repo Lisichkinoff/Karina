@@ -130,6 +130,7 @@ namespace Karina
             if (m.Handle == IntPtr.Zero || m.Process.HasExited) return;
             if (m.RequestedRate != 0 && DateTime.UtcNow > m.RateDeadline)
                 RateFeedback(m, Localization.Text("Нет подтверждения от телефона. Настройки применятся при следующем запуске."));
+            if (m == SelectedMirror && m.AudioEnabled) RenderAudioStatus(m);
             var rect = MirrorWindow.Bounds(m.Handle);
             bool full = MirrorWindow.Fullscreen(m.Handle, rect);
             if (m.Toolbar != null)
@@ -225,6 +226,25 @@ namespace Karina
                 : Localization.Text("Добавьте нужные языки для клавиатуры scrcpy на Android. При смене языка в Windows и возврате в окно Karina подберёт раскладку. Alt+K открывает настройки телефона.");
         }
 
+        void RenderAudioStatus(MirrorSession m)
+        {
+            var status = Get<TextBlock>("AudioStatus");
+            string text = "";
+            if (m != null && m.AudioEnabled && m.Stats != null)
+            {
+                if (m.RequestedAudioMode.HasValue)
+                    text = DateTime.UtcNow < m.AudioDeadline ? Localization.Text("Меняем буфер звука…") :
+                        Localization.Text("Нет ответа от проигрывателя. Режим сохранён для следующего запуска.");
+                else if (m.Stats.AudioBufferMs.HasValue)
+                    text = Localization.Text("Буфер звука, мс: ") + m.Stats.AudioBufferMs + m.Stats.AudioSummary();
+                if (m.Stats.SuggestStableAudio)
+                    text += Environment.NewLine + Localization.Text("Звук прерывается. Включите «Устойчивый звук» в быстрых настройках.");
+            }
+            if (status.Text == text) return;
+            status.Text = text;
+            status.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
+
         void ApplyLiveSettings(Dictionary<string, object> values)
         {
             var m = SelectedMirror;
@@ -239,6 +259,14 @@ namespace Karina
             }
             if (Put(m.Settings, "ScreenFit", values["ScreenFit"]) | Put(m.Settings, "ScreenBars", values["ScreenBars"]))
                 SetView(m);
+            if (m.AudioEnabled && (Put(m.Settings, "AdaptiveAudio", values["AdaptiveAudio"]) |
+                Put(m.Settings, "StableAudio", values["StableAudio"])))
+            {
+                int mode = ((bool)values["AdaptiveAudio"] ? 1 : 0) | ((bool)values["StableAudio"] ? 2 : 0);
+                m.RequestedAudioMode = mode;
+                m.AudioDeadline = MirrorWindow.SetAudioMode(m.Handle, mode) ? DateTime.UtcNow.AddSeconds(5) : DateTime.MinValue;
+                RenderAudioStatus(m);
+            }
             bool changed = false;
             foreach (string key in RateKeys) changed |= Put(m.Settings, key, values[key]);
             if (!changed || !(bool)m.Settings["Control"] || m.Stats.FixedRateOnly) return;

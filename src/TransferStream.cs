@@ -1,31 +1,99 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.IO.MemoryMappedFiles;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace Karina
 {
+    // One controller per phone. The Android encoder changes its rate first.
+    // Avoid changing file traffic in the same sampling interval.
+    internal sealed class WifiPriority
+    {
+        int cap = 4, clear;
+        bool pending;
+        long last;
+
+        internal int Limit(long now)
+        {
+            if (now - last > 12 * Stopwatch.Frequency)
+            {
+                cap = 4;
+                pending = false;
+                clear = 0;
+            }
+            return cap;
+        }
+
+        internal void Sample(string reason, long now)
+        {
+            Limit(now);
+            last = now;
+            if (reason == "down") pending = true;
+            else if (reason == "blocked" || pending && reason == "pressure")
+            {
+                cap = Math.Max(1, cap / 2);
+                pending = false;
+            }
+            else pending = false;
+            if (reason != "clear") clear = 0;
+            else if (++clear >= 4)
+            {
+                cap = Math.Min(4, cap + 1);
+                clear = 0;
+            }
+        }
+    }
+
     internal sealed class TransferBandwidth
     {
         internal volatile int Megabytes;
         internal volatile bool Adaptive = true, Streaming;
-        long next, nextRefresh;
+        long next, nextWireless, nextRefresh;
+        internal volatile int WifiCap = 4;
         internal Action RefreshLimits;
         const string StreamEvent = @"Local\Karina.WirelessMirror";
         EventWaitHandle signal;
+        // The main application owns the mapping. Explorer opens it only for
+        // a reservation, so closing the last stream retires this timeline.
+        const string BudgetName = @"Local\Karina.WifiBudget.v1";
+        const int Capacity = 16;
+        static readonly Lazy<Mutex> sharedLock = new Lazy<Mutex>(() => new Mutex(false, BudgetName + ".lock"));
+        MemoryMappedFile budget;
+        MemoryMappedViewAccessor publisher;
+
+        internal void SetWifiCap(int value)
+        {
+            WifiCap = Math.Min(4, Math.Max(1, value));
+            if (publisher != null) publisher.Write(8, WifiCap);
+        }
+
         internal void SetStreaming(bool active)
         {
             Streaming = active;
             // The named event lives until the last mirroring process releases it.
             if (active && signal == null)
             {
-                try { signal = new EventWaitHandle(true, EventResetMode.ManualReset, StreamEvent); }
+                try
+                {
+                    signal = new EventWaitHandle(true, EventResetMode.ManualReset, StreamEvent);
+                    budget = MemoryMappedFile.CreateOrOpen(BudgetName, Capacity);
+                    publisher = budget.CreateViewAccessor(0, Capacity);
+                    SetWifiCap(4);
+                }
                 catch (UnauthorizedAccessException error) { Trace.WriteLine(error); }
                 catch (WaitHandleCannotBeOpenedException error) { Trace.WriteLine(error); }
+                catch (IOException error) { Trace.WriteLine(error); }
             }
-            if (!active && signal != null) { signal.Dispose(); signal = null; }
+            if (!active)
+            {
+                if (publisher != null) { publisher.Dispose(); publisher = null; }
+                if (budget != null) { budget.Dispose(); budget = null; }
+                if (signal != null) { signal.Dispose(); signal = null; }
+                WifiCap = 4;
+            }
         }
 
         internal static bool WirelessMirrorActive()
@@ -37,22 +105,63 @@ namespace Karina
         internal int Limit(bool wireless)
         {
             int cap = Megabytes;
-            return wireless && Adaptive && Streaming && (cap == 0 || cap > 4) ? 4 : cap;
+            int automatic = WifiCap;
+            return wireless && Adaptive && Streaming && (cap == 0 || cap > automatic) ? automatic : cap;
+        }
+
+        static long Reserve(long next, int bytes, int limit, long now)
+        {
+            if (next - now > 30 * Stopwatch.Frequency) next = now;
+            return Math.Max(now, next) + (long)bytes * Stopwatch.Frequency / (limit * 1048576L);
+        }
+
+        long ReserveWireless(int bytes)
+        {
+            try
+            {
+                using (var shared = MemoryMappedFile.OpenExisting(BudgetName))
+                using (var view = shared.CreateViewAccessor(0, Capacity))
+                {
+                    var budgetLock = sharedLock.Value;
+                    try { if (!budgetLock.WaitOne(100)) return 0; }
+                    catch (AbandonedMutexException) { /* This thread acquired the mutex. */ }
+                    try
+                    {
+                        int cap = view.ReadInt32(8);
+                        if (cap < 1 || cap > 4) return 0;
+                        if (RefreshLimits != null) WifiCap = cap;
+                        int manual = Megabytes;
+                        long until = Reserve(view.ReadInt64(0), bytes, manual > 0 ? Math.Min(manual, cap) : cap, Stopwatch.GetTimestamp());
+                        view.Write(0, until);
+                        return until;
+                    }
+                    finally { budgetLock.ReleaseMutex(); }
+                }
+            }
+            catch (IOException) { return 0; }
+            catch (UnauthorizedAccessException) { return 0; }
+            catch (WaitHandleCannotBeOpenedException) { return 0; }
         }
         internal Task Charge(int bytes, bool wireless, CancellationToken token)
         {
-            if (RefreshLimits != null && Stopwatch.GetTimestamp() >= nextRefresh)
-            {
-                nextRefresh = Stopwatch.GetTimestamp() + Stopwatch.Frequency;
-                RefreshLimits();
-            }
-            int limit = Limit(wireless);
-            if (limit == 0) return Task.FromResult(0);
+            token.ThrowIfCancellationRequested();
             lock (this)
             {
+                if (RefreshLimits != null && Stopwatch.GetTimestamp() >= nextRefresh)
+                {
+                    nextRefresh = Stopwatch.GetTimestamp() + Stopwatch.Frequency;
+                    RefreshLimits();
+                }
+                int limit = Limit(wireless);
+                if (limit == 0) return Task.FromResult(0);
+                long until = wireless && Adaptive && Streaming ? ReserveWireless(bytes) : 0;
                 long now = Stopwatch.GetTimestamp();
-                next = Math.Max(now, next) + (long)bytes * Stopwatch.Frequency / (limit * 1048576L);
-                int delay = (int)((next - now) * 1000 / Stopwatch.Frequency);
+                if (until == 0)
+                {
+                    if (wireless) until = nextWireless = Reserve(nextWireless, bytes, limit, now);
+                    else until = next = Reserve(next, bytes, limit, now);
+                }
+                int delay = (int)((until - now) * 1000 / Stopwatch.Frequency);
                 return delay < 8 ? Task.FromResult(0) : Task.Delay(delay, token);
             }
         }

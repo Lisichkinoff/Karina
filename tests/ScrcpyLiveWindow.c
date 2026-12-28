@@ -493,6 +493,11 @@ main(void) {
     for (int i = 0; i < 240; ++i) karina_audio_update(&audio, 48000, 0);
     if (audio.target_ms != 70) return 1;
     puts("PASS Audio jitter growth, slow recovery and bounds");
+    karina_audio_mode(&audio, 3, 50, true, true);
+    if (audio.target_ms != 120 || karina_audio_update(&audio, 48000, 480) != 140) return 1;
+    karina_audio_mode(&audio, 0, 25, false, true);
+    if (audio.target_ms != 25 || audio.stable != 0) return 1;
+    puts("PASS Stable Wi-Fi audio and live reset to USB low latency");
     sc_sdl_set_hints(NULL, false);
     if (!SDL_Init(SDL_INIT_VIDEO)) return 1;
     struct sc_screen screen = {0};
@@ -522,6 +527,14 @@ main(void) {
                    && toggle_fullscreen_from_toolbar(&screen, hwnd, false)
                    && window_is_pinned(&screen, hwnd, false);
     extern atomic_int karina_volume;
+    extern atomic_int karina_audio_request;
+    UINT audio_message = RegisterWindowMessageW(L"Karina.Scrcpy.AudioMode");
+    PostMessageW(hwnd, audio_message, 3, 0);
+    SDL_PumpEvents();
+    if (atomic_load(&karina_audio_request) != 3) return 1;
+    PostMessageW(hwnd, audio_message, 8, 0);
+    SDL_PumpEvents();
+    if (atomic_load(&karina_audio_request) != 3) return 1;
     UINT view = RegisterWindowMessageW(L"Karina.Scrcpy.View");
     SDL_SyncWindow(screen.window);
     while (SDL_PollEvent(&event)) sc_screen_handle_event(&screen, &event);

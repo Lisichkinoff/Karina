@@ -1,0 +1,12 @@
+{
+  "ru": [
+    "Приоритет трансляции делит скорость Wi-Fi между Karina и окнами Проводника.",
+    "Меняйте буфер звука, битрейт и вид полного экрана во время показа.",
+    "Журнал показывает перебои звука и причины изменения битрейта."
+  ],
+  "en": [
+    "Prioritize mirroring shares Wi-Fi bandwidth across Karina and Explorer send windows.",
+    "Adjust playback buffering, bitrate and fullscreen scaling while mirroring.",
+    "The log shows audio gaps and why the video bitrate changed."
+  ]
+}

@@ -65,7 +65,7 @@ namespace Karina
         const int CustomPreset = 3;
         static readonly int[] PresetQuality = { 1, 0, 2, -1, 0, 1, 2 };
         static readonly int[] PresetFrameRate = { 2, 1, 2, -1, 2, 4, 4 };
-        static readonly string[] ProfileToggles = { "ScreenOff", "Control", "ClipboardSync", "Audio", "AdaptiveBitrate", "HighFpsBitrate", "AdaptiveAudio", "AutoReconnect", "ManualRate", "LowLatency", "AlwaysOnTop", "SyncKeyboard" };
+        static readonly string[] ProfileToggles = { "ScreenOff", "Control", "ClipboardSync", "Audio", "AdaptiveBitrate", "HighFpsBitrate", "AdaptiveAudio", "StableAudio", "AutoReconnect", "ManualRate", "LowLatency", "AlwaysOnTop", "SyncKeyboard" };
         static readonly string[] GlobalToggles = { "AutoTray", "RememberWindows", "FullscreenHide" };
         AppUpdate availableUpdate;
         public App() : this("Local\\Karina.ShowSettings", true, StreamSettings.UserPath) { }
@@ -504,6 +504,7 @@ namespace Karina
                         RenderAndroidShareSetup, AndroidMonitorClient.BundledVersion(apk), transferHistory);
                 timer.Tick += async (ts, te) =>
                 {
+                    if (!closing && folders.Bandwidth.Streaming) UpdateWifiPriority();
                     if (!hiddenToTray || NeedsConnectionPoll) await Refresh();
                     if (!closing) await PollFolderSync();
                     if (androidShares != null) await androidShares.Poll();
@@ -1742,6 +1743,10 @@ namespace Karina
                 if (audio && (bool)settings["AdaptiveAudio"])
                     process.StartInfo.EnvironmentVariables["KARINA_ADAPTIVE_AUDIO"] = device.Wireless ? "wifi" : "usb";
                 else process.StartInfo.EnvironmentVariables.Remove("KARINA_ADAPTIVE_AUDIO");
+                if (audio && device.Wireless) process.StartInfo.EnvironmentVariables["KARINA_WIFI_AUDIO"] = "1";
+                else process.StartInfo.EnvironmentVariables.Remove("KARINA_WIFI_AUDIO");
+                if (audio && (bool)settings["StableAudio"]) process.StartInfo.EnvironmentVariables["KARINA_STABLE_AUDIO"] = "1";
+                else process.StartInfo.EnvironmentVariables.Remove("KARINA_STABLE_AUDIO");
                 process.StartInfo.EnvironmentVariables["ADB"] = Adb;
                 process.StartInfo.EnvironmentVariables["SCRCPY_ICON_DIR"] = runtime;
                 if (Running)
@@ -1775,6 +1780,7 @@ namespace Karina
                     (encoder == null ? "H.264" : encoder.CodecLabel) +
                     (edge == 0 ? Localization.Text(" · Родное разрешение") : Localization.Text(" · До ") + edge + " px"), fps, true);
                 session.Stats.TargetMbps = VideoTarget(settings, fps, device.Wireless);
+                session.Stats.LowLatency = (bool)settings["LowLatency"];
                 session.Stats.PlayerId = process.Id;
                 UpdateActiveMirrors(session);
                 process.BeginOutputReadLine(); process.BeginErrorReadLine();
@@ -1833,6 +1839,18 @@ namespace Karina
             return mirrors.TryGetValue(session.Device.Serial, out owned) && owned == session;
         }
 
+        void UpdateWifiPriority()
+        {
+            var bandwidth = folders.Bandwidth;
+            long now = Stopwatch.GetTimestamp();
+            int cap = 4;
+            foreach (var m in mirrors.Values)
+                if (m.Device.Wireless && m.Stats != null) cap = Math.Min(cap, m.Stats.Priority.Limit(now));
+            bandwidth.SetWifiCap(cap);
+            foreach (var m in mirrors.Values)
+                if (m.Device.Wireless && m.Stats != null) m.Stats.FileLimit = bandwidth.Adaptive ? (int?)bandwidth.Limit(true) : null;
+        }
+
         void OnOutput(MirrorSession session, DataReceivedEventArgs e)
         {
             if (string.IsNullOrEmpty(e.Data) || closing) return;
@@ -1865,8 +1883,11 @@ namespace Karina
                 {
                     int applied;
                     if (int.TryParse(e.Data.Trim().Split(' ').Last(), out applied) &&
-                        (session.RequestedRate == 0 || applied == session.RequestedRate * 1000000))
+                        session.RequestedRate > 0 && applied == session.RequestedRate * 1000000)
+                    {
+                        session.Stats.ManualRateApplied();
                         RateFeedback(session, Localization.Text("Битрейт обновлён"));
+                    }
                     return;
                 }
                 if (e.Data.Contains("KARINA_RATE_QUEUE_FULL"))
@@ -1874,9 +1895,14 @@ namespace Karina
                     RateFeedback(session, Localization.Text("Нет подтверждения от телефона. Настройки применятся при следующем запуске."));
                     return;
                 }
-                if (session.Stats.ReadMirrorTelemetry(e.Data, session.Device.Wireless && (bool)session.Settings["AdaptiveBitrate"]
-                    && DateTime.UtcNow > session.RateDeadline))
+                if (session.Stats.ReadMirrorTelemetry(e.Data, session.Device.Wireless))
                 {
+                    if (session.Device.Wireless && e.Data.Contains("KARINA_RATE ")) UpdateWifiPriority();
+                    if (e.Data.Contains("KARINA_AUDIO ") || e.Data.Contains("KARINA_UNDERRUN "))
+                    {
+                        if (session.Stats.AudioMode == session.RequestedAudioMode) session.RequestedAudioMode = null;
+                        if (SelectedMirror == session) RenderAudioStatus(session);
+                    }
                     if (session.Stats.FilterUnavailable && SelectedMirror == session)
                         Get<TextBlock>("PictureHint").Text = Localization.Text("Фильтры недоступны на этом устройстве. Показан оригинал.");
                     return;
@@ -2127,6 +2153,7 @@ namespace Karina
             bool unfinished = capture != null && capture.IsBusy && recording == capture.LastPath;
             mirrors.Remove(session.Device.Serial);
             folders.Bandwidth.SetStreaming(mirrors.Values.Any(m => m.Device.Wireless));
+            if (folders.Bandwidth.Streaming) UpdateWifiPriority();
             if (mirrors.Count == 0) watchMirrors.Stop();
             FlushLayouts();
             diagnostics.End(session.Stats);
@@ -2225,7 +2252,6 @@ namespace Karina
             Get<Button>("UsbWifiButton").IsEnabled = !Running && !starting && !networkBusy;
             foreach (string name in SelectionSettings.Concat(new[] { "StreamPreset", "Audio", "Control" })) Get<Control>(name).IsEnabled = canEditProfile;
             Get<CheckBox>("AlwaysOnTop").IsEnabled = profileReady && !starting;
-            Get<CheckBox>("AdaptiveAudio").IsEnabled = canEditProfile && Get<CheckBox>("Audio").IsChecked == true;
             Get<ComboBox>("KeyboardMode").IsEnabled = canEditProfile && Get<CheckBox>("Control").IsChecked == true;
             Get<CheckBox>("SyncKeyboard").IsEnabled = (canEditProfile || SelectedMirror != null && !starting && profileReady)
                 && Get<CheckBox>("Control").IsChecked == true && Get<ComboBox>("KeyboardMode").SelectedIndex == 0;

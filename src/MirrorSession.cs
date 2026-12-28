@@ -25,6 +25,8 @@ namespace Karina
         internal PictureControls Picture;
         internal bool Started, StopRequested, Pinned, EncoderStartupFailed;
         internal bool AudioEnabled;
+        internal int? RequestedAudioMode;
+        internal DateTime AudioDeadline;
         internal bool ReturningToUsb;
         internal Stopwatch Startup;
         internal long WindowMs = -1, FirstFrameMs = -1;

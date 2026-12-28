@@ -15,6 +15,7 @@ namespace Karina
         static readonly uint ScreenOffMessage = RegisterWindowMessageW("Karina.Scrcpy.TurnScreenOff");
         static readonly uint ViewMessage = RegisterWindowMessageW("Karina.Scrcpy.View");
         static readonly uint RateMessage = RegisterWindowMessageW("Karina.Scrcpy.Rate");
+        static readonly uint AudioModeMessage = RegisterWindowMessageW("Karina.Scrcpy.AudioMode");
         static readonly uint MonitorMessage = RegisterWindowMessageW("Karina.Scrcpy.Monitor");
         static readonly uint CursorMessage = RegisterWindowMessageW("Karina.Scrcpy.Cursor");
         static readonly uint KeyboardMessage = RegisterWindowMessageW("Karina.Scrcpy.SyncKeyboard");
@@ -29,6 +30,12 @@ namespace Karina
         {
             PostMessageW(handle, ViewMessage, new IntPtr(zoom | volume << 16),
                 new IntPtr(color | (crop ? 1 << 24 : 0)));
+        }
+
+        internal static bool SetAudioMode(IntPtr handle, int mode)
+        {
+            return handle != IntPtr.Zero && AudioModeMessage != 0 && mode >= 0 && mode <= 3 &&
+                PostMessageW(handle, AudioModeMessage, new IntPtr(mode), IntPtr.Zero);
         }
 
         internal static bool SetRate(IntPtr handle, int target, int minimum)

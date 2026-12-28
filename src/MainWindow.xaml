@@ -565,7 +565,7 @@
                   <CheckBox x:Name="Audio" Content="Звук на ПК" IsChecked="True" Margin="0,12,0,0"/>
                   <Expander x:Name="QuickSettings" Header="Быстрые настройки" Margin="0,6,0,0">
                     <StackPanel>
-                      <TextBlock x:Name="QuickLock" Visibility="Collapsed" Text="Масштаб и громкость меняются сразу. Для смены FPS, разрешения или кодека остановите трансляцию." TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,2,0,8"/>
+                      <TextBlock x:Name="QuickLock" Visibility="Collapsed" Text="Масштаб, звук и оформление меняются во время показа. Битрейт требует подтверждения телефона. Для смены FPS, разрешения или кодека остановите трансляцию." TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,2,0,8"/>
                       <DockPanel Margin="0,6,0,10">
                         <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Text="Масштаб" Margin="0,0,12,0"/>
                         <TextBlock DockPanel.Dock="Right" Width="54" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF" Text="{Binding ElementName=ViewZoom, Path=Value, StringFormat={}{0:0}%}"/>
@@ -576,14 +576,35 @@
                         <TextBlock DockPanel.Dock="Right" Width="54" TextAlignment="Right" VerticalAlignment="Center" Foreground="#CDBBFF" Text="{Binding ElementName=PlaybackVolume, Path=Value, StringFormat={}{0:0}%}"/>
                         <Slider x:Name="QuickPlaybackVolume" Minimum="0" Maximum="100" Value="100" TickFrequency="1" SmallChange="1" IsSnapToTickEnabled="True" AutomationProperties.Name="Громкость на ПК"/>
                       </DockPanel>
-                      <TextBlock Text="Разрешение" Style="{StaticResource Label}"/>
+                      <CheckBox x:Name="QuickAdaptiveAudio" Content="Автоподстройка буфера звука" Margin="0,4,0,0"/>
+                      <CheckBox x:Name="QuickStableAudio" Content="Устойчивый звук" Margin="0,8,0,0" ToolTip="Увеличивает буфер воспроизведения на ПК. Задержка звука может вырасти."/>
+                      <TextBlock Text="{Binding ElementName=AudioStatus, Path=Text}" Visibility="{Binding ElementName=AudioStatus, Path=Visibility}" TextWrapping="Wrap" Foreground="#CDBBFF" Margin="0,5,0,0" FontSize="12"/>
+                      <CheckBox x:Name="QuickAdaptive" Content="Адаптивный битрейт" Margin="0,12,0,0"/>
+                      <CheckBox x:Name="QuickManualRate" Content="Задать битрейт вручную" Margin="0,8,0,0"/>
+                      <DockPanel Margin="0,8,0,0" Visibility="{Binding ElementName=ManualMbpsRow, Path=Visibility}">
+                        <TextBlock Text="Битрейт, Мбит/с" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                        <TextBlock DockPanel.Dock="Right" Width="42" TextAlignment="Right" Foreground="#CDBBFF" VerticalAlignment="Center" Text="{Binding ElementName=ManualMbpsValue, Path=Text}"/>
+                        <Slider x:Name="QuickManualMbps" Minimum="1" Maximum="100" Value="16" TickFrequency="1" SmallChange="1" IsSnapToTickEnabled="True" AutomationProperties.Name="Битрейт, Мбит/с"/>
+                      </DockPanel>
+                      <TextBlock x:Name="QuickRate" FontSize="13" Foreground="{StaticResource Muted}" Margin="0,7,0,0" TextWrapping="Wrap"/>
+                      <TextBlock Text="{Binding ElementName=RateStatus, Path=Text}" Visibility="{Binding ElementName=RateStatus, Path=Visibility}" TextWrapping="Wrap" Foreground="#CDBBFF" Margin="0,4,0,0" FontSize="12"/>
+                      <Grid Margin="0,12,0,0">
+                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                        <StackPanel>
+                          <TextBlock Text="Режим полного экрана" Style="{StaticResource Label}"/>
+                          <ComboBox x:Name="QuickScreenFit" AutomationProperties.Name="Режим полного экрана"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                          <TextBlock Text="Цвет полей" Style="{StaticResource Label}"/>
+                          <ComboBox x:Name="QuickScreenBars" AutomationProperties.Name="Цвет полей"/>
+                        </StackPanel>
+                      </Grid>
+                      <TextBlock Text="Разрешение" Style="{StaticResource Label}" Margin="0,12,0,6"/>
                       <ComboBox x:Name="QuickQuality" AutomationProperties.Name="Разрешение трансляции"/>
                       <TextBlock Text="Частота кадров" Style="{StaticResource Label}" Margin="0,10,0,6"/>
                       <ComboBox x:Name="QuickFps" AutomationProperties.Name="Частота кадров"/>
-                      <TextBlock x:Name="QuickRate" FontSize="13" Foreground="{StaticResource Muted}" Margin="0,7,0,0" TextWrapping="Wrap"/>
                       <CheckBox x:Name="QuickControl" Content="Мышь и клавиатура" Margin="0,12,0,0"/>
                       <CheckBox x:Name="QuickClipboard" Content="Общий текстовый буфер" Margin="0,10,0,0"/>
-                      <CheckBox x:Name="QuickAdaptive" Content="Адаптивный битрейт" Margin="0,10,0,0"/>
                       <CheckBox x:Name="QuickReconnect" Content="Автопереподключение" Margin="0,10,0,0"/>
                       <CheckBox x:Name="QuickPin" Content="Поверх остальных окон" Margin="0,10,0,0"/>
                       <Button x:Name="EditToolbar" Content="Настроить панель" Margin="0,12,0,0"/>
@@ -701,7 +722,7 @@
             <TextBlock x:Name="StreamProfileLabel" Text="Профиль по умолчанию" Foreground="#CDBBFF" FontWeight="SemiBold" Margin="2,0,0,4"/>
             <TextBlock Text="Изменения сохраняются автоматически. Качество видео применяется при следующем запуске трансляции." Foreground="{StaticResource Muted}" FontSize="13" Margin="2,0,0,12"/>
             <TextBlock x:Name="SettingsSaveStatus" Text="Не удалось сохранить настройки. Подробности в журнале." Foreground="#F7AFBD" Visibility="Collapsed" Margin="0,0,0,12"/>
-            <TextBlock x:Name="LiveHint" Text="Масштаб и громкость меняются сразу. Для смены FPS, разрешения или кодека остановите трансляцию." Visibility="Collapsed" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+            <TextBlock x:Name="LiveHint" Text="Масштаб, звук и оформление меняются во время показа. Битрейт требует подтверждения телефона. Для смены FPS, разрешения или кодека остановите трансляцию." Visibility="Collapsed" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,12"/>
             <Expander x:Name="VideoPanel" Style="{StaticResource SettingsSection}" Header="Качество видео" Tag="&#xE7F4;">
               <StackPanel>
                 <TextBlock Text="Разрешение" Style="{StaticResource Label}"/>
@@ -806,6 +827,9 @@
                 </DockPanel>
                 <CheckBox x:Name="AdaptiveAudio" Content="Автоподстройка буфера звука" IsChecked="True" Margin="0,0,0,6"/>
                 <TextBlock Text="При перебоях буфер растёт. Когда звук стабилен, задержка постепенно уменьшается." FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,14"/>
+                <CheckBox x:Name="StableAudio" Content="Устойчивый звук" Margin="0,0,0,6"/>
+                <TextBlock Text="Увеличивает буфер воспроизведения на ПК. Задержка звука может вырасти." FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                <TextBlock x:Name="AudioStatus" TextWrapping="Wrap" Visibility="Collapsed" Foreground="#CDBBFF" FontSize="12" Margin="0,0,0,10"/>
                 <CheckBox x:Name="AutoReconnect" Content="Автопереподключение" IsChecked="True" Margin="0,0,0,6"/>
                 <TextBlock Text="После обрыва Karina до минуты ищет тот же телефон. Смену USB и Wi-Fi можно настроить в разделе «Устройства». Запись нужно начать заново." FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0"/>
               </StackPanel>

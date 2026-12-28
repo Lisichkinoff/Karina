@@ -89,7 +89,7 @@ diff --git a/app/src/screen.c b/app/src/screen.c
 index 1de34f1..d0e4658 100644
 --- a/app/src/screen.c
 +++ b/app/src/screen.c
-@@ -17,6 +17,15 @@
+@@ -17,6 +17,16 @@
  #include "util/log.h"
  #include "karina-camera.h"
  #include "karina-video.h"
@@ -97,6 +97,7 @@ index 1de34f1..d0e4658 100644
 +
 +// One mirror per process. Geometry is shared by rendering and mouse input.
 +extern atomic_int karina_volume;
++extern atomic_int karina_audio_request;
 +static int karina_zoom = 100;
 +static bool karina_fill;
 +static unsigned karina_color;
@@ -138,7 +139,7 @@ index 1de34f1..d0e4658 100644
  static UINT karina_topmost_message;
  static UINT karina_privacy_message;
  static UINT karina_screen_off_message;
-+static UINT karina_view_message, karina_rate_message, karina_monitor_message;
++static UINT karina_view_message, karina_rate_message, karina_monitor_message, karina_audio_message;
 +static UINT karina_cursor_message;
 +static UINT karina_layout_message;
 +static bool karina_sync_layout;
@@ -184,24 +185,29 @@ index 1de34f1..d0e4658 100644
  
  static bool SDLCALL
  handle_karina_window_message(void *data, MSG *message) {
-@@ -432,7 +499,13 @@ handle_karina_window_message(void *data, MSG *message) {
+@@ -432,7 +499,14 @@ handle_karina_window_message(void *data, MSG *message) {
      bool privacy = karina_privacy_message && message->message == karina_privacy_message;
      bool screen_off = karina_screen_off_message
                     && message->message == karina_screen_off_message;
 +    bool view = karina_view_message && message->message == karina_view_message;
++    bool audio_mode = karina_audio_message && message->message == karina_audio_message;
 +    bool rate = karina_rate_message && message->message == karina_rate_message;
 +    bool monitor = karina_monitor_message && message->message == karina_monitor_message;
 +    bool cursor = karina_cursor_message && message->message == karina_cursor_message;
 +    bool layout = karina_layout_message && message->message == karina_layout_message;
      if (!toggle_fullscreen && !set_topmost && !privacy && !screen_off
-+                           && !view && !rate && !monitor && !cursor && !layout
++                           && !view && !rate && !monitor && !cursor && !layout && !audio_mode
                             && message->message != WM_ENTERSIZEMOVE
                             && message->message != WM_EXITSIZEMOVE) {
          return true;
-@@ -444,6 +517,58 @@ handle_karina_window_message(void *data, MSG *message) {
+@@ -444,6 +517,62 @@ handle_karina_window_message(void *data, MSG *message) {
      if (message->hwnd != window) {
          return true;
      }
++    if (audio_mode) {
++        if (message->wParam <= 3) atomic_store(&karina_audio_request, (int) message->wParam);
++        return false;
++    }
 +    if (layout) {
 +        if (karina_sync_layout && !message->wParam && screen->im.controller && !screen->im.disconnected) {
 +            struct sc_control_msg cancel = {.type = SC_CONTROL_MSG_TYPE_KARINA_LAYOUT};
@@ -265,11 +271,12 @@ index 1de34f1..d0e4658 100644
              sc_screen_render(screen, false);
              if (!paused) {
                  karina_recording_set_privacy(screen->karina_recording, false);
-@@ -833,6 +959,11 @@ sc_screen_init(struct sc_screen *screen,
+@@ -833,6 +959,12 @@ sc_screen_init(struct sc_screen *screen,
  #ifdef _WIN32
          karina_fullscreen_message =
              RegisterWindowMessageW(L"Karina.Scrcpy.ToggleFullscreen");
 +        karina_view_message = RegisterWindowMessageW(L"Karina.Scrcpy.View");
++        karina_audio_message = RegisterWindowMessageW(L"Karina.Scrcpy.AudioMode");
 +        karina_rate_message = RegisterWindowMessageW(L"Karina.Scrcpy.Rate");
 +        karina_monitor_message = RegisterWindowMessageW(L"Karina.Scrcpy.Monitor");
 +        karina_cursor_message = RegisterWindowMessageW(L"Karina.Scrcpy.Cursor");
