@@ -23,7 +23,11 @@ namespace Karina
         readonly DispatcherTimer timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
         NativeMonitorServer server;
         internal StreamDiagnostics Diagnostics { get; set; }
-        ScreenTouchInjection injection;
+        MonitorInput injection;
+        bool identified;
+        int recoveries;
+        CancellationTokenSource recovery;
+        internal Func<SavedPhone,CancellationToken,Task<Device>> Reconnect;
         Device activeDevice;
         MonitorSession activeSettings, interruptedSession;
         bool busy,allowClose;
@@ -42,6 +46,10 @@ namespace Karina
         sealed class MonitorSession
         {
             internal Device Device;
+            internal MonitorOptions Options;
+            internal SavedPhone Phone;
+            internal System.Drawing.Size Landscape;
+            internal ScreenChoice Source;
             internal int Quality, FrameRate;
             internal bool Touch, Audio, SafeRetry;
         }
@@ -54,6 +62,15 @@ namespace Karina
             this.adb=adb;initialDevice=device;
             content = LocalizedXaml.Load<UserControl>("SecondScreenPage.xaml");
             window = embedded ? owner : CreateStandaloneWindow(owner, content);
+            foreach(var gpu in MonitorCapture.Adapters())Get<ComboBox>("MonitorEncoder").Items.Add(gpu);
+            foreach(string choice in new[]{"MonitorMode","MonitorOrientation","MonitorPlacement"})
+                Get<ComboBox>(choice).SelectionChanged+=(s,e)=>Preview();
+            Get<Canvas>("MonitorMap").SizeChanged+=(s,e)=>Preview();
+            Get<TextBox>("MonitorX").TextChanged+=(s,e)=>Preview();
+            Get<TextBox>("MonitorY").TextChanged+=(s,e)=>Preview();
+            Get<Button>("MonitorIdentify").Click+=(s,e)=>Identify(false);
+            Get<Button>("MonitorApply").Click+=async(s,e)=>await Restart(false);
+            Get<CheckBox>("MonitorTouch").Click+=(s,e)=>Buttons();
             Get<Button>("MonitorStart").Click+=async(s,e)=>await Start();
             Get<Button>("MonitorResume").Click+=async(s,e)=>await StartMonitor(true);
             Get<Button>("MonitorStop").Click+=async(s,e)=>await Stop();
@@ -120,6 +137,7 @@ namespace Karina
 
         internal async Task<bool> Shutdown()
         {
+            if(recovery!=null)recovery.Cancel();
             if (busy || installingApk)
             {
                 Status(Localization.Text("Дождитесь завершения установки или подключения."));
@@ -313,6 +331,77 @@ namespace Karina
             finally { button.IsEnabled = true; }
         }
 
+        int Index(string name){return Get<ComboBox>(name).SelectedIndex;}
+        bool Checked(string name){return Get<CheckBox>(name).IsChecked==true;}
+
+        MonitorOptions Options()
+        {
+            var gpu=Get<ComboBox>("MonitorEncoder").SelectedItem as MonitorCapture.Gpu;
+            var options=new MonitorOptions{
+                Duplicate=Index("MonitorMode")==1,Orientation=Index("MonitorOrientation"),
+                Placement=Index("MonitorPlacement"),Scale=Index("MonitorScale"),
+                Requested=MonitorOptions.Rates[Index("MonitorFps")],
+                Touch=Checked("MonitorTouch"),Trackpad=Index("MonitorInput")==1,
+                Pen=Checked("MonitorPen") && Checked("MonitorTouch"),
+                Wireless=activeDevice.Wireless,Adaptive=Checked("MonitorAdaptive"),
+                Compatibility=Checked("MonitorCompatibility"),Gpu=gpu,
+                Encoder=gpu==null?new[]{null,"nvenc","amf","qsv","cpu"}[Index("MonitorEncoder")]:gpu.Codec
+            };
+            if(!options.Duplicate && options.Placement==4 &&
+                (!int.TryParse(Get<TextBox>("MonitorX").Text,out options.X) ||
+                 !int.TryParse(Get<TextBox>("MonitorY").Text,out options.Y) ||
+                 Math.Abs((long)options.X)>32767 || Math.Abs((long)options.Y)>32767))
+                throw new IOException(Localization.Text("Укажите координаты от −32767 до 32767."));
+            return options;
+        }
+
+        void Preview()
+        {
+            bool copy=Index("MonitorMode")==1;
+            Get<StackPanel>("MonitorLayout").Visibility=Get<Border>("MonitorDriverCard").Visibility=copy?Visibility.Collapsed:Visibility.Visible;
+            Get<TextBlock>("MonitorCopyHint").Visibility=copy?Visibility.Visible:Visibility.Collapsed;
+            Get<StackPanel>("MonitorCoordinates").Visibility=Index("MonitorPlacement")==4?Visibility.Visible:Visibility.Collapsed;
+            var map=Get<Canvas>("MonitorMap");
+            if(copy || map.ActualWidth<=0)return;
+            var primary=ScreenChoice.Read().FirstOrDefault(s=>s.Primary);
+            if(primary==null)return;
+            var size=activeSettings!=null && activeSettings.Options!=null?activeSettings.Options.Size:new System.Drawing.Size(1280,800);
+            if(Index("MonitorOrientation")!=2 && (Index("MonitorOrientation")==1)!=(size.Height>size.Width))
+                size=new System.Drawing.Size(size.Height,size.Width);
+            int x,y;
+            if(!int.TryParse(Get<TextBox>("MonitorX").Text,out x) || !int.TryParse(Get<TextBox>("MonitorY").Text,out y))return;
+            var tablet=new System.Drawing.Rectangle(MonitorOptions.Position(primary.Bounds,size,Index("MonitorPlacement"),x,y),size);
+            var all=System.Drawing.Rectangle.Union(primary.Bounds,tablet);
+            double scale=Math.Min(map.ActualWidth/all.Width,map.Height/all.Height);
+            Action<string,System.Drawing.Rectangle> draw=(name,bounds)=>{
+                var panel=Get<Border>(name);
+                panel.Width=Math.Max(1,bounds.Width*scale-3);panel.Height=Math.Max(1,bounds.Height*scale-3);
+                Canvas.SetLeft(panel,(map.ActualWidth-all.Width*scale)/2+(bounds.Left-all.Left)*scale);
+                Canvas.SetTop(panel,(map.Height-all.Height*scale)/2+(bounds.Top-all.Top)*scale);
+            };
+            draw("MapPrimary",primary.Bounds);draw("MapTablet",tablet);
+        }
+
+        void Identify(bool onlyTablet)
+        {
+            foreach(var screen in ScreenChoice.Read().Where(s=>s.DeviceName==sessionDisplay || (!onlyTablet && s.Primary)))
+            {
+                var badge=new Window{WindowStyle=WindowStyle.None,ResizeMode=ResizeMode.NoResize,Topmost=true,
+                    ShowActivated=false,ShowInTaskbar=false,Width=164,Height=105,Background=System.Windows.Media.Brushes.MidnightBlue,
+                    Content=new TextBlock{Text=screen.Primary?"1":"2",FontSize=54,Foreground=System.Windows.Media.Brushes.White,
+                    HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center}};
+                badge.SourceInitialized+=(s,e)=>{
+                    var handle=new System.Windows.Interop.WindowInteropHelper(badge).Handle;
+                    SetWindowPos(handle,new IntPtr(-1),screen.Bounds.Left+40,screen.Bounds.Top+40,0,0,0x11);
+                };
+                var close=new DispatcherTimer{Interval=TimeSpan.FromSeconds(3)};
+                close.Tick+=(s,e)=>{close.Stop();badge.Close();};
+                badge.Show();close.Start();
+            }
+        }
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool SetWindowPos(IntPtr window,IntPtr order,int x,int y,int width,int height,uint flags);
+
         void UpdateHint()
         {
             bool wifi=Get<ComboBox>("MonitorTransport").SelectedIndex==1;
@@ -331,7 +420,11 @@ namespace Karina
         {
             bool edit=!busy&&!installingApk&&server==null&&sessionDisplay==null&&!displayActivated;
             foreach(string name in new[]{"MonitorTransport","MonitorDevices","MonitorRefresh","MonitorQr","MonitorInstallDriver","MonitorQuality","MonitorFps","MonitorTouch","MonitorAudio","MonitorStart"})Get<UIElement>(name).IsEnabled=edit;
-            Get<Button>("MonitorStop").IsEnabled=!busy&&(server!=null||sessionDisplay!=null||displayActivated);
+            foreach(string name in new[]{"MonitorMode","MonitorEncoder","MonitorCompatibility","MonitorAdaptive"})Get<UIElement>(name).IsEnabled=edit;
+            Get<ComboBox>("MonitorInput").IsEnabled=Get<CheckBox>("MonitorPen").IsEnabled=edit && Checked("MonitorTouch");
+            Get<StackPanel>("MonitorLayout").IsEnabled=Get<ComboBox>("MonitorOrientation").IsEnabled=!busy;
+            Get<Button>("MonitorApply").IsEnabled=!busy && server!=null;
+            Get<Button>("MonitorStop").IsEnabled=recovery!=null || !busy&&(server!=null||sessionDisplay!=null||displayActivated);
             var resume = Get<Button>("MonitorResume");
             resume.Content = interruptedSession != null && interruptedSession.SafeRetry ?
                 Localization.Text("Повторить · HD 30 FPS") : Localization.Text("Возобновить");
@@ -471,6 +564,7 @@ namespace Karina
                     selector.SelectedItem = available;
                     Get<ComboBox>("MonitorQuality").SelectedIndex = previous.SafeRetry ? 0 : previous.Quality;
                     Get<ComboBox>("MonitorFps").SelectedIndex = previous.SafeRetry ? 0 : previous.FrameRate;
+                    if(previous.SafeRetry)Get<CheckBox>("MonitorCompatibility").IsChecked=true;
                     Get<CheckBox>("MonitorTouch").IsChecked = previous.Touch;
                     Get<CheckBox>("MonitorAudio").IsChecked = previous.Audio;
                 }
@@ -488,61 +582,28 @@ namespace Karina
                 };
                 string apk=MonitorApkPath,ffmpeg=Path.Combine(runtime,"ffmpeg.exe");
                 if(!File.Exists(apk)||!File.Exists(ffmpeg))throw new IOException(Localization.Text("В сборке нет нативного Android-клиента или кодировщика. Распакуйте всю новую сборку Karina."));
-                if(!VirtualMonitorDriver.Installed)throw new IOException(Localization.Text("Сначала нажмите «Установить компонент монитора». Браузер и ручная трансляция экрана не используются."));
+                settings.Options=Options();
+                if(!settings.Options.Duplicate && !VirtualMonitorDriver.Installed)throw new IOException(Localization.Text("Сначала нажмите «Установить компонент монитора». Браузер и ручная трансляция экрана не используются."));
                 Status(Localization.Text("Определяем размер экрана телефона…"));
                 var info=await DeviceCapabilities.Read(adb,activeDevice.Serial,CancellationToken.None);
                 var resolution=MonitorResolution.ForDevice(info.Width,info.Height,settings.Quality);
-                int fps=settings.FrameRate==0?30:60;
+                settings.Landscape=resolution;
                 if(info.ApiLevel>0&&info.ApiLevel<26)throw new IOException(Localization.Text("Karina требует Android 8.0 или новее. На устройстве Android ")+info.AndroidVersion+".");
                 Status(Localization.Text("Проверяем версию Karina на телефоне…"));
                 await AndroidMonitorClient.EnsureInstalled(adb, activeDevice.Serial, apk, () =>
                     Status(Localization.Text("Устанавливаем Karina. Разблокируйте телефон и подтвердите установку, если появится запрос…")));
-                Status(Localization.Text("Подготавливаем виртуальный монитор. Подтвердите запрос Windows."));
-                await EnableSessionDriver();
-                Status(Localization.Text("Настраиваем виртуальный монитор Windows: ")+resolution.Width+" × "+resolution.Height+"…");
-                displayActivated=true;
-                ScreenChoice screen=null;
-                using(var preserve=VirtualMonitorDriver.PreservePhysicalModes())
+                if(wifi && Reconnect!=null)
                 {
-                await EnsureResolution(resolution.Width,resolution.Height,fps);
-                VirtualMonitorDriver.Attach(resolution.Width,resolution.Height,fps);
-                for(int i=0;i<30;i++){screen=VirtualMonitorDriver.Screens().FirstOrDefault();if(screen!=null)break;await Task.Delay(200);}
-                if(screen==null)throw new IOException(Localization.Text("Не найден виртуальный монитор. Физические экраны передаваться не будут."));
-                sessionDisplay=screen.DeviceName;
-                VirtualMonitorDriver.SetMode(screen.DeviceName,resolution.Width,resolution.Height,fps);
-                for(int i=0;i<30;i++)
-                {
-                    await Task.Delay(100);screen=VirtualMonitorDriver.Screens().FirstOrDefault(s=>s.DeviceName==sessionDisplay);
-                    if(screen!=null&&screen.Bounds.Width==resolution.Width&&screen.Bounds.Height==resolution.Height)break;
-                }
-                if(screen==null||screen.Bounds.Width!=resolution.Width||screen.Bounds.Height!=resolution.Height)
-                    throw new IOException(Localization.Text("Windows не подтвердила размер ")+resolution.Width+" × "+resolution.Height+Localization.Text(". Текущий размер: ")+(screen==null?Localization.Text("монитор отключён"):screen.Bounds.Width+" × "+screen.Bounds.Height)+Localization.Text(". Karina уже установлен на Android. Попробуйте включить монитор повторно."));
-                }
-                Status(Localization.Text("Проверяем H.264-кодировщик…"));string codec=await NativeMonitorEncoder.Select(ffmpeg,CancellationToken.None,resolution.Width,resolution.Height,fps);
-                var capture=await NativeMonitorEncoder.SelectCapture(ffmpeg,codec,screen,resolution.Width,resolution.Height,fps);
-                if(settings.Touch)injection=new ScreenTouchInjection(screen.Bounds);
-                server=new NativeMonitorServer(ffmpeg,codec,screen,resolution.Width,resolution.Height,fps,settings.Audio,async frame=>
-                {
-                    if(injection!=null)await window.Dispatcher.InvokeAsync(()=>
+                    var id=await new FileTransfer(adb,activeDevice.Serial).VerifiedSerial(CancellationToken.None);
+                    if(id!=null)
                     {
-                        if (!VirtualMonitorDriver.HasBounds(screen)) throw new IOException(Localization.Text("Расположение экрана изменилось. Перезапустите монитор."));
-                        if (injection != null) injection.Apply(frame);
-                    });
-                },async()=>{if(injection!=null)await window.Dispatcher.InvokeAsync(()=>injection.Cancel());},false,capture);
-                server.Start();
-                var reverse=await Commands.Run(adb,8000,"-s",activeDevice.Serial,"reverse","--no-rebind","tcp:"+server.Port,"tcp:"+server.Port);
-                if(reverse.ExitCode!=0)throw new IOException(Localization.Text("Не удалось создать туннель монитора. ")+reverse.Combined);reversePort=server.Port;
-                var launch=await Commands.Run(adb,10000,"-s",activeDevice.Serial,"shell","am","start","-n","ru.morror.monitor/.MonitorActivity","--ei","port",server.Port.ToString(),"--es","token",server.Token);
-                if(launch.ExitCode!=0||launch.Combined.Contains("Error"))throw new IOException(Localization.Text("Не удалось открыть Karina на телефоне."));
-                activeSettings = settings;
-                interruptedSession = null;
-                if (Diagnostics != null)
-                {
-                    Diagnostics.Start(Localization.Text("Второй экран") + " · " + activeDevice.Label,
-                        resolution.Width + " × " + resolution.Height + " · H.264 · " + codec.ToUpperInvariant(), fps, true, server);
-                    Diagnostics.Append(Localization.Text("Запуск трансляции: ") + Diagnostics.SecondScreen.Name);
+                        settings.Phone=new SavedPhone{Id=id};
+                        settings.Phone.RememberTransport(activeDevice);
+                    }
                 }
-                clientDeadline=DateTime.UtcNow.AddSeconds(20);timer.Start();Status(server.Status);
+                recoveries=0;
+                await Configure(settings);
+                await Connect(settings);
             }
             catch (Exception error) { failure = error; }
             if (failure != null)
@@ -555,6 +616,177 @@ namespace Karina
             busy = false; Buttons();
             if (server != null) await EndOnDisconnect(server);
         }
+        async Task Configure(MonitorSession settings)
+        {
+            var options=settings.Options;
+            string ffmpeg=Path.Combine(runtime,"ffmpeg.exe");
+            Status(Localization.Text("Проверяем декодер Android, скорость подключения и кодировщик…"));
+            ScreenChoice primary=ScreenChoice.Read().First(s=>s.Primary);
+            if(options.Duplicate)
+            {
+                if(VirtualMonitorDriver.IsVirtualScreen(primary.DeviceName))throw new IOException(Localization.Text("Выберите физический экран основным в Windows."));
+                int limit=settings.Quality==0?1280:settings.Quality==1?1920:Math.Max(settings.Landscape.Width,settings.Landscape.Height);
+                var b=primary.Bounds;
+                double ratio=Math.Min(1,limit/(double)Math.Max(b.Width,b.Height));
+                settings.Landscape=new System.Drawing.Size((int)(b.Width*ratio)/2*2,(int)(b.Height*ratio)/2*2);
+                MonitorResolution.Validate(settings.Landscape.Width,settings.Landscape.Height,30);
+                int physical=VirtualMonitorDriver.Frequency(primary.DeviceName);
+                options.DisplayLimit=physical>0?physical+1:60;
+            }
+            var candidate=settings.Landscape;
+            while(!await options.Probe(adb,activeDevice.Serial,ffmpeg,candidate,settings.Audio))
+            {
+                int edge=Math.Max(candidate.Width,candidate.Height);
+                if(settings.Quality!=2 || edge<=1280)
+                    throw new IOException(options.Supported.Length==0?
+                        Localization.Text("Декодер Android не поддерживает этот размер. Выберите HD или Full HD."):
+                        Localization.Text("Не удалось подобрать частоту. Попробуйте HD, авто, USB или выключите звук."));
+                var smaller=MonitorResolution.ForDevice(settings.Landscape.Width,settings.Landscape.Height,edge>1920?1:0);
+                candidate=settings.Landscape.Width>=settings.Landscape.Height?smaller:new System.Drawing.Size(smaller.Height,smaller.Width);
+            }
+            if(options.Duplicate)
+            {
+                settings.Source=primary;
+                return;
+            }
+            var resolution=options.Size;
+            int fps=options.Rate;
+            var point=options.Layout(ScreenChoice.Read().Where(s=>!VirtualMonitorDriver.IsVirtualScreen(s.DeviceName)).ToArray());
+            if(driverWorker==null)
+            {
+                Status(Localization.Text("Подготавливаем виртуальный монитор. Подтвердите запрос Windows."));
+                await EnableSessionDriver();
+            }
+            Status(Localization.Text("Настраиваем виртуальный монитор Windows: ")+resolution.Width+" × "+resolution.Height+"…");
+            displayActivated=true;
+            using(var preserve=VirtualMonitorDriver.PreservePhysicalModes())
+            {
+                await EnsureResolution(resolution.Width,resolution.Height,fps);
+                VirtualMonitorDriver.Attach(resolution.Width,resolution.Height,fps);
+                ScreenChoice screen=null;
+                for(int i=0;i<30;i++){screen=VirtualMonitorDriver.Screens().FirstOrDefault();if(screen!=null)break;await Task.Delay(200);}
+                if(screen==null)throw new IOException(Localization.Text("Не найден виртуальный монитор. Физические экраны передаваться не будут."));
+                sessionDisplay=screen.DeviceName;
+                VirtualMonitorDriver.SetMode(sessionDisplay,resolution.Width,resolution.Height,fps,point);
+                for(int i=0;i<30;i++)
+                {
+                    await Task.Delay(100);
+                    screen=VirtualMonitorDriver.Screens().FirstOrDefault(s=>s.DeviceName==sessionDisplay);
+                    if(screen==null || screen.Bounds!=new System.Drawing.Rectangle(point,resolution) ||
+                        Math.Abs(VirtualMonitorDriver.Frequency(sessionDisplay)-fps)>1)continue;
+                    if(!DisplayTopology.SetScale(sessionDisplay,options.Scale))
+                        throw new IOException(Localization.Text("Этот масштаб недоступен. Выберите текущий масштаб Windows."));
+                    settings.Source=screen;
+                    return;
+                }
+                throw new IOException(Localization.Text("Windows не подтвердила расположение, размер или частоту монитора."));
+            }
+        }
+
+        async Task Connect(MonitorSession settings)
+        {
+            var options=settings.Options;
+            string ffmpeg=Path.Combine(runtime,"ffmpeg.exe"),codec=options.Codec;
+            var screen=settings.Source;
+            var resolution=options.Size;
+            int fps=options.Rate;
+            if(!VirtualMonitorDriver.HasBounds(screen) || (!options.Duplicate && !VirtualMonitorDriver.IsVirtualScreen(screen.DeviceName)))
+                throw new IOException(Localization.Text("Расположение экрана изменилось. Перезапустите монитор."));
+            var capture=options.Gpu!=null || options.Compatibility?null:
+                await NativeMonitorEncoder.SelectCapture(ffmpeg,codec,screen,resolution.Width,resolution.Height,fps);
+            if(settings.Touch)injection=new MonitorInput(screen.Bounds,options.Trackpad,options.Pen);
+            server=new NativeMonitorServer(ffmpeg,codec,screen,resolution.Width,resolution.Height,fps,settings.Audio,async frame=>
+            {
+                if(injection!=null)await window.Dispatcher.InvokeAsync(()=>
+                {
+                    if (!VirtualMonitorDriver.HasBounds(screen)) throw new IOException(Localization.Text("Расположение экрана изменилось. Перезапустите монитор."));
+                    if (injection != null) injection.Apply(frame);
+                });
+            },async()=>{if(injection!=null)await window.Dispatcher.InvokeAsync(()=>injection.Cancel());},false,capture);
+            server.Options=options;
+            server.Start();
+            var reverse=await Commands.Run(adb,8000,"-s",activeDevice.Serial,"reverse","--no-rebind","tcp:"+server.Port,"tcp:"+server.Port);
+            if(reverse.ExitCode!=0)throw new IOException(Localization.Text("Не удалось создать туннель монитора. ")+reverse.Combined);reversePort=server.Port;
+            var launch=await Commands.Run(adb,10000,"-s",activeDevice.Serial,"shell","am","start","-n","ru.morror.monitor/.MonitorActivity","--ez","texture",options.Compatibility?"true":"false","--ei","orientation",options.Orientation.ToString(),"--ei","port",server.Port.ToString(),"--es","token",server.Token);
+            if(launch.ExitCode!=0||launch.Combined.Contains("Error"))throw new IOException(Localization.Text("Не удалось открыть Karina на телефоне."));
+            activeSettings = settings;identified=false;Preview();
+            interruptedSession = null;
+            if (Diagnostics != null)
+            {
+                Diagnostics.Start(Localization.Text("Второй экран") + " · " + activeDevice.Label,
+                    resolution.Width + " × " + resolution.Height + " · H.264 · " + codec.ToUpperInvariant(), fps, true, server);
+                Diagnostics.Append(Localization.Text("Запуск трансляции: ") + Diagnostics.SecondScreen.Name);
+            }
+            clientDeadline=DateTime.UtcNow.AddSeconds(20);timer.Start();Status(server.Status);
+        }
+
+        async Task Restart(bool reconnect)
+        {
+            if(busy || server==null || activeSettings==null)return;
+            var settings=activeSettings;
+            bool streamStopped=false;
+            string message=null;
+            busy=true;Buttons();
+            try
+            {
+                var next=reconnect || server.Rotate?settings.Options:Options();
+                next.ForcedOrientation=server.Rotate?(next.Size.Width>next.Size.Height?1:0):-1;
+                if(!reconnect && !server.Rotate && !next.Duplicate)
+                {
+                    next.Size=settings.Options.Size;
+                    if(next.Orientation!=2 && (next.Orientation==1)!=(next.Size.Height>next.Size.Width))
+                        next.Size=new System.Drawing.Size(next.Size.Height,next.Size.Width);
+                    next.Layout(ScreenChoice.Read().Where(s=>!VirtualMonitorDriver.IsVirtualScreen(s.DeviceName)).ToArray());
+                }
+                streamStopped=true;
+                await Cleanup(true);
+                if(reconnect)
+                {
+                    Status(Localization.Text("Wi-Fi прерван. Восстанавливаем соединение…"));
+                    using(var pending=new CancellationTokenSource(16000))
+                    {
+                        recovery=pending;Buttons();
+                        Device found=null;
+                        for(int i=0;i<4 && found==null;i++)
+                        {
+                            await Task.Delay(1000+i*500,pending.Token);
+                            if(settings.Phone!=null && Reconnect!=null)
+                                found=await Reconnect(settings.Phone,pending.Token);
+                            else
+                            {
+                                var devices=await Commands.ListDevices(adb,pending.Token);
+                                found=devices.FirstOrDefault(d=>d.Ready && d.SameConnection(activeDevice));
+                            }
+                        }
+                        pending.Token.ThrowIfCancellationRequested();
+                        if(found==null)throw new IOException(Localization.Text("Не удалось восстановить исходное подключение Wi-Fi."));
+                        settings.Device=activeDevice=found;
+                        Get<ComboBox>("MonitorDevices").ItemsSource=new[]{found};
+                        Get<ComboBox>("MonitorDevices").SelectedItem=found;
+                        recovery=null;Buttons();
+                    }
+                }
+                else
+                {
+                    settings.Options=next;
+                    await Configure(settings);
+                }
+                await Connect(settings);
+            }
+            catch(Exception error)
+            {
+                recovery=null;
+                if(streamStopped)interruptedSession=settings;
+                message=error is OperationCanceledException?Localization.Text("Не удалось восстановить исходное подключение Wi-Fi."):error.Message;
+            }
+            if(message!=null)
+            {
+                if(streamStopped)try{await Cleanup();}catch(Exception extra){message+="\n"+extra.Message;}
+                Status(message);
+            }
+            busy=false;Buttons();
+        }
+
         async Task EndOnDisconnect(NativeMonitorServer session)
         {
             await session.Completion;
@@ -564,8 +796,21 @@ namespace Karina
         {
             if(server==null||busy)return;
             bool ended=server.Completion.IsCompleted;
+            if(!ended && server.Rotate){await Restart(false);return;}
+            if(ended && server.TransportLost && !server.UserExit && !server.FrameTimeout && activeSettings!=null &&
+                activeSettings.Options!=null && activeSettings.Options.Wireless && recoveries<2)
+            {
+                recoveries++;await Restart(true);return;
+            }
             if(!ended&&(server.HasClient||DateTime.UtcNow<clientDeadline))
             {
+                if(activeSettings!=null && activeSettings.Source!=null && !VirtualMonitorDriver.HasBounds(activeSettings.Source))
+                {
+                    await Stop();
+                    Status(Localization.Text("Расположение экрана изменилось. Перезапустите монитор."));
+                    return;
+                }
+                if(!identified && server.RenderedFrames>0 && sessionDisplay!=null){identified=true;Identify(true);}
                 string status = server.Status;
                 if (server.SustainedLowFps)
                     status += activeDevice != null && activeDevice.Wireless
@@ -578,12 +823,13 @@ namespace Karina
             string message=ended?(safeRetry ? "" : Localization.Text("Устройство отключено. "))+server.Status:Localization.Text("Android-клиент не подключился за 20 секунд. Разблокируйте устройство и повторите запуск.");
             if (Diagnostics != null) Diagnostics.Append(message, safeRetry || !ended ? 2 : 1);
             busy=true;Buttons();
-            interruptedSession = activeSettings;
+            bool duplicate=activeSettings!=null && activeSettings.Options!=null && activeSettings.Options.Duplicate;
+            interruptedSession = server.UserExit?null:activeSettings;
             if (interruptedSession != null) interruptedSession.SafeRetry = safeRetry;
             try
             {
                 await Cleanup();
-                Status(message + Localization.Text(" Виртуальный монитор отключён.") + (interruptedSession == null || safeRetry ? "" : Localization.Text(" Подключите телефон снова и нажмите «Возобновить».")));
+                Status(message + (duplicate?"":Localization.Text(" Виртуальный монитор отключён.")) + (interruptedSession == null || safeRetry ? "" : Localization.Text(" Подключите телефон снова и нажмите «Возобновить».")));
             }
             catch(Exception error){Status(message+"\n"+error.Message);}
             finally{busy=false;Buttons();}
@@ -605,7 +851,7 @@ namespace Karina
             }
             throw new IOException(Localization.Text("Драйвер пока не сообщил новый размер экрана. Перезагрузите ПК и повторите запуск."));
         }
-        async Task Cleanup()
+        async Task Cleanup(bool keepDisplay=false)
         {
             timer.Stop();Exception failure=null;
             activeSettings = null;
@@ -613,6 +859,8 @@ namespace Karina
             if (Diagnostics != null) Diagnostics.End(Diagnostics.SecondScreen);
             try{if(ending!=null)await ending.Stop();}catch(Exception error){failure=error;}
             try{if(injection!=null){injection.Cancel();await Task.Delay(80);injection.Dispose();}}catch(Exception error){failure=error;}finally{injection=null;}
+            if(reversePort!=0&&activeDevice!=null){int port=reversePort;reversePort=0;await AndroidMonitorClient.CloseDownloadTunnel(adb,activeDevice.Serial,port);}
+            if(keepDisplay && failure==null)return;
             // A failed attach can leave an active path before sessionDisplay is known.
             string display=sessionDisplay;
             try
@@ -642,9 +890,8 @@ namespace Karina
             }
             catch (Exception error) { failure = error; }
             UpdateDriver();
-            if(reversePort!=0&&activeDevice!=null){int port=reversePort;reversePort=0;try{await Commands.Run(adb,5000,"-s",activeDevice.Serial,"reverse","--remove","tcp:"+port);}catch(Exception){}}
             if(failure!=null)throw failure;
         }
-        async Task Stop(){if(busy)return;if(server!=null)interruptedSession=null;busy=true;Buttons();try{await Cleanup();Status(Localization.Text("Монитор остановлен. Туннель и сенсорное управление отключены."));}catch(Exception error){Status(error.Message);}finally{busy=false;Buttons();}}
+        async Task Stop(){if(recovery!=null){recovery.Cancel();return;}if(busy)return;if(server!=null)interruptedSession=null;busy=true;Buttons();try{await Cleanup();Status(Localization.Text("Монитор остановлен. Туннель и сенсорное управление отключены."));}catch(Exception error){Status(error.Message);}finally{busy=false;Buttons();}}
     }
 }

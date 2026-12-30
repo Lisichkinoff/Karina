@@ -153,7 +153,7 @@ namespace Karina
             }
             return false;
         }
-        public static void SetMode(string deviceName,int width,int height,int fps)
+        public static void SetMode(string deviceName,int width,int height,int fps, System.Drawing.Point? position=null)
         {
             MonitorResolution.Validate(width,height,fps);
             if(!Screens().Any(s=>s.DeviceName==deviceName))throw new IOException(Localization.Text("Виртуальный экран не подключён."));
@@ -162,10 +162,16 @@ namespace Karina
                 var current=CurrentMode(deviceName);
                 if(!current.HasValue)throw new IOException(Localization.Text("Не удалось прочитать режим виртуального экрана."));
                 var mode=current.Value;
-                if(mode.width==width&&mode.height==height&&mode.frequency==fps)return;
-                int result=DisplayTopology.Attach(deviceName,width,height,fps,mode.x,mode.y);
+                int x = position.HasValue ? position.Value.X : mode.x, y = position.HasValue ? position.Value.Y : mode.y;
+                if(mode.width==width&&mode.height==height&&mode.frequency==fps&&mode.x==x&&mode.y==y)return;
+                int result=DisplayTopology.Attach(deviceName,width,height,fps,x,y);
                 if(result!=0)throw DisplayError(Localization.Text("настроила"),deviceName,width,height,fps,result);
             }
+        }
+        internal static int Frequency(string device)
+        {
+            var mode = CurrentMode(device);
+            return mode.HasValue ? (int)mode.Value.frequency : 0;
         }
         public static string ConfigurationPath
         {

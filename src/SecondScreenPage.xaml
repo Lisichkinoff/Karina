@@ -4,7 +4,7 @@
   <Grid>
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
 <StackPanel Margin="0,0,0,12">
-  <TextBlock Text="Телефон как монитор Windows" FontSize="25" FontWeight="SemiBold"/><TextBlock Text="Расширение рабочего стола · нативный Android-клиент · USB или Wi-Fi" Foreground="#9B9BAE" Margin="0,7,0,20"/>
+  <TextBlock Text="Второй монитор 2.0" FontSize="25" FontWeight="SemiBold"/><TextBlock Text="Расширение или копия экрана Windows · USB или Wi-Fi" Foreground="#9B9BAE" Margin="0,7,0,20"/>
   <Border Style="{DynamicResource Card}" Padding="18"><StackPanel>
    <TextBlock Text="Подключение телефона" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12"/>
    <ComboBox x:Name="MonitorTransport" SelectedIndex="0" AutomationProperties.Name="Подключение монитора"><ComboBoxItem Content="USB · кабель с передачей данных"/><ComboBoxItem Content="Wi-Fi · сопряжение по QR-коду"/></ComboBox>
@@ -29,6 +29,43 @@
    </Expander>
   </StackPanel></Border>
   <Border Style="{DynamicResource Card}" Padding="18" Margin="0,14,0,0"><StackPanel>
+   <TextBlock Text="Расположение экранов" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12"/>
+   <ComboBox x:Name="MonitorMode" SelectedIndex="0" AutomationProperties.Name="Режим монитора">
+    <ComboBoxItem Content="Расширить рабочий стол"/><ComboBoxItem Content="Дублировать основной экран · без драйвера"/>
+   </ComboBox>
+   <StackPanel x:Name="MonitorLayout" Margin="0,12,0,0">
+    <Border Background="#1D1E29" CornerRadius="12" Padding="8">
+     <Canvas x:Name="MonitorMap" Height="155" ClipToBounds="True">
+      <Border x:Name="MapPrimary" CornerRadius="6" Background="#36394C" BorderBrush="#787E97" BorderThickness="1">
+       <TextBlock Text="1" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <Border x:Name="MapTablet" CornerRadius="6" Background="#54478A" BorderBrush="#BDABFF" BorderThickness="1.5">
+       <TextBlock Text="2" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+     </Canvas>
+    </Border>
+    <TextBlock Text="1 · Основной ПК      2 · Android" HorizontalAlignment="Center" FontSize="13" Foreground="#C8BDDF" Margin="0,6,0,10"/>
+    <ComboBox x:Name="MonitorPlacement" SelectedIndex="0" AutomationProperties.Name="Положение Android">
+     <ComboBoxItem Content="Справа"/><ComboBoxItem Content="Слева"/><ComboBoxItem Content="Сверху"/><ComboBoxItem Content="Снизу"/><ComboBoxItem Content="Свои координаты · в пикселях"/>
+    </ComboBox>
+    <StackPanel x:Name="MonitorCoordinates" Orientation="Horizontal" Visibility="Collapsed" Margin="0,10,0,0">
+     <TextBlock Text="X" VerticalAlignment="Center"/><TextBox x:Name="MonitorX" Width="110" Text="1920" MaxLength="6" Margin="8,0,16,0"/>
+     <TextBlock Text="Y" VerticalAlignment="Center"/><TextBox x:Name="MonitorY" Width="110" Text="0" MaxLength="6" Margin="8,0,0,0"/>
+    </StackPanel>
+    <ComboBox x:Name="MonitorScale" SelectedIndex="0" Margin="0,10,0,0" AutomationProperties.Name="Масштаб Windows">
+     <ComboBoxItem Content="Масштаб Windows · текущий"/><ComboBoxItem Content="100 %"/><ComboBoxItem Content="125 %"/><ComboBoxItem Content="150 %"/><ComboBoxItem Content="175 %"/><ComboBoxItem Content="200 %"/>
+    </ComboBox>
+   </StackPanel>
+   <TextBlock x:Name="MonitorCopyHint" Visibility="Collapsed" Text="На Android будет виден весь основной экран ПК. Пропорции сохраняются." Foreground="#C8BDDF" FontSize="13" Margin="0,10,0,0"/>
+   <ComboBox x:Name="MonitorOrientation" SelectedIndex="0" Margin="0,10,0,0" AutomationProperties.Name="Ориентация">
+    <ComboBoxItem Content="Горизонтально"/><ComboBoxItem Content="Вертикально"/><ComboBoxItem Content="Автоповорот"/>
+   </ComboBox>
+   <WrapPanel Margin="0,12,0,0">
+    <Button x:Name="MonitorIdentify" Content="Определить экраны" Margin="0,0,10,0"/>
+    <Button x:Name="MonitorApply" Content="Применить" IsEnabled="False"/>
+   </WrapPanel>
+  </StackPanel></Border>
+  <Border x:Name="MonitorDriverCard" Style="{DynamicResource Card}" Padding="18" Margin="0,14,0,0"><StackPanel>
    <TextBlock Text="Компонент дополнительного экрана" FontSize="18" FontWeight="SemiBold"/>
    <TextBlock x:Name="MonitorDriverStatus" Foreground="#9B9BAE" FontSize="13" Margin="0,9,0,12"/>
    <Button x:Name="MonitorInstallDriver" Content="Установить компонент монитора · права администратора"/>
@@ -39,8 +76,19 @@
    <TextBlock Text="Изображение и управление" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12"/>
    <ComboBox x:Name="MonitorQuality" SelectedIndex="2" AutomationProperties.Name="Качество монитора"><ComboBoxItem Content="HD · до 1280 px · пропорции устройства"/><ComboBoxItem Content="Full HD · до 1920 px · пропорции устройства"/><ComboBoxItem Content="Авто · родное разрешение устройства · на весь экран"/></ComboBox>
    <TextBlock Text="Разрешение Windows подбирается под экран телефона. Для нового размера Windows может один раз запросить права на обновление компонента монитора." Foreground="#9B9BAE" FontSize="12" Margin="0,8,0,0"/>
-   <ComboBox x:Name="MonitorFps" SelectedIndex="1" Margin="0,10,0,0" AutomationProperties.Name="Частота монитора"><ComboBoxItem Content="30 FPS"/><ComboBoxItem Content="60 FPS"/></ComboBox>
-   <CheckBox x:Name="MonitorTouch" Content="Сенсорное управление · без эмуляции мыши" IsChecked="True" Margin="0,14,0,0"/>
+   <ComboBox x:Name="MonitorFps" SelectedIndex="5" Margin="0,10,0,0" AutomationProperties.Name="Частота монитора">
+    <ComboBoxItem Content="30 Гц"/><ComboBoxItem Content="60 Гц"/><ComboBoxItem Content="90 Гц"/><ComboBoxItem Content="120 Гц · экспериментально"/><ComboBoxItem Content="144 Гц · экспериментально"/><ComboBoxItem Content="Авто · до 90 Гц"/>
+   </ComboBox>
+   <ComboBox x:Name="MonitorEncoder" SelectedIndex="0" Margin="0,10,0,0" AutomationProperties.Name="Кодировщик H.264">
+    <ComboBoxItem Content="Кодировщик · авто"/><ComboBoxItem Content="NVIDIA NVENC"/><ComboBoxItem Content="AMD AMF"/><ComboBoxItem Content="Intel Quick Sync Video"/><ComboBoxItem Content="CPU · программное кодирование"/>
+   </ComboBox>
+   <CheckBox x:Name="MonitorCompatibility" Content="Совместимый режим при чёрном экране" Margin="0,14,0,0"/>
+   <CheckBox x:Name="MonitorAdaptive" Content="Снижать битрейт при перегрузке Wi-Fi" IsChecked="True" Margin="0,14,0,0"/>
+   <CheckBox x:Name="MonitorTouch" Content="Сенсорное управление" IsChecked="True" Margin="0,14,0,0"/>
+   <ComboBox x:Name="MonitorInput" SelectedIndex="0" Margin="0,10,0,0" AutomationProperties.Name="Режим касаний">
+    <ComboBoxItem Content="Касания Windows · жесты и масштабирование"/><ComboBoxItem Content="Тачпад · прокрутка двумя пальцами и долгое нажатие"/>
+   </ComboBox>
+   <CheckBox x:Name="MonitorPen" Content="Стилус Windows Ink · экспериментально" Margin="0,14,0,0"/>
    <CheckBox x:Name="MonitorAudio" Content="Звук ПК на телефоне" IsChecked="True" Margin="0,14,0,0"/>
    <TextBlock Text="Windows получает касания дополнительного экрана. Как на обычном сенсорном мониторе, нажатие может менять активное окно. Звук — общий выход ПК." Foreground="#9B9BAE" FontSize="12" Margin="0,10,0,0"/>
   </StackPanel></Border>

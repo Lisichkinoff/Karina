@@ -1,0 +1,12 @@
+{
+  "ru": [
+    "Расширяйте или дублируйте экран ПК, меняйте расположение и ориентацию планшета.",
+    "Выбирайте видеокарту и частоту. Авто работает до 90 Гц, 120 и 144 Гц экспериментальны.",
+    "При чёрном экране включите совместимый режим. Добавлены тачпад и адаптация Wi-Fi."
+  ],
+  "en": [
+    "Extend or mirror the PC display and adjust tablet placement and orientation.",
+    "Choose a GPU and refresh rate. Auto goes up to 90 Hz. 120 and 144 Hz are experimental.",
+    "Try compatibility mode for a black screen. New trackpad and adaptive Wi-Fi controls."
+  ]
+}

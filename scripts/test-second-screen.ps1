@@ -1,4 +1,4 @@
-param([switch]$StreamOnly)
+param([switch]$StreamOnly,[switch]$InputOnly)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path $PSScriptRoot
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -16,6 +16,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Ошибка сборки проверок в�
 Copy-Item -LiteralPath (Join-Path $projectRoot 'tools\qrcoder-1.8.1\lib\net40\QRCoder.dll') -Destination $output -Force
 $codecExe = Get-ChildItem -LiteralPath (Join-Path $projectRoot 'tools\native-monitor\ffmpeg') -Filter ffmpeg.exe -Recurse -File | Select-Object -First 1 -ExpandProperty FullName
 $options = @()
+if ($InputOnly) { $options += '--input-only' }
 if ($StreamOnly) { $options += '--stream-only' }
 & $executable $codecExe (Join-Path $projectRoot 'tools\native-monitor\driver\VirtualDisplayDriver') @options
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка проверок второго экрана.' }

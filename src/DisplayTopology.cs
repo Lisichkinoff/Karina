@@ -80,6 +80,36 @@ namespace Karina
         {
             return string.Join("\n",Read(true).paths.Select(p=>Name(p)+" active="+((p.flags&1)!=0)+" available="+p.target.available+" source="+p.source.id+" target="+p.target.id+" rate="+p.target.refresh.numerator+"/"+p.target.refresh.denominator));
         }
+        // Per-source DPI offsets are optional on Windows. Do not edit the registry or
+        // change a shared source if this Windows build cannot query the scale range.
+        [StructLayout(LayoutKind.Sequential)] struct DpiRange
+        {
+            public int type,size;public Luid adapter;public uint id;
+            public int minimum,current,maximum;
+        }
+        [StructLayout(LayoutKind.Sequential)] struct DpiChange
+        {
+            public int type,size;public Luid adapter;public uint id;
+            public int value;
+        }
+        [DllImport("user32.dll")]static extern int DisplayConfigGetDeviceInfo(ref DpiRange range);
+        [DllImport("user32.dll")]static extern int DisplayConfigSetDeviceInfo(ref DpiChange change);
+        internal static bool SetScale(string device,int index)
+        {
+            if(index==0)return true;
+            if(index<1 || index>5 || !VirtualMonitorDriver.IsVirtualScreen(device))return false;
+            var matching=Read().paths.Where(p=>Name(p)==device).ToArray();
+            if(matching.Length!=1)return false;
+            var source=matching[0].source;
+            var range=new DpiRange{type=-3,size=Marshal.SizeOf(typeof(DpiRange)),adapter=source.adapter,id=source.id};
+            if(DisplayConfigGetDeviceInfo(ref range)!=0 || range.minimum>0 || range.minimum< -15)return false;
+            int value=range.minimum+index-1;
+            if(value>range.maximum)return false;
+            if(value==range.current)return true;
+            var change=new DpiChange{type=-4,size=Marshal.SizeOf(typeof(DpiChange)),adapter=source.adapter,id=source.id,value=value};
+            return DisplayConfigSetDeviceInfo(ref change)==0 && DisplayConfigGetDeviceInfo(ref range)==0 && range.current==value;
+        }
+
         internal static int Attach(string device,int width,int height,int fps,int x,int y)
         {
             var configured=CreateAttachment(Read(true),p=>string.Equals(Name(p),device,StringComparison.OrdinalIgnoreCase),width,height,fps,x,y);

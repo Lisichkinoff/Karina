@@ -2,7 +2,7 @@
 
 Karina mirrors your Android or iPhone screen on Windows, turns an Android device into a second monitor, and transfers files between Android and your PC over USB or Wi-Fi.
 
-[Windows installer](https://github.com/Lisichkinoff/Karina/releases/download/v0.16.0/Karina-0.16.0-Setup-win64.exe) · [Portable version](https://github.com/Lisichkinoff/Karina/releases/download/v0.16.0/Karina-0.16.0-win64.zip) · [Android APK 0.12.1](https://github.com/Lisichkinoff/Karina/releases/download/v0.16.0/Karina-0.12.1.apk) · [All releases](https://github.com/Lisichkinoff/Karina/releases) · [SHA-256](https://github.com/Lisichkinoff/Karina/releases/download/v0.16.0/SHA256SUMS.txt)
+[Windows installer](https://github.com/Lisichkinoff/Karina/releases/download/v0.17.0/Karina-0.17.0-Setup-win64.exe) · [Portable version](https://github.com/Lisichkinoff/Karina/releases/download/v0.17.0/Karina-0.17.0-win64.zip) · [Android APK 0.17.0](https://github.com/Lisichkinoff/Karina/releases/download/v0.17.0/Karina-0.17.0.apk) · [All releases](https://github.com/Lisichkinoff/Karina/releases) · [SHA-256](https://github.com/Lisichkinoff/Karina/releases/download/v0.17.0/SHA256SUMS.txt)
 
 ![Karina home screen in English with a connected Android device](docs/images/overview.png)
 
@@ -69,13 +69,13 @@ These features use an authorized Android debugging connection over USB or Wi-Fi.
 
 ### Android as a second screen
 
-Open **Second screen**, install the bundled virtual display driver, and select your connected Android device. Click **Enable monitor**. Windows may ask for administrator permissions to install the driver or add a new resolution. See the [second-screen guide](docs/second-screen.md) for details and test results.
+Open **Second screen** and select your connected Android device. Choose **Extend the desktop** and install the bundled virtual display driver, or **Mirror the primary display** without the driver. Set placement, orientation, encoder, touch mode and refresh rate. Auto goes up to 90 Hz. Manual 120/144 Hz and Windows Ink are experimental. Click **Enable monitor**. Windows may ask for administrator permissions to install the driver or add a new resolution. See the [second-screen guide](docs/second-screen.md) for details and test results.
 
 ## Stream statistics
 
 The log reports startup times in milliseconds from the launch request or the start of recovery. Android reports the first presentation call and iPhone reports the first received frame. AirPlay selection time is shown separately and is included in the total. These measurements describe startup, not the delay between input and display. The Android session summary counts long frame intervals, which can also occur during pauses or when the screen is static.
 
-Open **Log** during a session and select a stream. The chart covers the last 60 seconds. Android mirroring shows encoded frames sent by the phone and frames rendered on the PC per second, skipped frames, measured video bitrate and current bitrate target. The log distinguishes manual adjustments from changes caused by sending delays or recovery. Audio statistics show the playback buffer, the number of gaps and the total duration of silence inserted to cover missing samples. Compare sustained rates during motion since the two counters sample independently. iPhone shows incoming FPS. Second screen reports frames submitted for display, skipped frames, measured video bitrate and frame feedback time. Feedback includes the return trip to the PC and excludes capture and encoding.
+Open **Log** during a session and select a stream. The chart covers the last 60 seconds. Android mirroring shows encoded frames sent by the phone and frames rendered on the PC per second, skipped frames, measured video bitrate and current bitrate target. The log distinguishes manual adjustments from changes caused by sending delays or recovery. Audio statistics show the playback buffer, the number of gaps and the total duration of silence inserted to cover missing samples. Compare sustained rates during motion since the two counters sample independently. iPhone shows incoming FPS. Second screen reports Android decoder render callbacks, skipped frames, measured video bitrate and frame feedback time. Feedback includes the return trip to the PC and excludes capture and encoding.
 
 The event list retains recent connection messages and session summaries while Karina is running. Filter the list by severity, copy it or save it as a text file. Review device names, network addresses and file paths before sharing the log.
 

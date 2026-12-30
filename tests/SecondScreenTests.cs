@@ -87,6 +87,49 @@ class SecondScreenTests
         var pcm24=new byte[]{0,0,0x80,0xff,0xff,0x7f};stereo=WasapiMonitorAudio.StereoFloat(pcm24,1,2,24,false,6);
         Check(BitConverter.ToSingle(stereo,0)==-1&&BitConverter.ToSingle(stereo,4)>.999f,"System audio preserves signed PCM24 range");
     }
+    static void MonitorV2()
+    {
+        foreach(int hz in new[]{30,60,90,120,144})MonitorResolution.Validate(1600,720,hz);
+        bool invalid=false;try{MonitorResolution.Validate(720,1600,75);}catch(ArgumentException){invalid=true;}
+        Check(invalid,"Limit driver registration to the five explicit refresh choices");
+        var options=new MonitorOptions{LinkKbps=50000};
+        Check(options.Parse("Broadcast completed: result=0, data=Karina:720x1600:144,30,60,90,120,144",new Size(1600,720))
+            && options.Size==new Size(720,1600) && options.Candidates(true).First()==90,"Auto accepts the real portrait decoder response but keeps experimental refresh rates opt-in");
+        options.Requested=144;
+        Check(options.Candidates(true).First()==144,"Manual 144 Hz can proceed to encoder and driver validation");
+        options.DisplayLimit=60;
+        Check(options.Candidates(false).First()==60,"A mirrored 60 Hz source caps the stream");
+        options.DisplayLimit=144;
+        options.LinkKbps=5000;
+        Check(!options.Candidates(true).Any() && options.Candidates(false).First()==60,"Transport budget accounts for float PCM and headroom");
+        options.LinkKbps=0;
+        Check(options.Candidates(false).Single()==30,"A missing link sample only permits conservative playback");
+        Check(!options.Parse("Karina:1920x1080:144,144",new Size(1600,720)) && !options.Parse("no receiver",new Size(1600,720)),
+            "A missing or mismatched probe cannot authorize a mode");
+        var primary=new Rectangle(0,0,1920,1080);
+        var size=new Size(1600,720);
+        for(int i=0;i<5;i++)
+        {
+            var position=MonitorOptions.Position(primary,size,i,-1600,-30);
+            Check(MonitorOptions.Fits(new Rectangle(position,size),new[]{primary}),"Shared edge for layout "+i);
+        }
+        Check(!MonitorOptions.Fits(new Rectangle(1920,1080,800,600),new[]{primary}) &&
+            !MonitorOptions.Fits(new Rectangle(1919,0,800,600),new[]{primary}),"Reject corner-only, overlapping or disconnected displays");
+        var net=new MonitorAdaptation();
+        Check(!net.Sample(true) && !net.Sample(true) && net.Sample(true) && net.Percent==80,"Congestion must persist before a rate change");
+        for(int i=0;i<30;i++)net.Sample(true);
+        Check(net.Percent==35 && net.Congested,"Wi-Fi bitrate has a floor");
+        for(int i=0;i<84;i++)net.Sample(false);
+        Check(net.Percent==100 && !net.Congested,"Wi-Fi bitrate increases gradually after sustained recovery");
+        Check(new PenSample{x=1,y=0,pressure=1024,tiltX=-90,tiltY=90}.Valid &&
+            !new PenSample{x=double.NaN}.Valid && !new PenSample{pressure=1025}.Valid &&
+            !new PenSample{down=true,exit=true}.Valid,"Validate pen, pressure and tilt before Windows input");
+        Check(Marshal.SizeOf(typeof(MonitorInput.Input))==152,"x64 synthetic input has a full POINTER_TYPE_INFO union");
+        Check(NativeMonitorEncoder.EncoderArguments("amf").Contains("h264_amf") &&
+            NativeMonitorEncoder.EncoderArguments("qsv").Contains("h264_qsv") &&
+            NativeMonitorEncoder.EncoderArguments("openh264").Contains("libopenh264"),"AMD, Intel and portable software encoder arguments");
+    }
+
     static void Resolution()
     {
         Check(MonitorResolution.ForDevice(2136,3200,2)==new Size(3200,2136),"Auto preserves Xiaomi Pad 7's panel dimensions");
@@ -201,6 +244,8 @@ class SecondScreenTests
         Check(rejected,"A failed ADB installation propagates the Android reason and installation guidance");
         rejected=false;try{await AndroidMonitorClient.Install(fixture,"install-unconfirmed",FixtureApk);}catch(IOException){rejected=true;}
         Check(rejected,"A zero ADB exit code without the Success line does not confirm APK installation");
+        int measured=await MonitorOptions.Measure(fixture,"link-test");
+        Check(measured>0,"Measure a real 512 KiB binary upload to the ADB process fixture");
         string encoder=await NativeMonitorEncoder.Select(fixture,CancellationToken.None,3200,2136,60);
         Check(encoder=="nvenc","Encoder probing uses the tablet's real dimensions and bitrate instead of rejecting NVENC with a 128x128 frame");
     }
@@ -213,6 +258,7 @@ class SecondScreenTests
     {
         int input=0,released=0;var screen=new ScreenChoice{Name="Synthetic",Bounds=new Rectangle(0,0,640,360)};
         var server=new NativeMonitorServer(executable,codec,screen,640,360,30,false,f=>{input++;return Task.FromResult(0);},()=>{released++;return Task.FromResult(0);},true);
+        server.Options=new MonitorOptions{Wireless=true,Adaptive=true,Orientation=2,Pen=true};
         server.Start();
         using(var bad=new TcpClient()){
             await bad.ConnectAsync(IPAddress.Loopback,server.Port);var s=bad.GetStream();byte[] auth=Encoding.ASCII.GetBytes("MRRMN001"+new string('0',64));await s.WriteAsync(auth,0,auth.Length);
@@ -231,6 +277,12 @@ class SecondScreenTests
                 }
                 Check(frames==8,"Native server sends H.264 frames over an authenticated TCP tunnel");
                 await Send(stream,16,Frame("start",1));await Send(stream,16,Frame("move",2));await Send(stream,16,Frame("end",3));await Until(()=>input==3,"Native touch did not reach input sink");Check(input==3,"Native Android touch path delivers down/move/up without mouse packets");
+                await Send(stream,22,new {x=0.3,y=0.4,pressure=550,down=true});
+                await Until(()=>input==4,"Pen did not reach input sink");
+                var rotate=MonitorWire.Header(20,1,0).Concat(new byte[]{1}).ToArray();
+                await stream.WriteAsync(rotate,0,rotate.Length);
+                await Until(()=>server.Rotate,"Rotation did not reach the server");
+                Check(input==4 && server.Rotate,"Authenticated stylus and orientation control packets");
                 string sample=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"native-sample.h264");File.WriteAllBytes(sample,output.ToArray());
                 var decoded=await Commands.Run(executable,10000,"-hide_banner","-loglevel","error","-i",sample,"-f","framemd5","-");
                 Check(decoded.ExitCode==0&&decoded.Output.Split('\n').Count(line=>line.StartsWith("0,"))>=8,"Independent decoder verifies all native H.264 sample frames");
@@ -256,6 +308,7 @@ class SecondScreenTests
                         server.DecodedFrames == 14 && server.Metrics.VideoBytes > 0 && server.Metrics.Sent >= 8 &&
                         server.Metrics.TotalDrops == server.Metrics.Dropped + 5,
                         "Second monitor shows the rendered FPS beside its configured limit and detects repeated slow samples");
+                    Check(server.Status.Contains("1600 kbps"),"Network feedback reduces the live target bitrate");
                     await Task.Delay(650);
                     await Send(stream, 18, new { frames = 37, decoded = 39 });
                     await Until(() => !server.SustainedLowFps, "FPS warning did not clear after recovery");
@@ -391,6 +444,7 @@ class SecondScreenTests
     [StructLayout(LayoutKind.Sequential)]struct NativePoint{public int x,y;}
     [DllImport("user32.dll",EntryPoint="GetPhysicalCursorPos")]static extern bool GetCursorPos(out NativePoint p);
     [DllImport("user32.dll")]static extern IntPtr GetMessageExtraInfo();
+    [DllImport("user32.dll")]static extern IntPtr WindowFromPoint(Point point);
     static async Task NativeTouch()
     {
         var button=new Button{Content="Karina touch fixture"};var window=new Window{Content=button,Width=220,Height=120,Left=100,Top=100,WindowStyle=WindowStyle.None,ShowInTaskbar=false,Topmost=true};int tapped=0;button.AddHandler(UIElement.TouchDownEvent,new EventHandler<System.Windows.Input.TouchEventArgs>((s,e)=>tapped++),true);button.Click+=(s,e)=>tapped++;
@@ -399,9 +453,30 @@ class SecondScreenTests
         HwndSourceHook observer=delegate(IntPtr hwnd,int msg,IntPtr w,IntPtr l,ref bool handled){if(msg==0x246||msg==0x240||(msg==0x201&&(unchecked((uint)GetMessageExtraInfo().ToInt64())&0xffffff80u)==0xff515780u))nativeDown++;return IntPtr.Zero;};
         hwndSource.AddHook(observer);await Task.Delay(100);
         var origin=window.PointToScreen(new System.Windows.Point(0,0));var bounds=new Rectangle((int)origin.X,(int)origin.Y,(int)window.ActualWidth,(int)window.ActualHeight);
+        var center=new Point(bounds.Left+bounds.Width/2,bounds.Top+bounds.Height/2);
+        Check(WindowFromPoint(center)==hwndSource.Handle,"Touch fixture is unobscured");
         var injection=new ScreenTouchInjection(bounds);NativePoint before,after;GetCursorPos(out before);
         Exception failure=null;try{injection.Apply(Frame("start",1));await Task.Delay(70);injection.Apply(Frame("end",2));await Task.Delay(150);GetCursorPos(out after);Console.WriteLine("Native touch diagnostic: pointer="+nativeDown+" wpf="+tapped+" cursorBefore="+before.x+","+before.y+" after="+after.x+","+after.y+" fixture="+bounds);Check(nativeDown>0||tapped>0,"Native Windows touch reaches the owned fixture window");var expected=injection.LastOtherMouseMove??new Point(before.x,before.y);Check(Math.Abs(expected.X-after.x)<=2&&Math.Abs(expected.Y-after.y)<=2,"Native touch preserves the cursor while allowing concurrent physical mouse movement");}catch(Exception e){failure=e;}
-        Console.WriteLine("Suppressed touch moves: "+injection.SuppressedMoves);injection.Dispose();hwndSource.RemoveHook(observer);window.Close();if(failure!=null)throw failure;
+        Console.WriteLine("Suppressed touch moves: "+injection.SuppressedMoves);injection.Dispose();
+        if(failure==null && WindowFromPoint(center)==hwndSource.Handle)
+        {
+            int downBefore=nativeDown, clicksBefore=tapped, ink=0;
+            window.PreviewStylusDown+=(sender,args)=>ink++;
+            using(var input=new MonitorInput(bounds,false,true))
+            {
+                input.Apply(new ScreenTouchFrame{pen=new PenSample{x=.5,y=.5}});
+                await Task.Delay(50);
+                Check(WindowFromPoint(center)==hwndSource.Handle,"Pen fixture is unobscured");
+                input.Apply(new ScreenTouchFrame{pen=new PenSample{x=.5,y=.5,pressure=512,tiltX=15,down=true}});
+                await Task.Delay(70);
+                input.Apply(new ScreenTouchFrame{pen=new PenSample{x=.5,y=.5}});
+                input.Apply(new ScreenTouchFrame{pen=new PenSample{x=.5,y=.5,exit=true}});
+                await Task.Delay(150);
+            }
+            Console.WriteLine("Pen fixture: native="+(nativeDown-downBefore)+" stylus="+ink+" WPF="+(tapped-clicksBefore));
+            Check(ink>0 || tapped>clicksBefore || nativeDown>downBefore,"Windows accepted a synthetic hover, pen press, release and hover exit");
+        }
+        hwndSource.RemoveHook(observer);window.Close();if(failure!=null)throw failure;
     }
     static void Ui()
     {
@@ -428,6 +503,13 @@ class SecondScreenTests
         // Acts only as a child-process fixture; never invokes ADB or touches Android.
         if(args.Length>0&&args[0]=="-s")
         {
+            if(args[1]=="link-test" && args[2]=="shell" && args[3]=="-T" && args[4]=="head -c 524288 | wc -c")
+            {
+                var buffer=new byte[32768];int total=0,read;
+                var stream=Console.OpenStandardInput();
+                while((read=stream.Read(buffer,0,buffer.Length))>0)total+=read;
+                Console.WriteLine(total);return 0;
+            }
             if(args.Length==6&&args[2]=="reverse"&&args[3]=="--no-rebind"&&args[4]=="tcp:0"&&args[5]=="tcp:51423")
             {
                 Console.WriteLine(args[1]=="download-phone"?"51424":"65536");
@@ -454,8 +536,9 @@ class SecondScreenTests
         int result=1;var application=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};application.Startup+=async(s,e)=>{
             try
             {
+                if(args.Contains("--input-only")){await NativeTouch();result=0;return;}
                 bool streamOnly = args.Contains("--stream-only");
-                await Protocol(); Resolution(); PhysicalRefreshRate(); InstallationErrors(); await InstallationCommands();
+                await Protocol(); MonitorV2(); Resolution(); PhysicalRefreshRate(); InstallationErrors(); await InstallationCommands();
                 if (!streamOnly)
                 {
                     FreshScreenGeometry(); Ui(); VirtualMonitorDriver.VerifyBundle(args[1]);
@@ -464,6 +547,21 @@ class SecondScreenTests
                 string codec=await NativeMonitorEncoder.Select(args[0],CancellationToken.None);
                 Console.WriteLine("Encoder: "+codec);
                 await Network(args[0],codec);
+                var gpu=MonitorCapture.Adapters().FirstOrDefault(g=>g.Codec==codec);
+                if(gpu!=null)
+                {
+                    var selected=await NativeMonitorEncoder.Probe(args[0],CancellationToken.None,1600,720,60,gpu.Codec,gpu);
+                    Check(selected==codec,"Explicit DXGI encoder on "+gpu);
+                }
+                var software=await NativeMonitorEncoder.Probe(args[0],CancellationToken.None,1600,720,30,"cpu",null);
+                Check(software=="mf-sw" || software=="openh264","Real software encoding at 1600 x 720");
+                Console.WriteLine("Software encoder: "+software);
+                if(software!=codec)await Network(args[0],software);
+                foreach(int hz in new[]{90,120,144})
+                {
+                    var test=await NativeMonitorEncoder.Probe(args[0],CancellationToken.None,1600,720,hz,codec,null);
+                    Console.WriteLine("Synthetic 1600 x 720 at "+hz+" fps: "+(test??"not sustained"));
+                }
                 await NoFrames(args[0],codec);
                 if (!streamOnly) { await DisconnectCleanup(args[0],codec); await NativeTouch(); }
                 Console.WriteLine(checks+" native monitor checks passed.");result=0;

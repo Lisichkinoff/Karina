@@ -20,6 +20,7 @@ namespace Karina
     // points contains ALL contacts still down, including after an end event.
     public sealed class ScreenTouchFrame
     {
+        internal PenSample pen;
         public string type { get; set; }
         public ScreenContact[] points { get; set; }
         public long sequence { get; set; }

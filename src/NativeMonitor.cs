@@ -111,6 +111,11 @@ namespace Karina
             }
         }
 
+        internal void Reset()
+        {
+            lock(pending){discarded+=pending.Count;pending.Clear();needsKeyframe=true;}
+        }
+
         internal async Task Send(Func<byte[], long, Task> send, CancellationToken cancellation)
         {
             while (true)
@@ -139,24 +144,54 @@ namespace Karina
         public static string[] EncoderArguments(string codec)
         {
             if(codec=="nvenc")return new[]{"-c:v","h264_nvenc","-preset","p1","-tune","ull","-zerolatency","1","-delay","0","-rc-lookahead","0","-rc","cbr"};
+            if(codec=="amf")return new[]{"-c:v","h264_amf","-usage","ultralowlatency","-quality","speed","-rc","cbr","-async_depth","1"};
+            if(codec=="qsv")return new[]{"-c:v","h264_qsv","-preset","veryfast","-async_depth","1","-look_ahead","0"};
+            if(codec=="openh264")return new[]{"-c:v","libopenh264","-profile:v","constrained_baseline"};
             if(codec=="mf-hw")return new[]{"-c:v","h264_mf","-hw_encoding","1","-scenario","display_remoting","-rate_control","cbr"};
             if(codec=="mf-sw")return new[]{"-c:v","h264_mf","-hw_encoding","0","-scenario","display_remoting","-rate_control","cbr"};
             throw new ArgumentException(Localization.Text("Неизвестный кодировщик."));
         }
         public static async Task<string> Select(string executable,CancellationToken cancellation,int width=1920,int height=1080,int fps=60)
         {
+            var codec=await Probe(executable,cancellation,width,height,fps,null,null).ConfigureAwait(false);
+            if(codec==null)throw new IOException(Localization.Text("Не найден рабочий H.264-кодировщик."));
+            return codec;
+        }
+
+        static string InputFormat(List<string> args,string codec,MonitorCapture.Gpu gpu)
+        {
+            if(gpu==null)return codec=="openh264"?"format=yuv420p":"format=nv12";
+            args.AddRange(new[]{"-init_hw_device","d3d11va=adapter:"+gpu.Index,"-filter_hw_device","adapter"});
+            return "format=nv12,hwupload"+(codec=="qsv"?",hwmap=derive_device=qsv,format=qsv":"");
+        }
+
+        internal static async Task<string> Probe(string executable,CancellationToken cancellation,int width,int height,int fps,string preferred,MonitorCapture.Gpu gpu)
+        {
             MonitorResolution.Validate(width,height,fps);
-            foreach(string codec in new[]{"nvenc","mf-hw","mf-sw"})
+            var choices=preferred==null?new[]{"nvenc","amf","qsv","mf-hw","mf-sw","openh264"}:
+                preferred=="cpu"?new[]{"mf-sw","openh264"}:new[]{preferred};
+            foreach(string codec in choices)
             {
-                // NVENC rejects 128x128 even on RTX 4070. Probe the session's real
-                // dimensions, pixel format and bitrate before considering CPU fallback.
-                var args=new List<string>{"-hide_banner","-loglevel","error","-f","lavfi","-i","color=black:s="+width+"x"+height+":r="+fps,"-frames:v","3","-vf","format=nv12"};
+                var args=new List<string>{"-hide_banner","-loglevel","error","-nostdin"};
+                string filter=InputFormat(args,codec,gpu);
+                int frames=fps>60?fps:3;
+                if(fps>60)args.AddRange(new[]{"-loglevel","info","-benchmark"});
+                args.AddRange(new[]{"-f","lavfi","-i",(fps>60?"testsrc2=s=":"color=black:s=")+width+"x"+height+":r="+fps,
+                    "-frames:v",frames.ToString(),"-vf",filter});
                 args.AddRange(EncoderArguments(codec));args.AddRange(VideoArguments(width,height,fps));args.AddRange(new[]{"-f","null","-"});
-                CommandResult result=null;
-                try {result=await Commands.RunCancellable(executable,8000,cancellation,args.ToArray()).ConfigureAwait(false);}catch(TimeoutException){}
-                if(result!=null && result.ExitCode==0)return codec;
+                try
+                {
+                    var result=await Commands.RunCancellable(executable,8000,cancellation,args.ToArray()).ConfigureAwait(false);
+                    if(result.ExitCode!=0)continue;
+                    if(fps<=60)return codec;
+                    var match=System.Text.RegularExpressions.Regex.Match(result.Error,@"rtime=([0-9.]+)s");
+                    double elapsed;
+                    if(double.TryParse(match.Groups[1].Value,System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture,out elapsed) && elapsed<=1.0)return codec;
+                }
+                catch(TimeoutException){}
             }
-            throw new IOException(Localization.Text("Не найден рабочий H.264-кодировщик NVIDIA/Media Foundation. Обновите драйвер видеокарты и проверьте компоненты мультимедиа Windows."));
+            return null;
         }
         static string[] CaptureArguments(MonitorCapture capture, int fps)
         {
@@ -180,26 +215,31 @@ namespace Karina
             }
             catch (TimeoutException) { return null; }
         }
-        internal Stream Start(string executable,string codec,Rectangle bounds,int width,int height,int fps,bool synthetic,MonitorCapture capture)
+        internal Stream Start(string executable,string codec,Rectangle bounds,int width,int height,int fps,bool synthetic,MonitorCapture capture, MonitorCapture.Gpu gpu=null,int percent=100)
         {
             var args=new List<string>{"-hide_banner","-loglevel","warning","-nostdin"};
             if(capture!=null)args.AddRange(CaptureArguments(capture,fps));
             else
             {
+                string filter=InputFormat(args,codec,gpu);
                 if(synthetic)args.AddRange(new[]{"-re","-f","lavfi","-i","testsrc2=s="+width+"x"+height+":r="+fps});
                 else args.AddRange(new[]{"-thread_queue_size","1","-probesize","32","-analyzeduration","0","-f","gdigrab","-framerate",fps.ToString(),"-draw_mouse","1","-offset_x",bounds.X.ToString(),"-offset_y",bounds.Y.ToString(),"-video_size",bounds.Width+"x"+bounds.Height,"-i","desktop"});
-                args.AddRange(new[]{"-vf",(bounds.Width==width&&bounds.Height==height?"":"scale="+width+":"+height+":flags=fast_bilinear,")+"format=nv12"});
+                args.AddRange(new[]{"-vf",(bounds.Width==width&&bounds.Height==height?"":"scale="+width+":"+height+":flags=fast_bilinear,")+filter});
             }
             args.Add("-an");args.AddRange(EncoderArguments(codec));
-            args.AddRange(VideoArguments(width,height,fps));
+            args.AddRange(VideoArguments(width,height,fps,percent));
             args.AddRange(new[]{"-bsf:v","dump_extra","-flush_packets","1","-fps_mode","passthrough","-f","avi","pipe:1"});
             process=new Process{StartInfo=Commands.StartInfo(executable,args)};
             process.ErrorDataReceived+=(s,e)=>{if(e.Data!=null)LastError=e.Data.Length>1024?e.Data.Substring(0,1024):e.Data;};
             process.Start();process.BeginErrorReadLine();return process.StandardOutput.BaseStream;
         }
-        static string[] VideoArguments(int width,int height,int fps)
+        internal static int Bitrate(int width,int height,int fps)
         {
-            int bitrate = (int)Math.Min(18000, Math.Max(2000, (long)width * height * fps / 20000));
+            return (int)Math.Min(18000, Math.Max(2000, (long)width * height * fps / 20000));
+        }
+        static string[] VideoArguments(int width,int height,int fps,int percent=100)
+        {
+            int bitrate = Bitrate(width,height,fps)*percent/100;
             return new[]{"-flags","+low_delay","-b:v",bitrate+"k","-bufsize",Math.Max(200,bitrate/8)+"k","-g",(fps/2).ToString(),"-bf","0"};
         }
         public void Dispose()
@@ -212,7 +252,8 @@ namespace Karina
     }
     internal sealed class MonitorMetrics
     {
-        internal int Rendered, Decoded, SkippedInput;
+        internal int Rendered, Decoded, SkippedInput, TargetKbps;
+        internal bool Congested;
         internal long VideoBytes, Dropped, Sent;
         internal double? Fps, FeedbackMs;
         internal bool LowFps, Stalled;
@@ -253,6 +294,10 @@ namespace Karina
         readonly int width,height,fps;
         readonly bool audioEnabled,synthetic;
         readonly MonitorCapture capture;
+        internal MonitorOptions Options;
+        internal volatile bool UserExit, Rotate, TransportLost;
+        readonly MonitorAdaptation adaptation=new MonitorAdaptation();
+        volatile int targetPercent=100;
         TcpClient client;
         Task runner;
         readonly TaskCompletionSource<string> completion=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -354,7 +399,7 @@ namespace Karina
                     }
                     finally{writer.Release();}
                 };
-                byte[] hello=Encoding.UTF8.GetBytes(SecondScreenProtocol.Json().Serialize(new{width=width,height=height,fps=fps,sampleRate=audio==null?48000:audio.SampleRate,channels=2,floatAudio=true,frameFeedback=true}));
+                byte[] hello=Encoding.UTF8.GetBytes(SecondScreenProtocol.Json().Serialize(new{width=width,height=height,fps=fps,sampleRate=audio==null?48000:audio.SampleRate,channels=2,floatAudio=true,frameFeedback=true,pen=Options!=null&&Options.Pen,compatibility=Options!=null&&Options.Compatibility}));
                 try { await send(0,hello,0).ConfigureAwait(false); }
                 catch { if (audio != null) audio.Dispose(); throw; }
                 clock.Restart();
@@ -378,10 +423,17 @@ namespace Karina
                     Exception failure = null;
                     try
                     {
-                        Stream video = encoder.Start(executable, codec, screen.Bounds, width, height, fps, synthetic, capture);
-                        await ReadVideo(encoder, video, queue, controls, sendVideo, watchdog, clock, session.Token).ConfigureAwait(false);
+                        while(!session.IsCancellationRequested)
+                        {
+                            int percent=targetPercent;
+                            Stream video = encoder.Start(executable, codec, screen.Bounds, width, height, fps, synthetic, capture,
+                                Options==null?null:Options.Gpu,percent);
+                            await ReadVideo(encoder, video, queue, controls, sendVideo, watchdog, clock, session.Token, percent).ConfigureAwait(false);
+                            encoder.Dispose();
+                            queue.Reset();
+                        }
                     }
-                    catch (Exception error) { failure = error; }
+                    catch (Exception error) { failure = error; TransportLost = controls.IsFaulted || sendVideo.IsFaulted; }
                     session.Cancel();
                     encoder.Dispose();
                     try { await Task.WhenAll(sendVideo, controls, audioTask, watchdog).ConfigureAwait(false); } catch (Exception) { }
@@ -415,8 +467,8 @@ namespace Karina
             }
         }
 
-        static async Task ReadVideo(NativeMonitorEncoder encoder, Stream video, MonitorVideoQueue queue, Task controls,
-            Task sendVideo, Task watchdog, Stopwatch clock, CancellationToken cancellation)
+        async Task ReadVideo(NativeMonitorEncoder encoder, Stream video, MonitorVideoQueue queue, Task controls,
+            Task sendVideo, Task watchdog, Stopwatch clock, CancellationToken cancellation, int percent)
         {
             using (var buffered = new BufferedStream(video, 65536))
             {
@@ -433,6 +485,7 @@ namespace Karina
                             byte[] frame;
                             try { frame = await read.ConfigureAwait(false); }
                             catch (EndOfStreamException error) { throw new IOException(Localization.Text("Кодировщик остановлен. ") + encoder.LastError, error); }
+                            if(percent!=targetPercent)return;
                             queue.Add(frame, clock.Elapsed.Ticks / 10);
                             continue;
                         }
@@ -456,7 +509,7 @@ namespace Karina
             var state=new ScreenTouchState();
             var statsClock = Stopwatch.StartNew();
             int lastFrames = 0, lowSamples = 0;
-            long lastStats = 0;
+            long lastStats = 0, lastDropped = 0;
             while(!cancellation.IsCancellationRequested)
             {
                 byte[] packet;
@@ -473,6 +526,13 @@ namespace Karina
                     }
                 }
                 if(packet[0]==17)continue;
+                if(packet[0]==21 && packet.Length==9){UserExit=true;return;}
+                if(packet[0]==20 && packet.Length==10)
+                {
+                    if(Options!=null && Options.Orientation==2 && !Options.Duplicate)
+                        Rotate=(packet[9]==1)!=(height>width);
+                    continue;
+                }
                 if (packet[0] == 19 && packet.Length == 9)
                 {
                     // The client echoes the host PTS when it submits a frame for display.
@@ -506,15 +566,34 @@ namespace Karina
                             lowSamples = !firstSample && measured < fps * 0.7 ? lowSamples + 1 : 0;
                             lock (gate)
                             {
+                                if(Options!=null && Options.Wireless && !firstSample)
+                                {
+                                    bool slow=metrics.Dropped-lastDropped>fps/5 || metrics.FeedbackMs>220 || measured<fps*0.65;
+                                    lastDropped=metrics.Dropped;
+                                    if(adaptation.Sample(slow) && Options.Adaptive)targetPercent=adaptation.Percent;
+                                }
+                                metrics.TargetKbps=NativeMonitorEncoder.Bitrate(width,height,fps)*targetPercent/100;
+                                metrics.Congested=adaptation.Congested;
                                 metrics.LowFps = lowSamples >= 4;
                                 metrics.Fps = firstSample ? (double?)null : measured;
                                 status = Localization.Text("Монитор · ") + width + " × " + height + Localization.Text(" · лимит ") + fps + Localization.Text(" FPS · на Android ")
                                     + (firstSample ? Localization.Text("измеряем FPS") : measured.ToString("0.0") + " FPS") + " · "
-                                    + (codec == "mf-sw" ? Localization.Text("кодирование на CPU") : Localization.Text("аппаратное кодирование"));
+                                    + codec.ToUpperInvariant() + " · " + metrics.TargetKbps + " kbps";
+                                if(Options!=null && Options.Requested>fps)status+=Localization.Text(" · снижено с ")+Options.Requested+Localization.Text(" Гц");
+                                if(adaptation.Congested)status+=Localization.Text(" · задержки Wi-Fi");
                             }
                             lastFrames = frames;
                             lastStats = now;
                         }
+                    }
+                    continue;
+                }
+                if(packet[0]==22)
+                {
+                    if(Options!=null && Options.Pen)
+                    {
+                        var pen=SecondScreenProtocol.Json().Deserialize<PenSample>(Encoding.UTF8.GetString(packet,9,packet.Length-9));
+                        if(pen!=null && pen.Valid)await touch(new ScreenTouchFrame{pen=pen}).ConfigureAwait(false);
                     }
                     continue;
                 }

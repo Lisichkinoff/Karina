@@ -1002,6 +1002,8 @@ namespace Karina
             {
                 secondScreen = new SecondScreenDialog(window, Adb, Get<ComboBox>("Devices").SelectedItem as Device, true);
                 secondScreen.Diagnostics = diagnostics;
+                secondScreen.Reconnect = async (phone,token) => await FindPhone(phone,
+                    await Commands.ListDevices(Adb,token),false,true,false,token);
                 EmbedSetup(secondScreen.Content, "SecondScreen");
             }
             SelectSetup(SetupTask.SecondScreen);

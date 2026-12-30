@@ -269,6 +269,12 @@ namespace Karina
             if (elapsed < 0.5) return;
             Bitrate = (current.VideoBytes - lastBytes) * 8.0 / elapsed / 1000000.0;
             Feedback = current.Stalled ? null : current.FeedbackMs;
+            if(current.TargetKbps>0)
+            {
+                double next=current.TargetKbps/1000.0;
+                if(TargetMbps.HasValue && TargetMbps.Value!=next){previousTarget=TargetMbps;RateChanges++;}
+                TargetMbps=next;
+            }
             lastBytes = current.VideoBytes;
             lastBytesTime = now;
             Report(current.Stalled ? 0 : current.Fps, Math.Max(0, current.TotalDrops - Drops));
@@ -422,6 +428,7 @@ namespace Karina
                 var m = current.Monitor.Metrics;
                 details += Environment.NewLine + string.Format(T("Отправлено {0} · Декодировано {1} · На вывод {2} · Сброшено на ПК {3}"),
                     m.Sent, m.Decoded, m.Rendered, m.Dropped);
+                if(m.Congested)details+=T(" · задержки Wi-Fi");
                 if (m.Stalled || m.LowFps)
                     details += Environment.NewLine + (m.Stalled ? current.Monitor.Status : T("Частота кадров снизилась."));
             }

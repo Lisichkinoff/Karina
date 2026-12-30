@@ -11,10 +11,10 @@ namespace Karina
     {
         public static void Validate(int width,int height,int fps)
         {
-            if(width<16 || height<16 || width>8192 || height>8192 || width%2!=0 || height%2!=0 || (fps!=30 && fps!=60))
+            if(width<16 || height<16 || width>8192 || height>8192 || width%2!=0 || height%2!=0 || (fps!=30 && fps!=60 && fps!=90 && fps!=120 && fps!=144))
                 throw new ArgumentException(Localization.Text("Недопустимый размер монитора или частота кадров."));
         }
-        // The Android receiver is landscape. Use the effective Android size (including wm overrides).
+        // Calculate the long edge first. Use the effective Android size (including wm overrides).
         // HD/FHD are budgets for the LONG edge, never a forced 16:9 aspect ratio.
         public static Size ForDevice(int deviceWidth,int deviceHeight,int quality)
         {

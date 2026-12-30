@@ -64,9 +64,9 @@ namespace Karina
         {
             return new TouchInfo { pointer = new PointerInfo { pointerType = 2, pointerId = (uint)id, pointerFlags = flags, location = new NativePoint { x = p.X, y = p.Y } }, touchMask = 1, contact = new NativeRect { left = p.X - 2, top = p.Y - 2, right = p.X + 2, bottom = p.Y + 2 } };
         }
-        [StructLayout(LayoutKind.Sequential)] struct NativePoint { public int x, y; }
-        [StructLayout(LayoutKind.Sequential)] struct NativeRect { public int left, top, right, bottom; }
-        [StructLayout(LayoutKind.Sequential)] struct PointerInfo
+        [StructLayout(LayoutKind.Sequential)] internal struct NativePoint { public int x, y; }
+        [StructLayout(LayoutKind.Sequential)] internal struct NativeRect { public int left, top, right, bottom; }
+        [StructLayout(LayoutKind.Sequential)] internal struct PointerInfo
         {
             public uint pointerType, pointerId, frameId, pointerFlags;
             public IntPtr sourceDevice, hwndTarget;
@@ -77,7 +77,7 @@ namespace Karina
             public ulong performanceCount;
             public int buttonChangeType;
         }
-        [StructLayout(LayoutKind.Sequential)] struct TouchInfo
+        [StructLayout(LayoutKind.Sequential)] internal struct TouchInfo
         {
             public PointerInfo pointer;
             public uint touchFlags, touchMask;

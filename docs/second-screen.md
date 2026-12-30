@@ -1,6 +1,6 @@
-# Native second monitor
+# Second Monitor 2.0
 
-An Android phone or tablet can act as an extended Windows display. Windows applications remain ordinary desktop applications; Android runs the native **Karina Monitor** receiver, without a browser or WebView. The Windows UI currently uses Russian labels.
+Android can extend the desktop or mirror your primary Windows display over USB or Wi-Fi. Both applications are version 0.17.0. Select **Mirror the primary display** to stream the entire primary screen, including personal content. This mode preserves its proportions and skips the virtual driver and Windows scaling controls.
 
 ## Quick start
 
@@ -8,11 +8,15 @@ An Android phone or tablet can act as an extended Windows display. Windows appli
 2. Install the included virtual display component once and approve the Windows administrator prompt. Karina verifies the driver files and the Windows-trusted catalog signature before using SetupAPI/NewDev to install the unmodified driver package. Test signing and third-party root certificates are not enabled.
 3. Connect and authorize Android by USB or Wi-Fi, select the device and enable the second monitor.
 4. Karina installs its APK if the receiver is missing or older than the bundled version. It starts the receiver once the Windows display is ready. Some Android vendors require a separate setting that allows installation through USB debugging.
-5. Once the first frame appears, move a Windows application onto the virtual monitor to the right of the existing desktop.
+5. Once the first frame appears, move a Windows application onto the virtual monitor at the selected position. A temporary **2** on the desktop helps distinguish an empty workspace from a black video surface.
 
-If the stream drops, reconnect the device using the same connection and select **«Возобновить»** (Resume) to restart with the previous settings.
+Choose an edge or enter the tablet’s top-left X and Y in Windows desktop pixels. Negative positions work. The edges must touch without overlap. If the right side is occupied, the default position is beyond the rightmost display. Use **Identify displays** to show Karina’s numbers. Settings take effect on start. **Apply** restarts an active stream after layout, scale or orientation changes. Automatic rotation can require another driver mode. Windows scaling uses optional per-source DPI queries for the virtual display only. Leave it at the current setting on systems that decline these queries.
 
-Once Windows sends the first video packet, Karina tracks progress using the Android display submission counter. Five seconds without progress produces a warning. After ten seconds Karina closes the stalled session, detaches the display and offers **Retry · HD 30 FPS** on the same connection. Selecting that option uses a 1280-pixel long-edge budget and keeps the touch and audio preferences. The regular start button still uses the selected settings.
+If you see a black screen, stop the stream and select **Compatibility mode for a black screen**. This switches to GDI capture, TextureView rendering and standard decoder latency. Try HD 30 Hz and use Identify to check for a visible desktop. The app fits the picture inside the available Android window, including landscape cutout areas when permitted. A different aspect ratio or a system-enforced safe area can leave margins.
+
+After short Wi-Fi interruptions Karina can recover twice per session. It checks the device serial before accepting a new wireless transport. If no serial is available, only the original ADB connection is eligible. If recovery fails, reconnect the device using the same connection and select **«Возобновить»** (Resume) to restart with the previous settings.
+
+Once Windows sends the first video packet, Karina tracks progress using the Android MediaCodec render callback counter. Five seconds without progress produces a warning. After ten seconds Karina closes the stalled session, detaches the display and offers **Retry · HD 30 FPS** on the same connection. Selecting that option enables compatibility mode, uses a 1280-pixel long-edge budget and keeps the touch and audio preferences. The regular start button still uses the selected settings.
 
 Open **«Скачать Karina на Android по QR-коду»** in the **«Второй экран»** section of the main window. Select an authorized Android device connected by USB or wireless debugging. Karina transfers the bundled APK through that connection. Scan the download QR with the camera on the selected phone or click **«Установить на подключённый Android»** to install it from Windows.
 
@@ -24,7 +28,7 @@ The receiver's Disconnect button hides after three seconds to avoid covering Win
 
 ## Device-native full-screen resolution
 
-**Auto · device-native resolution** is the default. Karina reads the effective Android display size, including any system resolution override, and uses its landscape dimensions for both the Windows virtual monitor and the video stream. A Pixel 8 therefore uses **2400 × 1080**, instead of a fixed 1920 × 1080 desktop with a different aspect ratio.
+**Auto · device-native resolution** is the default. Karina reads the effective Android display size, including any system resolution override, and uses the dimensions for the selected orientation for both the Windows virtual monitor and the video stream. A Pixel 8 therefore uses **2400 × 1080**, instead of a fixed 1920 × 1080 desktop with a different aspect ratio.
 
 HD and Full HD are long-edge budgets, not forced 16:9 modes:
 
@@ -34,7 +38,7 @@ HD and Full HD are long-edge budgets, not forced 16:9 modes:
 | Full HD | 1920 × 864 |
 | HD | 1280 × 576 |
 
-The image keeps the device's aspect ratio and touch coordinates cover the same Windows monitor. Rare odd dimensions are rounded to even values required by H.264 YUV420.
+The image keeps the device's aspect ratio and touch coordinates cover the same Windows monitor. If the native size cannot be decoded, encoded or transmitted, Auto also tries the Full HD and HD budgets. Rare odd dimensions are rounded to even values required by H.264 YUV420.
 
 Karina reads the current Windows display mode directly in physical pixels on each check. It does not rely on the Windows Forms screen cache, which can retain a previous device's dimensions after a mode change.
 
@@ -60,31 +64,35 @@ Windows receives native `InjectTouchInput` contacts in the virtual monitor's coo
 
 Touch can activate another Windows window and change keyboard focus, as on a normal touchscreen. The receiver does not create an independent Windows user session. Protected or elevated windows, DRM video and specialized input applications can impose restrictions.
 
-The current client uses landscape orientation. Automatic monitor rotation, pen pressure, tilt and palm rejection are not implemented.
+Windows applications interpret native multitouch, pinch, scrolling and press-and-hold gestures. Trackpad mode instead moves the shared PC pointer. Tap to click, hold for 550 ms and release for a right click, or scroll with two fingers.
+
+Experimental pen mode uses Windows synthetic pen input. Pressure, tilt, hover, barrel and eraser depend on Android tool events and Windows Ink support. The receiver cancels finger contacts near detected pen events and briefly suppresses new touches. This heuristic can suppress intentional touches and cannot identify every palm.
 
 ## Video, audio and teardown
 
-The Windows host captures the virtual display directly and encodes H.264 using a separate LGPL FFmpeg process. Encoder probing tries NVIDIA NVENC, hardware Media Foundation and software Media Foundation. Available quality levels are native, HD and Full HD, with 30/60 FPS targets. Configuration targets are not guarantees of sustained FPS or latency.
+The Windows host captures the virtual display directly and encodes H.264 using a separate LGPL FFmpeg process. Automatic selection tries NVENC, AMD AMF, Intel Quick Sync, hardware or software Media Foundation and OpenH264. A named DXGI device uses a D3D11 upload on that adapter. Manual encoder choices stay explicit. Karina probes the selected Android panel and AVC decoder, sends a 512 KiB sample to measure link capacity, and tests FFmpeg at the intended size. Rates above 60 Hz also require a timed synthetic encode. Windows must advertise the virtual mode and confirm its position, size and refresh after activation. Auto is capped at 90 Hz. Manual 120 and 144 Hz are experimental. A lower supported rate can be selected. Sustained performance depends on both devices and the connection.
 
-The encoder probe uses the requested resolution and bitrate. On supported NVIDIA setups, Karina probes Desktop Duplication on the selected virtual display and passes GPU frames directly to NVENC. GDI capture covers other configurations. Video frames are sent as soon as the encoder outputs them. Under congestion, the Windows sender drops queued frames and resumes at the next IDR. Android skips late decoded frames. The Windows status reports the rate of frames submitted for rendering on Android.
+The encoder probe uses the requested resolution and bitrate. On supported NVIDIA setups, Karina probes Desktop Duplication on the selected virtual display and passes GPU frames directly to NVENC. GDI capture covers other configurations. Video frames are sent as soon as the encoder outputs them. Under congestion, the Windows sender drops queued frames and resumes at the next IDR. Android skips late decoded frames. The Windows status reports the Android decoder’s render callbacks. They can arrive in batches and do not verify the content of the image. Wi-Fi adaptation lowers the target after three slow samples and raises it after twelve healthy samples. Rate changes restart the encoder at a keyframe and can briefly interrupt video. Input travels in the opposite direction with pending move events combined and input written ahead of telemetry.
 
 Before changing, registering or detaching a virtual display, Karina captures active physical display modes, including refresh rates. If Windows changes those modes, Karina reapplies and verifies their original settings; failure stops setup with an explanation. This protection is covered by a simulated 240 → 60 → 240 Hz regression. Behavior on other physical 240 Hz displays still requires hardware validation.
 
 Android decodes through MediaCodec into a SurfaceView. Its screen stays awake during transmission; the keep-awake flag is cleared when the session ends. The desktop does not launch a browser or a screen-sharing picker.
 
-If Android runs out of decoder input buffers, it waits for the next independent H.264 picture. The log counts frames dropped by the PC queue, skipped decoder input and decoded frames discarded before display. The optional feedback packet (type 19) echoes the original host timestamp about once a second upon submission for display. It is enabled by the host's `frameFeedback` flag. The measured interval includes queuing and the return path, and does not measure when the pixels become visible.
+If Android runs out of decoder input buffers, it waits for the next independent H.264 picture. The log counts frames dropped by the PC queue, skipped decoder input and decoded frames discarded before display. The optional feedback packet (type 19) echoes the original host timestamp about once a second on a decoder render callback. It is enabled by the host's `frameFeedback` flag. The measured interval includes queuing and the return path, and does not measure when the pixels become visible.
 
 Audio is the current default Windows output mix, captured through WASAPI loopback and sent as stereo PCM float to Android AudioTrack. It can include other applications. Karina does not change the default audio endpoint or Windows volume.
 
-Stop closes the encoder, stream, touch filter and the session's ADB reverse port. Losing an authenticated receiver triggers cleanup immediately. A half-open connection times out after three seconds without a control heartbeat. A receiver that never connects has a twenty-second setup timeout.
+Stop closes the encoder, stream, touch filter and the session's ADB reverse port. A wireless interruption can trigger bounded recovery before the virtual display is detached. A half-open connection times out after three seconds without a control heartbeat. A receiver that never connects has a twenty-second setup timeout.
 
-Starting the second screen requests Windows administrator approval to enable MttVDD for that session. The helper disables it when the session ends or Karina exits. If an older build left the virtual display listed in Windows, open **Второй экран → Скрыть виртуальный монитор** and confirm the Windows prompt once. Restart the session after changing the display arrangement.
+Starting the second screen requests Windows administrator approval to enable MttVDD for that session. The helper disables it when the session ends or Karina exits. If an older build left the virtual display listed in Windows, open **Второй экран → Скрыть виртуальный монитор** and confirm the Windows prompt once. Use Apply for layout changes in Karina. External layout changes can stop the session.
 
 The APK uses a local build signing key under the ignored `tools/native-monitor` directory. Preserve that key for APK updates. Android may require manual removal of an older Karina Monitor APK if a replacement was signed with a different key.
 
 If setup stops while configuring Windows, the Android receiver remains installed for the next attempt. Installation failures show the original Android response and a specific hint for a signing conflict, a newer installed version, insufficient storage or restricted installation. On Xiaomi, unlock the device, approve the installation prompt and check **Developer options → Install via USB**, if that setting is available. Karina does not automatically remove an existing receiver or bypass Android restrictions.
 
 ## Validation status
+
+The 0.17.0 synthetic suite covers refresh selection, network limits, adaptive rate changes, manual DXGI selection on an RTX 4070, software encoding, orientation and pen packets, layout and timeout recovery. The physical-device results below describe earlier versions. Samsung A22 on Android 13, high refresh, scale, rotation, pen devices, AMD and Intel all need hardware testing for 0.17.0.
 
 Run `./scripts/test-second-screen.ps1 -StreamOnly` to test synthetic video, frame timeouts and recovery without injecting desktop touch events or changing display modes.
 
