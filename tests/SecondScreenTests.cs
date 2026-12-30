@@ -21,7 +21,7 @@ using Karina;
 using Point=System.Drawing.Point;
 using Size=System.Drawing.Size;
 
-class SecondScreenTests
+partial class SecondScreenTests
 {
     static int checks;
     static void Check(bool ok,string message){if(!ok)throw new Exception(message);checks++;Console.WriteLine("PASS "+message);}
@@ -245,7 +245,7 @@ class SecondScreenTests
         rejected=false;try{await AndroidMonitorClient.Install(fixture,"install-unconfirmed",FixtureApk);}catch(IOException){rejected=true;}
         Check(rejected,"A zero ADB exit code without the Success line does not confirm APK installation");
         int measured=await MonitorOptions.Measure(fixture,"link-test");
-        Check(measured>0,"Measure a real 512 KiB binary upload to the ADB process fixture");
+        Check(measured>0,"Measure a 512 KiB Windows ADB sample without a Ctrl-Z end-of-file marker");
         string encoder=await NativeMonitorEncoder.Select(fixture,CancellationToken.None,3200,2136,60);
         Check(encoder=="nvenc","Encoder probing uses the tablet's real dimensions and bitrate instead of rejecting NVENC with a 128x128 frame");
     }
@@ -497,6 +497,8 @@ class SecondScreenTests
         }
         if(args.Length>0&&args[0]=="-hide_banner")
         {
+            if(args.Contains("pipe:1") && Environment.GetEnvironmentVariable(RecoveryFixture)!=null)
+                return FaultingEncoder(args);
             int input=Array.IndexOf(args,"-i"),codec=Array.IndexOf(args,"-c:v"),rate=Array.IndexOf(args,"-b:v");
             return input>=0&&codec>=0&&rate>=0&&args[input+1]=="color=black:s=3200x2136:r=60"&&args[codec+1]=="h264_nvenc"&&args[rate+1]=="18000k"?0:1;
         }
@@ -507,7 +509,11 @@ class SecondScreenTests
             {
                 var buffer=new byte[32768];int total=0,read;
                 var stream=Console.OpenStandardInput();
-                while((read=stream.Read(buffer,0,buffer.Length))>0)total+=read;
+                while((read=stream.Read(buffer,0,buffer.Length))>0)
+                {
+                    if(Array.IndexOf(buffer,(byte)26,0,read)>=0)return 1;
+                    total+=read;
+                }
                 Console.WriteLine(total);return 0;
             }
             if(args.Length==6&&args[2]=="reverse"&&args[3]=="--no-rebind"&&args[4]=="tcp:0"&&args[5]=="tcp:51423")
@@ -537,6 +543,10 @@ class SecondScreenTests
             try
             {
                 if(args.Contains("--input-only")){await NativeTouch();result=0;return;}
+                if(args.Length==7 && args[2]=="--android-recovery")
+                {await AndroidRecovery(args[0],args[3],args[4],args[5],long.Parse(args[6]));result=0;return;}
+                await Recovery();
+                if(args.Contains("--recovery-only")){result=0;return;}
                 bool streamOnly = args.Contains("--stream-only");
                 await Protocol(); MonitorV2(); Resolution(); PhysicalRefreshRate(); InstallationErrors(); await InstallationCommands();
                 if (!streamOnly)

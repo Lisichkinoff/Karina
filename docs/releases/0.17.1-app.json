@@ -1,0 +1,12 @@
+{
+  "ru": [
+    "При сбое захвата Karina перезапускает видео, сохраняя подключение и виртуальный экран.",
+    "Исправлено измерение скорости, из-за которого мог включаться лимит 30 FPS.",
+    "Журнал показывает причину сбоя FFmpeg и результат восстановления видео."
+  ],
+  "en": [
+    "Karina recovers video while keeping the Android connection and virtual display active.",
+    "Fixed a connection speed check that could incorrectly limit video to 30 FPS.",
+    "The log shows the original FFmpeg error and the outcome of video recovery."
+  ]
+}

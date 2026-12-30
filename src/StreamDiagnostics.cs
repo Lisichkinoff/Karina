@@ -17,7 +17,7 @@ namespace Karina
     internal sealed class StreamStats
     {
         internal readonly string Name;
-        internal readonly int Limit;
+        internal int Limit;
         internal readonly bool TracksDrops;
         internal readonly NativeMonitorServer Monitor;
         internal readonly Stopwatch Age = Stopwatch.StartNew();
@@ -269,6 +269,7 @@ namespace Karina
             if (elapsed < 0.5) return;
             Bitrate = (current.VideoBytes - lastBytes) * 8.0 / elapsed / 1000000.0;
             Feedback = current.Stalled ? null : current.FeedbackMs;
+            if(current.VideoRate>0)Limit=current.VideoRate;
             if(current.TargetKbps>0)
             {
                 double next=current.TargetKbps/1000.0;
@@ -410,6 +411,11 @@ namespace Karina
             if (changing || current == null || !panel.IsVisible || !panel.IsExpanded || metric.SelectedIndex < 0) return;
             int index = metric.SelectedIndex;
             string details = current.Details;
+            if(current.Monitor!=null)
+            {
+                var video=current.Monitor.Metrics;
+                details+=" · "+video.CaptureMethod+" · "+video.VideoCodec.ToUpperInvariant();
+            }
             if (current.TargetMbps.HasValue) details += T(" · Цель ") + current.TargetMbps.Value.ToString("0.##") + T(" Мбит/с");
             if (current.AudioBufferMs.HasValue) details += T(" · Буфер звука ") + current.AudioBufferMs + T(" мс");
             details += current.AudioSummary();

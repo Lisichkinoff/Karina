@@ -79,8 +79,11 @@ namespace Karina
                 process.Start();
                 using(deadline.Token.Register(()=>{try{process.Kill();}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}}))
                 {
-                    var bytes=new byte[512*1024];
-                    new Random().NextBytes(bytes);
+                    // Windows adb reads redirected stdin in text mode. A binary
+                    // 0x1a terminates the probe before Android receives the sample.
+                    var sample=new byte[384*1024];
+                    new Random().NextBytes(sample);
+                    byte[] bytes=System.Text.Encoding.ASCII.GetBytes(Convert.ToBase64String(sample));
                     var time=Stopwatch.StartNew();
                     await process.StandardInput.BaseStream.WriteAsync(bytes,0,bytes.Length).ConfigureAwait(false);
                     process.StandardInput.BaseStream.Close();

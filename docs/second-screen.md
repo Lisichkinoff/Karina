@@ -1,6 +1,6 @@
 # Second Monitor 2.0
 
-Android can extend the desktop or mirror your primary Windows display over USB or Wi-Fi. Both applications are version 0.17.0. Select **Mirror the primary display** to stream the entire primary screen, including personal content. This mode preserves its proportions and skips the virtual driver and Windows scaling controls.
+Android can extend the desktop or mirror your primary Windows display over USB or Wi-Fi. Both applications are version 0.17.1. Select **Mirror the primary display** to stream the entire primary screen, including personal content. This mode preserves its proportions and skips the virtual driver and Windows scaling controls.
 
 ## Quick start
 
@@ -68,6 +68,12 @@ Windows applications interpret native multitouch, pinch, scrolling and press-and
 
 Experimental pen mode uses Windows synthetic pen input. Pressure, tilt, hover, barrel and eraser depend on Android tool events and Windows Ink support. The receiver cancels finger contacts near detected pen events and briefly suppresses new touches. This heuristic can suppress intentional touches and cannot identify every palm.
 
+## Recovering from capture and encoder errors
+
+If FFmpeg stops or supplies no frames for five seconds, Karina keeps the display and the authenticated tunnel open. It restarts video using GDI with the current encoder, then tries a lower supported frame rate and software encoding if needed. The virtual display retains its resolution, position and refresh rate. Audio and input continue through the existing connection. Android resets just its decoder and receives fresh H.264 headers and a keyframe. A render callback for a new frame confirms recovery.
+
+The **Log** shows the capture method, encoder, stream rate, FFmpeg diagnostics and recovery steps. Long error output is bounded, keeping the opening and closing lines. If the recovery options run out, Karina closes the session and offers a compatible HD 30 FPS retry. A changed desktop layout, a lost connection, the Stop button and a stalled Android decoder follow their own cleanup paths.
+
 ## Video, audio and teardown
 
 The Windows host captures the virtual display directly and encodes H.264 using a separate LGPL FFmpeg process. Automatic selection tries NVENC, AMD AMF, Intel Quick Sync, hardware or software Media Foundation and OpenH264. A named DXGI device uses a D3D11 upload on that adapter. Manual encoder choices stay explicit. Karina probes the selected Android panel and AVC decoder, sends a 512 KiB sample to measure link capacity, and tests FFmpeg at the intended size. Rates above 60 Hz also require a timed synthetic encode. Windows must advertise the virtual mode and confirm its position, size and refresh after activation. Auto is capped at 90 Hz. Manual 120 and 144 Hz are experimental. A lower supported rate can be selected. Sustained performance depends on both devices and the connection.
@@ -91,6 +97,8 @@ The APK uses a local build signing key under the ignored `tools/native-monitor` 
 If setup stops while configuring Windows, the Android receiver remains installed for the next attempt. Installation failures show the original Android response and a specific hint for a signing conflict, a newer installed version, insufficient storage or restricted installation. On Xiaomi, unlock the device, approve the installation prompt and check **Developer options → Install via USB**, if that setting is available. Karina does not automatically remove an existing receiver or bypass Android restrictions.
 
 ## Validation status
+
+Run `./scripts/test-second-screen.ps1 -RecoveryOnly` to simulate capture loss, encoder hangs, reduced FPS, CPU fallback and exhausted retries without accessing the desktop or a phone. To test on a selected phone, `./scripts/test-second-screen.ps1 -AndroidRecoverySerial <serial>` installs the companion if needed and streams a moving test pattern through two simulated failures.
 
 The 0.17.0 synthetic suite covers refresh selection, network limits, adaptive rate changes, manual DXGI selection on an RTX 4070, software encoding, orientation and pen packets, layout and timeout recovery. The physical-device results below describe earlier versions. Samsung A22 on Android 13, high refresh, scale, rotation, pen devices, AMD and Intel all need hardware testing for 0.17.0.
 

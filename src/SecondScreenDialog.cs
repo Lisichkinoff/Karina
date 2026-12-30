@@ -704,6 +704,9 @@ namespace Karina
                 });
             },async()=>{if(injection!=null)await window.Dispatcher.InvokeAsync(()=>injection.Cancel());},false,capture);
             server.Options=options;
+            server.Log=(message,level)=>{
+                if(Diagnostics!=null)window.Dispatcher.BeginInvoke(new Action(()=>Diagnostics.Append(message,level)));
+            };
             server.Start();
             var reverse=await Commands.Run(adb,8000,"-s",activeDevice.Serial,"reverse","--no-rebind","tcp:"+server.Port,"tcp:"+server.Port);
             if(reverse.ExitCode!=0)throw new IOException(Localization.Text("Не удалось создать туннель монитора. ")+reverse.Combined);reversePort=server.Port;
@@ -714,7 +717,7 @@ namespace Karina
             if (Diagnostics != null)
             {
                 Diagnostics.Start(Localization.Text("Второй экран") + " · " + activeDevice.Label,
-                    resolution.Width + " × " + resolution.Height + " · H.264 · " + codec.ToUpperInvariant(), fps, true, server);
+                    resolution.Width + " × " + resolution.Height + " · H.264", fps, true, server);
                 Diagnostics.Append(Localization.Text("Запуск трансляции: ") + Diagnostics.SecondScreen.Name);
             }
             clientDeadline=DateTime.UtcNow.AddSeconds(20);timer.Start();Status(server.Status);
@@ -819,17 +822,18 @@ namespace Karina
                 Status(status);
                 return;
             }
-            bool safeRetry = ended && server.FrameTimeout;
-            string message=ended?(safeRetry ? "" : Localization.Text("Устройство отключено. "))+server.Status:Localization.Text("Android-клиент не подключился за 20 секунд. Разблокируйте устройство и повторите запуск.");
+            bool safeRetry = ended && (server.FrameTimeout || server.VideoFailed);
+            string message=ended?(server.TransportLost ? Localization.Text("Устройство отключено. ") : "")+server.Status:Localization.Text("Android-клиент не подключился за 20 секунд. Разблокируйте устройство и повторите запуск.");
             if (Diagnostics != null) Diagnostics.Append(message, safeRetry || !ended ? 2 : 1);
             busy=true;Buttons();
+            bool transportLost=server.TransportLost;
             bool duplicate=activeSettings!=null && activeSettings.Options!=null && activeSettings.Options.Duplicate;
             interruptedSession = server.UserExit?null:activeSettings;
             if (interruptedSession != null) interruptedSession.SafeRetry = safeRetry;
             try
             {
                 await Cleanup();
-                Status(message + (duplicate?"":Localization.Text(" Виртуальный монитор отключён.")) + (interruptedSession == null || safeRetry ? "" : Localization.Text(" Подключите телефон снова и нажмите «Возобновить».")));
+                Status(message + (duplicate?"":Localization.Text(" Виртуальный монитор отключён.")) + (interruptedSession == null || safeRetry || !transportLost ? "" : Localization.Text(" Подключите телефон снова и нажмите «Возобновить».")));
             }
             catch(Exception error){Status(message+"\n"+error.Message);}
             finally{busy=false;Buttons();}

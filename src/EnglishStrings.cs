@@ -7,6 +7,10 @@ namespace Karina
     {
         internal static readonly Dictionary<string, string> Values = new Dictionary<string, string>(StringComparer.Ordinal)
         {
+            { "Восстанавливаем видео на ПК… ", "Restarting video on the PC… " },
+            { "Видео восстановлено. ", "Video restored. " },
+            { "Нет стартового кадра H.264.", "No initial H.264 keyframe." },
+            { "Не удалось восстановить видео на ПК. Подробности в журнале.", "Video recovery failed on the PC. See the log for details." },
             { "Второй монитор 2.0", "Second Monitor 2.0" },
             { "Расширение или копия экрана Windows · USB или Wi-Fi", "Extend or mirror Windows · USB or Wi-Fi" },
             { "Расположение экранов", "Display layout" },

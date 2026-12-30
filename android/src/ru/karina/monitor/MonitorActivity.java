@@ -228,6 +228,23 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
                     if(decoder!=null) decode(data,pts);
                 } else if(type==2) enqueueAudio(data);
                 else if(type==3) throw new IOException(new String(data,"UTF-8"));
+                else if(type==4) {
+                    // In-order video reset. Keep the socket, audio, contacts and
+                    // cumulative render counters alive across encoder restarts.
+                    if(data.length!=1)throw new IOException(getString(R.string.invalid_packet_size));
+                    int rate=data[0]&255;
+                    if(rate!=30 && rate!=60 && rate!=90 && rate!=120 && rate!=144)
+                        throw new IOException(getString(R.string.invalid_packet_size));
+                    releaseDecoder();
+                    videoFps=rate;
+                    waitForIdr=true;
+                    videoClockOffsetUs=Long.MAX_VALUE;
+                    runOnUiThread(()->{
+                        WindowManager.LayoutParams p=getWindow().getAttributes();
+                        p.preferredRefreshRate=rate;
+                        getWindow().setAttributes(p);
+                    });
+                }
             }
         } catch(Exception e) { if(!closed) {android.util.Log.e("KarinaMonitor","Native receiver stopped",e);show(getString(R.string.stream_stopped, e.getMessage() == null ? getString(R.string.monitor_retry) : e.getMessage()));} }
         finally { connected=false; closeSocket(); releaseMedia();runOnUiThread(()->getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)); }
@@ -263,7 +280,7 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
                 if(decoder!=source || !connected)return;
                 synchronized(controls) {
                     if(++renderedFrames==1)status.setVisibility(View.GONE);
-                    if(frameFeedback && (renderedFrames==1 || pts-lastFeedback>=1000000L)) {
+                    if(frameFeedback && (lastFeedback==0 || pts-lastFeedback>=1000000L)) {
                         lastFeedback=pts; feedbackPts=pts; controls.notifyAll();
                     }
                 }
@@ -308,7 +325,7 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
                 }
             }
         } catch(Exception error) {
-            if(!closed && connected){android.util.Log.e("KarinaMonitor","Decoder stopped",error);closeSocket();}
+            if(!closed && connected && decoder==codec){android.util.Log.e("KarinaMonitor","Decoder stopped",error);closeSocket();}
         }
     }
     private void enqueueAudio(byte[] data) {
@@ -349,7 +366,7 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
         enqueue("cancel",new JSONObject().put("type","cancel").put("sequence",++sequence).put("points",new JSONArray()),16);
     }
     private boolean stylus(MotionEvent e) {
-        if(!penEnabled || decoder==null || !connected)return false;
+        if(!penEnabled || !connected)return false;
         int i=0;
         while(i<e.getPointerCount() && e.getToolType(i)!=MotionEvent.TOOL_TYPE_STYLUS &&
                 e.getToolType(i)!=MotionEvent.TOOL_TYPE_ERASER)i++;
@@ -375,7 +392,7 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
         return true;
     }
     private boolean touch(MotionEvent event) {
-        if(!connected || decoder==null || stylus(event)) return true;
+        if(!connected || stylus(event)) return true;
         if(penEnabled && android.os.SystemClock.uptimeMillis()<penUntil)return true;
         try {
             int action=event.getActionMasked(),index=event.getActionIndex(); String type;
@@ -425,11 +442,19 @@ public final class MonitorActivity extends Activity implements SurfaceHolder.Cal
     }
     private void closeSocket() {try{if(socket!=null) socket.close();}catch(IOException ignored){}socket=null;}
     private void disconnect() {closed=true;connected=false;closeSocket();if(sender!=null)sender.interrupt();if(audioThread!=null)audioThread.interrupt();}
-    private void releaseMedia() {
-        if(audioThread!=null)audioThread.interrupt();
+    private void releaseDecoder() {
+        MediaCodec previous=decoder;
+        decoder=null;
         Thread drain=decoderThread;decoderThread=null;
         if(drain!=null && drain!=Thread.currentThread()){drain.interrupt();try{drain.join(1000);}catch(InterruptedException ignored){Thread.currentThread().interrupt();}}
-        if(decoder!=null){try{decoder.stop();decoder.release();}catch(Exception ignored){}decoder=null;}
+        if(previous!=null){
+            try{previous.stop();}catch(Exception ignored){}
+            try{previous.release();}catch(Exception ignored){}
+        }
+    }
+    private void releaseMedia() {
+        if(audioThread!=null)audioThread.interrupt();
+        releaseDecoder();
         if(audio!=null){try{audio.pause();audio.release();}catch(Exception ignored){}audio=null;}
         audioThread=null;audioQueue.clear();
     }

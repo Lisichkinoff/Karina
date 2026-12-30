@@ -8,7 +8,7 @@ namespace Karina
     {
         internal readonly int Adapter, Output;
 
-        MonitorCapture(int adapter, int output)
+        internal MonitorCapture(int adapter, int output)
         {
             Adapter = adapter;
             Output = output;
